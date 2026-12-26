@@ -42,6 +42,9 @@ def open_file():
         state.IsRestartEnabled = lambda: False
         controller.GetPostVSData = post_vs
         controller.GetBufferData = buffer_bytes
+        if os.environ.get('ADA_RENDERDOC_DEBUG_SOURCE'):
+            from shader_debug_fixture import install
+            install(controller, state, trace, os.environ['ADA_RENDERDOC_DEBUG_SOURCE'])
         return result, controller
 
     capture.OpenCapture = open_capture
@@ -94,3 +97,6 @@ FileType = SimpleNamespace(PNG='PNG')
 ShaderBuiltin = SimpleNamespace(Position='Position')
 VarType = SimpleNamespace(Float='Float')
 MeshDataStage = SimpleNamespace(VSOut='VSOut')
+if os.environ.get('ADA_RENDERDOC_DEBUG_SOURCE'):
+    from shader_debug_fixture import ActionFlags
+    DebugPixelInputs = lambda: SimpleNamespace(sample=0xffffffff, primitive=0xffffffff, view=0xffffffff)
