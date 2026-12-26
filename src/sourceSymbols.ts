@@ -21,7 +21,7 @@ function tokenize(segment: Segment): Token[] {
     const clean = withoutComments(segment.text)
         .replace(/^[ \t]*#(?:\\\r?\n|[^\r\n])*|"(?:\\.|[^"\\\r\n])*"/gm, blank);
     const tokens: Token[] = [];
-    for (const match of clean.matchAll(/[A-Za-z_]\w*|::|[^\s]/g)) {
+    for (const match of clean.matchAll(/[A-Za-z_]\w*|::|->|[^\s]/g)) {
         const text = match[0];
         if (/^(?:(?:CG|HLSL)(?:PROGRAM|INCLUDE)|END(?:CG|HLSL))$/.test(text)) continue;
         const start = segment.offset + match.index!;
@@ -42,10 +42,17 @@ function closingTokens(tokens: Token[]): Map<number, number> {
     return closing;
 }
 
+interface LocalProbe {
+    name: string;
+    declaration?: Token;
+    kind?: LocalBinding['kind'];
+    function?: {start: number; body: number; end: number};
+    nonValue?: boolean;
+}
+
 function readSymbols(segment: Segment, offset: number, global: Map<string, SourceSymbol>,
-    local: Map<string, SourceSymbol>, functionsOnly: boolean) {
-    const tokens = tokenize(segment);
-    const closing = closingTokens(tokens);
+    local: Map<string, SourceSymbol>, functionsOnly: boolean, probe?: LocalProbe,
+    tokens = tokenize(segment), closing = closingTokens(tokens)) {
     const word = (index: number) => tokens[index]?.text ?? '';
     const skipTo = (from: number, limit: number, stops: string[]) => {
         let index = from;
@@ -85,11 +92,16 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
             if (depth) return;
         }
         if (index >= limit || !identifier.test(word(index)) || reserved.test(word(index))) return;
+        if (probe && offset >= tokens[typeStart].start && offset < tokens[index - 1].end) probe.nonValue = true;
         return {index, type: tokens.slice(typeStart, index).map(token => token.text).join('')};
     }
 
     function addVariable(index: number, type: string, table: Map<string, SourceSymbol>, kind: 'variable' | 'parameter' = 'variable') {
         const name = tokens[index];
+        if (probe && table === local && name.text === probe.name && name.start <= offset && type !== 'void') {
+            probe.declaration = name;
+            probe.kind = kind;
+        }
         if (!functionsOnly && name.end < offset && type !== 'void') table.set(name.text, {name: name.text, kind, detail: type});
     }
 
@@ -162,12 +174,16 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                             continue;
                         }
                         const end = bodyEnd(body, limit);
-                        if (!functionsOnly && inside(body, end)) {
+                        const editingBody = inside(body, end);
+                        const probingHeader = probe && tokens[open].end <= offset && offset < tokens[body].start;
+                        if (!functionsOnly && (editingBody || probingHeader)) {
+                            if (probe && closing.has(body))
+                                probe.function = {start: tokens[index].start, body: tokens[body].start, end: tokens[end].end};
                             for (let arg = open + 1; arg < close; arg = skipTo(arg, close, [',']) + 1) {
                                 const param = nameAfterType(arg, close);
                                 if (param) addVariable(param.index, param.type, local, 'parameter');
                             }
-                            scan(body + 1, end, 'local');
+                            if (editingBody) scan(body + 1, end, 'local');
                         }
                         index = end + 1;
                         continue;
@@ -223,4 +239,78 @@ export function visibleSourceSymbols(segments: readonly Segment[], offset: numbe
         readSymbols(segment, segment.offset + segment.text.length + 1, global, local, functionsOnly);
     if (active) readSymbols(active, offset, global, local, functionsOnly);
     return [...new Map([...global, ...local]).values()];
+}
+
+export interface LocalBinding {
+    name: string;
+    kind: 'variable' | 'parameter';
+    declaration: IdentifierRange;
+    functionRange: IdentifierRange;
+    range: IdentifierRange;
+    references: IdentifierRange[];
+}
+
+interface IdentifierRange { start: number; end: number }
+
+function localBinding(segment: Segment, offset: number, macroNames: ReadonlySet<string>) {
+    const tokens = tokenize(segment);
+    const closing = closingTokens(tokens);
+    function probeAt(token: Token): LocalProbe {
+        const probe: LocalProbe = {name: token.text};
+        readSymbols(segment, token.start, new Map(), new Map(), false, probe, tokens, closing);
+        if (probe.function && token.start < probe.function.body && probe.declaration?.start !== token.start)
+            probe.nonValue = true;
+        return probe;
+    }
+    const selected = tokens.findIndex(token => token.start <= offset && offset < token.end);
+    const at = selected >= 0 ? selected : tokens.findIndex(token => token.end === offset && identifier.test(token.text));
+    const token = tokens[at];
+    const member = (index: number) => ['.', '::', '->'].includes(tokens[index - 1]?.text);
+    if (!token || !identifier.test(token.text) || member(at)) return;
+    const active = probeAt(token);
+    if (!active.declaration || !active.kind || !active.function || active.nonValue) return;
+    const owner = active.function;
+    const clean = withoutComments(segment.text);
+    const body = clean.slice(owner.start - segment.offset, owner.end - segment.offset);
+    // Conditionals or injected statements can change lexical bindings in another variant.
+    if (/^[ \t]*#/m.test(body) || /\b(?:switch|typedef|struct)\b/.test(body)) return;
+    const allMacros = new Set(macroNames);
+    for (const match of clean.matchAll(/^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)/gm)) allMacros.add(match[1]);
+    const functionTokens = tokens.map((item, index) => ({item, index}))
+        .filter(({item}) => owner.start <= item.start && item.end <= owner.end);
+    if (allMacros.has(token.text) || functionTokens.some(({item, index}) => !member(index) && allMacros.has(item.text)))
+        return;
+    const declaration = {start: active.declaration.start, end: active.declaration.end};
+    const references: IdentifierRange[] = [];
+    for (const {item, index} of functionTokens) {
+        if (item.text !== token.text || member(index) || item.start === declaration.start) continue;
+        const binding = probeAt(item);
+        if (binding.declaration?.start !== declaration.start || binding.nonValue) continue;
+        // A declaration-like use missed by the completion scanner can be a shadowing binding.
+        const previous = tokens[index - 1]?.text;
+        if (identifier.test(previous ?? '') && !reserved.test(previous)) return;
+        references.push({start: item.start, end: item.end});
+    }
+    return {binding: {name: token.text, kind: active.kind, declaration, references,
+        functionRange: {start: owner.start, end: owner.end}, range: {start: token.start, end: token.end}},
+        allMacros, conflicts: new Set(functionTokens.filter(({index}) => !member(index)).map(({item}) => item.text))};
+}
+
+export function findLocalBinding(segment: Segment, offset: number,
+    macroNames: ReadonlySet<string> = new Set()): LocalBinding | undefined {
+    return localBinding(segment, offset, macroNames)?.binding;
+}
+
+const reservedRename = /^(?:void|typedef|sizeof|asm|class|enum|interface|template|using|register|bool|int|uint|dword|half|fixed|float|double|min16float|min10float|min16int|min12int|min16uint)(?:[1-4](?:x[1-4])?)?$|^(?:SV_|Texture|RWTexture|Sampler|Buffer|RWBuffer|StructuredBuffer|RWStructuredBuffer|ByteAddressBuffer|RWByteAddressBuffer|matrix|vector)/;
+
+export function renameLocalBinding(segment: Segment, offset: number, newName: string,
+    macroNames: ReadonlySet<string> = new Set()): IdentifierRange[] | undefined {
+    if (!identifier.test(newName) || reserved.test(newName) || modifier.test(newName) || reservedRename.test(newName)) return;
+    const result = localBinding(segment, offset, macroNames);
+    if (!result || result.allMacros.has(newName)) return;
+    const {binding, conflicts} = result;
+    // Refuse pre-existing unqualified names anywhere in the function: a rename
+    // could capture their references, or an existing binding could capture ours.
+    if (newName !== binding.name && conflicts.has(newName)) return;
+    return [binding.declaration, ...binding.references];
 }
