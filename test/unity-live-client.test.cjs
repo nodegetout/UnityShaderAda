@@ -61,6 +61,34 @@ test('publishes confined Unity requests, validates responses and cleans up on er
     assert.equal(result.diagnostics[0].line, 11);
     await assertClean();
 
+    const materialArgs = {assetPath, operation: 'materials', sourceSha256};
+    const selected = requestUnityLive(project, materialArgs);
+    const [materialName, materialRequest] = await published();
+    assert.equal(materialRequest.operation, 'materials');
+    assert.equal(materialRequest.sourceSha256, sourceSha256);
+    await reply(materialName, materialRequest, {materials: [
+        {name: 'Fixture', assetPath: 'Assets/Fixture.mat', keywords: ['FEATURE_ON'], extra: 'ignore'},
+        {name: 'Scene material', assetPath: '', keywords: []}
+    ]});
+    assert.deepEqual((await selected).materials, [
+        {name: 'Fixture', assetPath: 'Assets/Fixture.mat', keywords: ['FEATURE_ON']},
+        {name: 'Scene material', assetPath: '', keywords: []}
+    ]);
+    await assertClean();
+
+    const invalidLists = [
+        undefined,
+        [{name: 'Fixture', assetPath: 'Assets/../private.mat', keywords: []}],
+        [{name: 'Fixture', assetPath: 'Assets/Fixture.mat', keywords: ['#define INVALID']}]
+    ];
+    for (const materials of invalidLists) {
+        const invalid = assert.rejects(requestUnityLive(project, materialArgs), /Invalid Unity bridge material list/);
+        const [filename, envelope] = await published();
+        await reply(filename, envelope, {materials});
+        await invalid;
+        await assertClean();
+    }
+
     await setStatus(Date.now() - 9000);
     await assert.rejects(requestUnityLive(project, args), /heartbeat/);
     await setStatus(Date.now() + 9000);

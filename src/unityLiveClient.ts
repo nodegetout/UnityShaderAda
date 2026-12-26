@@ -6,10 +6,16 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 export interface UnityLiveRequest {
     assetPath: string;
-    operation: 'inspect' | 'compile';
+    operation: 'inspect' | 'compile' | 'materials';
     passIndex?: number;
     keywords?: string[];
     sourceSha256?: string;
+}
+
+export interface UnityLiveMaterial {
+    name: string;
+    assetPath: string;
+    keywords: string[];
 }
 
 export interface UnityLiveResponse {
@@ -20,6 +26,7 @@ export interface UnityLiveResponse {
     passes?: {index: number; name: string}[];
     compiled?: boolean;
     keywords?: string[];
+    materials?: UnityLiveMaterial[];
     diagnostics?: {file: string; line: number; message: string; severity: 'warning' | 'error'}[];
 }
 
@@ -44,6 +51,22 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function index(value: unknown): value is number {
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function assetParts(parts: string[]): boolean {
+    return parts.length >= 2 && parts.every(part => part && part !== '.' && part !== '..' && !/[\\:\u0000-\u001f]/.test(part));
+}
+
+function names(value: unknown): value is string[] {
+    return Array.isArray(value) && value.every(word => typeof word === 'string' && identifier.test(word));
+}
+
+function material(value: unknown): value is UnityLiveMaterial {
+    if (!record(value) || typeof value.name !== 'string' || value.name.length > 1024 ||
+        typeof value.assetPath !== 'string' || value.assetPath.length > 1024 || !names(value.keywords)) return false;
+    if (!value.assetPath) return true;
+    const parts = value.assetPath.split('/');
+    return (parts[0] === 'Assets' || parts[0] === 'Packages') && assetParts(parts);
 }
 
 async function childDirectory(root: string, ...parts: string[]): Promise<string> {
@@ -95,10 +118,13 @@ function response(data: unknown, id: string, session: string, request: UnityLive
         (!hashPattern.test(data.sourceSha256) && (data.ok || data.sourceSha256 !== '')) ||
         (data.ok && request.sourceSha256 !== undefined && data.sourceSha256 !== request.sourceSha256) ||
         (data.error !== undefined && typeof data.error !== 'string') ||
-        (data.keywords !== undefined && (!Array.isArray(data.keywords) ||
-            !data.keywords.every(keyword => typeof keyword === 'string' && identifier.test(keyword)))) ||
+        (data.keywords !== undefined && !names(data.keywords)) ||
         (data.compiled !== undefined && typeof data.compiled !== 'boolean')) {
         throw new Error('Invalid Unity bridge response.');
+    }
+    const materials = data.materials;
+    if ((request.operation === 'materials' && data.ok) || materials !== undefined) {
+        if (!Array.isArray(materials) || !materials.every(material)) throw new Error('Invalid Unity bridge material list.');
     }
     const passes = data.passes;
     if (passes !== undefined && (!Array.isArray(passes) || !passes.every(pass =>
@@ -117,6 +143,8 @@ function response(data: unknown, id: string, session: string, request: UnityLive
         passes: (passes as UnityLiveResponse['passes'])?.map(({index, name}) => ({index, name})),
         compiled: data.compiled as boolean | undefined,
         keywords: data.keywords as string[] | undefined,
+        materials: (materials as UnityLiveMaterial[] | undefined)?.map(({name, assetPath, keywords}) =>
+            ({name, assetPath, keywords})),
         diagnostics: (diagnostics as UnityLiveResponse['diagnostics'])?.map(({file, line, message, severity}) =>
             ({file, line, message, severity}))
     };
@@ -127,12 +155,10 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
     signal?.throwIfAborted();
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('Invalid Unity bridge timeout.');
     const assets = request.assetPath.split('/');
-    if (assets.length < 2 || assets[0] !== 'Assets' || !/\.shader$/i.test(request.assetPath) ||
-        assets.some(part => !part || part === '.' || part === '..' || /[\\:\u0000-\u001f]/.test(part)) ||
-        !['inspect', 'compile'].includes(request.operation) ||
+    if (assets[0] !== 'Assets' || !assetParts(assets) || !/\.shader$/i.test(request.assetPath) ||
+        !['inspect', 'compile', 'materials'].includes(request.operation) ||
         (request.passIndex !== undefined && !index(request.passIndex)) ||
-        (request.keywords !== undefined && (!Array.isArray(request.keywords) ||
-            !request.keywords.every(word => typeof word === 'string' && identifier.test(word)))) ||
+        (request.keywords !== undefined && !names(request.keywords)) ||
         (request.sourceSha256 !== undefined && !hashPattern.test(request.sourceSha256))) {
         throw new Error('Invalid Unity bridge request.');
     }
