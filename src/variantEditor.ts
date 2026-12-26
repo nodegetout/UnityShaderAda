@@ -2,13 +2,16 @@ import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
 import { PassOption, ShaderLocation, VariantState, VariantTargetSelection, variantRequests } from './variantProtocol';
 import { graphicsApis } from './variantEnvironment';
+import type { VariantCombinationCount } from './variantCombinations';
 import { selectUnityMaterialCommand, selectUnityMaterialVariant } from './unityMaterialVariant';
 
 const selectPassCommand = 'unityShaderAda.selectPassContext';
 const selectVariantCommand = 'unityShaderAda.selectVariant';
 const selectTargetCommand = 'unityShaderAda.selectVariantTarget';
+const showCombinationsCommand = 'unityShaderAda.showVariantCombinations';
 const apiLabels = {d3d11: 'Direct3D 11', glcore: 'OpenGL Core', gles3: 'OpenGL ES 3', metal: 'Metal', vulkan: 'Vulkan'};
 const stageLabels = {vertex: 'Vertex', fragment: 'Fragment', compute: 'Compute'};
+const countFormat = new Intl.NumberFormat('en-US');
 
 function shaderEditor(editor?: vscode.TextEditor) {
     return editor?.document.uri.scheme === 'file' && ['shaderlab', 'UnityShader', 'hlsl'].includes(editor.document.languageId)
@@ -17,6 +20,19 @@ function shaderEditor(editor?: vscode.TextEditor) {
 
 function location(editor: vscode.TextEditor): ShaderLocation {
     return {uri: editor.document.uri.toString(), position: editor.selection.active};
+}
+
+function describeCombinations(count: VariantCombinationCount) {
+    const product = count.capped ? '10³⁰' : countFormat.format(BigInt(count.declarationProduct));
+    if (count.status === 'incomplete') {
+        return 'Variant catalog incomplete. Known groups have ' +
+            (count.capped ? 'a declaration product above ' : 'a declaration product of ') + product + '.';
+    }
+    if (count.status === 'upper-bound') {
+        return count.capped ? 'The declaration upper bound exceeds ' + product + '. Some groups share keywords.'
+            : 'Up to ' + product + ' declared combinations. Some groups share keywords.';
+    }
+    return (count.capped ? 'More than ' : '') + product + (product === '1' ? ' declared combination.' : ' declared combinations.');
 }
 
 export function setupVariantEditor(context: vscode.ExtensionContext, client: LanguageClient) {
@@ -63,10 +79,11 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 variantStatus.text = '$(symbol-keyword) Variant: ' + label +
                     (stripped ? ' · Stripped' : '') +
                     (target.length ? ' · ' + target.join(' / ') : '');
-                variantStatus.tooltip = state.incomplete
+                const tooltip = state.incomplete
                     ? 'Some variant directives could not be evaluated. The editor keeps all source branches visible.'
                     : stripped ? 'At least one required keyword group has no compiled choices for this Pass.'
                     : 'Choose keywords for ' + state.pass.label;
+                variantStatus.tooltip = state.combinations ? tooltip + '\n' + describeCombinations(state.combinations) : tooltip;
                 variantStatus.show();
             } else {
                 variantStatus.hide();
@@ -141,6 +158,8 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 {label: 'Default variant', description: 'Reset keyword choices', mode: 'default'},
                 {label: 'Select graphics API or shader stage…', command: selectTargetCommand},
                 {label: 'Use selected Unity material…', command: selectUnityMaterialCommand},
+                ...(state.combinations ? [{label: 'Show declared combinations', description: describeCombinations(state.combinations),
+                    command: showCombinationsCommand}] : []),
                 ...state.groups.map(group => {
                     const origin = state.origins?.[group.id];
                     const location = origin && vscode.workspace.asRelativePath(vscode.Uri.parse(origin.uri)) +
@@ -175,6 +194,16 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             if (!keyword) return;
             await client.sendRequest(variantRequests.selectVariant, {...target, groupId: group.id, keyword: keyword.keyword});
             schedule();
+        }),
+        vscode.commands.registerCommand(showCombinationsCommand, async () => {
+            const editor = shaderEditor(vscode.window.activeTextEditor);
+            const state = editor && await client.sendRequest<VariantState>(variantRequests.state, location(editor));
+            if (!state?.combinations) {
+                void vscode.window.showInformationMessage('Choose a shader Pass with declared variant groups.');
+                return;
+            }
+            void vscode.window.showInformationMessage(describeCombinations(state.combinations));
+            return state.combinations;
         }),
         vscode.commands.registerCommand(selectTargetCommand, async (selection?: VariantTargetSelection) => {
             const editor = shaderEditor(vscode.window.activeTextEditor);

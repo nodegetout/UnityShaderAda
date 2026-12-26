@@ -130,6 +130,10 @@
         "title": "UnityShaderAda: Select Variant Graphics API or Stage"
       },
       {
+        "command": "unityShaderAda.showVariantCombinations",
+        "title": "UnityShaderAda: Show Declared Variant Combinations"
+      },
+      {
         "command": "unityShaderAda.selectUnityMaterialVariant",
         "title": "UnityShaderAda: Use Selected Unity Material"
       },

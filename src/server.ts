@@ -24,6 +24,7 @@ import { hlslFunctionSelection, hlslPrograms, indexHlslFunction } from './hlslFu
 import { analyzeVariant } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
 import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros } from './variantGroups';
+import { countVariantCombinations } from './variantCombinations';
 import { readPassVariantGroups } from './variantPragmaIncludes';
 import { variantRequests, ShaderLocation, VariantState, VariantTargetSelection } from './variantProtocol';
 import { graphicsApis, shaderStages, VariantEnvironment } from './variantEnvironment';
@@ -241,6 +242,7 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
     const analyzed = isPreviewEnabled(doc, pass) ? await previewInPass(doc, offset, token, pass, catalog) : undefined;
     return {
         pass: describePass(pass), groups: catalog.groups, origins: catalog.origins, incomplete: catalog.incomplete,
+        combinations: catalog.groups.length || catalog.incomplete ? countVariantCombinations(catalog.groups, !catalog.incomplete) : undefined,
         selections, target: variantTargets.get(pass.id),
         analyzing: analyzed !== undefined,
         reachable: analyzed === undefined || analyzed.analysis.active !== undefined,

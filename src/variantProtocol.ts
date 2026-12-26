@@ -1,5 +1,6 @@
 import type { Position, Range } from 'vscode-languageserver-types';
 import type { FilteredVariantGroup } from './variantGroups';
+import type { VariantCombinationCount } from './variantCombinations';
 import type { GraphicsApi, ShaderStage, VariantEnvironment } from './variantEnvironment';
 
 export const variantRequests = {
@@ -28,6 +29,7 @@ export interface VariantState {
     groups: FilteredVariantGroup[];
     origins?: Record<string, {uri: string; line?: number}>;
     incomplete?: boolean;
+    combinations?: VariantCombinationCount;
     selections: Record<string, string>;
     analyzing: boolean;
     reachable: boolean;
