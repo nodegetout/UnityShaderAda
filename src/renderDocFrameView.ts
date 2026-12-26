@@ -6,6 +6,8 @@ import {RenderDocClient, RenderDocRemoteError} from './renderDocClient';
 import {readCapture, readEventDetails, readTexturePreview, renderDocPreviewMip, RenderDocActionPages, RenderDocCapture,
     RenderDocEventDetails, RenderDocTextureSelection} from './renderDocFrame';
 import {renderDocTextureView} from './renderDocTextureView';
+import {renderDocVertexView, RenderDocVertexSelection} from './renderDocVertexView';
+import {readVertexPage} from './renderDocVertices';
 
 const eventsViewId = 'unityShaderAda.renderDocEvents';
 const detailViewId = 'unityShaderAda.renderDocEventDetails';
@@ -13,7 +15,9 @@ const contextKey = 'unityShaderAda.renderDocCaptureOpen';
 const inspectCommand = 'unityShaderAda.inspectRenderDocEvent';
 const loadMoreCommand = 'unityShaderAda.loadRenderDocEvents';
 const textureCommand = 'unityShaderAda.previewRenderDocTexture';
+const verticesCommand = 'unityShaderAda.viewRenderDocVertices';
 const pageSize = 150;
+const vertexPageSize = 96;
 
 interface FrameNode {
     id: string;
@@ -58,6 +62,7 @@ interface CaptureSession {
     selectedEvent?: number;
     eventDetails?: RenderDocEventDetails;
     textureRequest: number;
+    vertexRequest: number;
 }
 
 async function localFile(file: string, extension?: string) {
@@ -101,10 +106,15 @@ function detailNodes(details: RenderDocEventDetails): FrameNode[] {
             command: texture.depth === 1 ? {command: textureCommand, title: 'Preview RenderDoc Texture',
                 arguments: [details.eventId, texture.resourceId]} : undefined};
     });
-    return [
+    const nodes: FrameNode[] = [
         {id: 'pipeline', label: details.pipeline.graphicsApi, description: details.pipeline.topology, children: shaderStages},
         {id: 'textures', label: 'Bound textures', description: textures.length + (details.truncated ? '+' : ''), children: textures}
     ];
+    if (details.pipeline.stages.some(stage => stage.stage === 'Vertex')) {
+        nodes.push({id: 'vertices', label: 'VSOut positions', command: {command: verticesCommand,
+            title: 'View RenderDoc Vertex Output', arguments: [details.eventId]}});
+    }
+    return nodes;
 }
 
 export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
@@ -113,6 +123,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
     const eventsView = vscode.window.createTreeView(eventsViewId, {treeDataProvider: events, showCollapseAll: true});
     const detailView = vscode.window.createTreeView(detailViewId, {treeDataProvider: details});
     const textures = renderDocTextureView();
+    const vertices = renderDocVertexView();
     let current: CaptureSession | undefined;
     let openRequest = 0;
 
@@ -126,6 +137,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         detailView.description = undefined;
         detailView.message = undefined;
         textures.dispose();
+        vertices.dispose();
         void vscode.commands.executeCommand('setContext', contextKey, false);
         return session;
     }
@@ -201,7 +213,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
                 await stop(reset());
                 if (token.isCancellationRequested || requested !== openRequest) return;
                 const client = new RenderDocClient(python, ['-B', script], {cwd: path.dirname(script), timeoutMs: 60_000});
-                const next: CaptureSession = {client, queue: Promise.resolve(), busy: false, textureRequest: 0};
+                const next: CaptureSession = {client, queue: Promise.resolve(), busy: false, textureRequest: 0, vertexRequest: 0};
                 current = session = next;
                 const cancellation = new AbortController();
                 const listener = token.onCancellationRequested(() => cancellation.abort());
@@ -240,7 +252,9 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         if (session.selectedEvent !== eventId) {
             session.eventDetails = undefined;
             session.textureRequest++;
+            session.vertexRequest++;
             textures.dispose();
+            vertices.dispose();
             details.set([]);
             detailView.description = 'Event ' + eventId;
             detailView.message = 'Reading event details…';
@@ -287,11 +301,39 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         }
     }
 
-    context.subscriptions.push(events, details, eventsView, detailView, textures, {dispose() { current?.client.dispose(); }},
+    async function viewVertices(eventId: number, selection: RenderDocVertexSelection = {}) {
+        const session = current;
+        if (!session || session.selectedEvent !== eventId || session.eventDetails?.eventId !== eventId ||
+            !session.eventDetails.pipeline.stages.some(stage => stage.stage === 'Vertex')) return;
+        if (!selection || typeof selection !== 'object') return;
+        const {instance = 0, view = 0, offset = 0} = selection;
+        const action = session.pages?.rows.find(row => row.eventId === eventId);
+        const instances = action?.instanceCount ?? 0;
+        if (![instance, view, offset].every(value => Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff) ||
+            instance >= instances) return;
+        const requested = ++session.vertexRequest;
+        const isCurrent = () => current === session && session.selectedEvent === eventId && session.vertexRequest === requested;
+        const request = {eventId, instance, view, offset, limit: vertexPageSize};
+        try {
+            return await queue(session, async () => {
+                if (!isCurrent()) return;
+                const result = readVertexPage(await session.client.request('vertices', request), request);
+                if (!isCurrent()) return;
+                vertices.show(result, vertexPageSize, instances,
+                    change => { void viewVertices(eventId, change); }, () => { session.vertexRequest++; });
+                return result;
+            });
+        } catch (error) {
+            if (isCurrent()) failed(session, error);
+        }
+    }
+
+    context.subscriptions.push(events, details, eventsView, detailView, textures, vertices, {dispose() { current?.client.dispose(); }},
         vscode.commands.registerCommand('unityShaderAda.openRenderDocCapture', openCapture),
         vscode.commands.registerCommand('unityShaderAda.closeRenderDocCapture', closeCapture),
         vscode.commands.registerCommand(inspectCommand, inspectEvent),
         vscode.commands.registerCommand(textureCommand, previewTexture),
+        vscode.commands.registerCommand(verticesCommand, viewVertices),
         vscode.commands.registerCommand(loadMoreCommand, async () => {
             const session = current;
             if (!session?.capture) return;
