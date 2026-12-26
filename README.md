@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.16.0 RenderDoc 纹理与 PNG 像素预览
+
+从 RenderDoc 事件的绑定列表选择一个二维纹理，可在侧边打开 PNG 预览。面板显示实际 mip 和切片，支持选择其他可预览的子资源，并显示指针所在像素的 PNG RGBA 值。纹理只在当前事件中查找，导出使用临时文件。
+
+适配器、像素读取和 VS Code 纹理面板已用模拟回放模块联测。Windows 原生捕获、体积纹理、原始像素与顶点或片元调试仍待验收。参见 [Windows 配置与测试步骤](tools/renderdoc/README.md)。
+
 ### 0.15.0 RenderDoc 捕获浏览预览
 
 运行 **UnityShaderAda: Open RenderDoc Capture**，在 VS Code 文件资源管理器中分页浏览本地 `.rdc` 的动作树。选择事件可查看图形 API、图元拓扑、Shader 阶段入口，以及绑定纹理的尺寸、格式和资源槽。打开捕获由用户发起，Python 路径通过用户设置 `unityShaderAda.renderDoc.pythonExecutable` 配置。

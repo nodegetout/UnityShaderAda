@@ -123,3 +123,11 @@
 | RenderDoc 捕获浏览预览 | VS Code 通过独立 Python 适配器读取动作树分页、当前事件的管线与纹理元数据。macOS 上用模拟回放模块验证了真实扩展宿主、协议、树模型、进程关闭和原文件校验。Windows 原生 `.rdc` 回放以及纹理像素、顶点数据和源码调试均待验收。 |
 
 [回放适配器与 mock 验收步骤](../tools/renderdoc/README.md) · [Rider Frame Viewer 范围](https://www.jetbrains.com/help/rider/Frame_Viewer.html)
+
+## 0.16.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| RenderDoc 绑定纹理预览 | macOS 模拟回放模块与隔离 VS Code 验证了纹理 PNG 回传、默认与指定 mip/切片、预览面板打开及不同子资源的实际 PNG 通道值。README 记录了 PNG 上限、二维纹理范围和临时文件清理。指针或键盘可在面板中读取 PNG 像素。Windows 原生捕获、原始 GPU 像素、顶点数据和 Unity 源码调试均继续待验收。 |
+
+[纹理预览联测步骤](../tools/renderdoc/README.md)
