@@ -24,8 +24,9 @@ async function hasUrp17_1(projectRoot: string): Promise<boolean> {
     const lockPath = join(projectRoot, 'Packages', 'packages-lock.json');
     const lock = JSON.parse(await readFile(lockPath, 'utf8'));
     const urp = lock?.dependencies?.['com.unity.render-pipelines.universal'];
-    return urp?.source === 'registry'
-      && urp.url === 'https://packages.unity.com'
+    const isOfficialPackage = urp?.source === 'builtin'
+      || (urp?.source === 'registry' && urp.url === 'https://packages.unity.com');
+    return isOfficialPackage
       && typeof urp.version === 'string'
       && /^17\.1\.\d+$/.test(urp.version);
   } catch {

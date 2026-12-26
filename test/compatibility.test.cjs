@@ -56,6 +56,11 @@ test('checks versioned directives only in a confirmed compatibility context', as
   assert.equal(warnings[0].offset, source.indexOf('_FORWARD_PLUS', source.indexOf('multi_compile_fragment')));
   assert.equal(source.slice(warnings[0].offset, warnings[0].offset + warnings[0].length), '_FORWARD_PLUS');
 
+  urp.source = 'builtin';
+  delete urp.url;
+  await writeLock();
+  assert.deepEqual(await compatibilityIssues(source, projectRoot, '6000.1.0f1'), warnings);
+
   urp.source = 'local';
   await writeLock();
   const errors = await compatibilityIssues(source, projectRoot, '7000.0.0b1');
