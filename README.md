@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.18.0 RenderDoc 顶点输出预览
+
+选择有顶点 Shader 的 RenderDoc 事件，再打开 **VSOut positions**。面板按实例和广播视图分页显示输出元素、索引、顶点位置及裁剪空间 XYZW。当前读取反射可识别的 32 位浮点位置输出。
+
+macOS 隔离 VS Code 已通过模拟回放联测。Windows 原生捕获仍待验收。[回放与复现步骤](tools/renderdoc/README.md)
+
 ### 0.17.0 保存时刷新 Unity Shader 预览
 
 启用 `unityShaderAda.livePreview.autoRefresh` 后，保存当前预览的 Shader 或同一 Unity 工程中的 CG/HLSL include，会让已打开的预览重新渲染。刷新沿用所选 Pass 和变体关键字，预览开关默认关闭。

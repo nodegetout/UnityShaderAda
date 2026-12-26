@@ -139,3 +139,11 @@
 | Unity 保存后自动预览 | Unity 6.7.1f1 Metal 与隔离 VS Code 联测，保存 include 后真实中心像素由蓝变绿，保存 Shader 后变为品红。未保存编辑、无关 Shader 和关闭面板后的保存均没有新渲染请求。相似目录名、嵌套工程及 Windows 路径边界由单元测试覆盖。 |
 
 [自动预览联测步骤](../tests/unity-live-render/README.md)
+
+## 0.18.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| RenderDoc 顶点输出预览 | 隔离 VS Code 联测 VSOut 分页、选择实例和广播视图、XYZW 坐标及面板关闭和重开。Python 和 TypeScript 单元测试覆盖索引宽度、偏移、基顶点、分页和无效数据。Windows 原生捕获、其他顶点属性及源码调试仍待验收。 |
+
+[顶点输出联测步骤](../tools/renderdoc/README.md)
