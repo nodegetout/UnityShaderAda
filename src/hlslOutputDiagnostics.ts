@@ -1,7 +1,7 @@
 import {hlslCallArityMatches, scanHlslDirectives, scanHlslFunctionBindings} from './hlslFunctionBindings';
 import type {HlslMemberSource} from './hlslMemberBindings';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
-import {withoutComments, type Segment} from './shader';
+import type {Segment} from './shader';
 import {visibleSourceSymbols, type SourceSymbol} from './sourceSymbols';
 
 interface Span { start: number; end: number }
@@ -89,7 +89,7 @@ export function hlslOutputArgumentIssues(program: readonly Segment[], active: Hl
     const scanned = sources.map(source => ({source, scan: scanHlslFunctionBindings(source),
         uncertain: source.uncertain ?? scanHlslDirectives(source).ranges}));
     if (scanned.some(({scan, source}) => !scan.balanced || scan.includes.some(include => !include.specifier || include.conditional) ||
-        /\\(?:\r\n|\r|\n)/.test(withoutComments(source.text)))) return [];
+        /\\(?:\r\n|\r|\n)/.test(cleanHlsl(source.text)))) return [];
     const current = scanned.find(({source}) => source === active);
     if (!current) return [];
     const macros = new Set([...inheritedMacros, ...scanned.flatMap(({scan}) => scan.macroNames)]);

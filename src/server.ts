@@ -1541,8 +1541,12 @@ async function outputArgumentsInScope(doc: TextDocument, scopes: Segment[], toke
     }
     // Standalone headers have no guaranteed caller scope. Static checks use
     // a whole ShaderLab program or a Compute file with a resolved include graph.
-    if (!isCompute(doc) && (!isShaderLab(doc) || !/^HLSLPROGRAM\b/.test(active.text))) return [];
-    const sources = await hlslCandidates(doc, scopes, undefined, token, {requireComplete: true});
+    if (!isCompute(doc) && (!isShaderLab(doc) || !/^(?:CG|HLSL)PROGRAM\b/.test(active.text))) return [];
+    const cg = /^CGPROGRAM\b/.test(active.text);
+    if (cg && !(await environment(doc)).editorIncludes) return [];
+    const compiler = cg ? [{text: '#include "HLSLSupport.cginc"\n#include "UnityShaderVariables.cginc"\n',
+        offset: active.offset + active.text.length}] : [];
+    const sources = await hlslCandidates(doc, [...compiler, ...scopes], undefined, token, {requireComplete: true});
     const candidate = sources.find(source => source.uri === doc.uri && source.offset === active.offset);
     return candidate && !token.isCancellationRequested ? hlslOutputArgumentIssues(scopes, candidate, sources) : [];
 }
