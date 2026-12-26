@@ -31,7 +31,8 @@ import { shaderReferences, shaderReferenceCompletion } from './shaderReferences'
 import { computeKernelContexts, computeKernels, isKernelCompletion } from './computeKernels';
 import { findLocalBinding, isHlslIdentifierForRename, renameLocalBinding, visibleSourceSymbols } from './sourceSymbols';
 import { hlslRefactorContext, HlslSource } from './hlslRefactorMacros';
-import { hlslFunctionSelection, hlslPrograms, indexHlslFunction } from './hlslFunctionIndex';
+import { hlslFunctionSelection, hlslPrograms, hlslSignatureSelection, indexHlslFunction } from './hlslFunctionIndex';
+import { hlslChangeSignature } from './hlslChangeSignature';
 import { analyzeVariant } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
 import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros } from './variantGroups';
@@ -77,6 +78,7 @@ const includes = /^\s*#\s*include(?:_with_pragmas)?\s*["<]([^">\r\n]+)[">]/gm;
 const dynamicInclude = /^[ \t]*#\s*include(?:_with_pragmas)?\b[ \t]*(?![ \t]*["<])[A-Za-z_]/m;
 const unityShaderSpellingCode = 'unity-shader-spelling';
 const extractLocalKind = CodeActionKind.RefactorExtract + '.variable';
+const changeSignatureKind = CodeActionKind.RefactorRewrite + '.signature';
 
 let workspaceRoots: string[] = [];
 let supportsWatchers = false;
@@ -104,7 +106,9 @@ connection.onInitialize(params => {
             signatureHelpProvider: {triggerCharacters: ['(', ','], retriggerCharacters: [',']},
             completionProvider: { triggerCharacters: ['"', '/', '\\', '.'] }, hoverProvider: true,
             semanticTokensProvider: {legend: semanticLegend, full: true},
-            codeActionProvider: {codeActionKinds: [CodeActionKind.QuickFix, CodeActionKind.RefactorInline, extractLocalKind]},
+            codeActionProvider: {
+                codeActionKinds: [CodeActionKind.QuickFix, CodeActionKind.RefactorInline, extractLocalKind, changeSignatureKind]
+            },
             diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
         }
     };
@@ -802,6 +806,34 @@ async function functionShaderBinding(doc: TextDocument, offset: number, token: C
         index = await indexHlslFunction(selection, file, {...inputs, programs: activePrograms}, newName);
     if (!index || inputs.cancelled()) return;
     return {...workspace, selection, index};
+}
+
+async function signatureActions(doc: TextDocument, start: number, end: number, token: CancellationToken): Promise<CodeAction[]> {
+    const segment = refactorSegment(doc, start);
+    const selected = segment && hlslSignatureSelection(segment, start);
+    if (!segment || !selected) return [];
+    const {selection, parameter} = selected;
+    if (end > selection.occurrence.token.list.slots[parameter].end) return [];
+    const workspace = await hlslRefactorWorkspace(doc, segment, start, token, true);
+    if (!workspace) return [];
+    const {file, inputs, standaloneInclude, activePrograms} = workspace;
+    const plans = await hlslChangeSignature(selection, parameter, file, inputs,
+        standaloneInclude ? {...inputs, programs: activePrograms} : undefined);
+    if (!plans.length || token.isCancellationRequested) return [];
+    const editable = new Set<string>();
+    for (const name of new Set(plans.flatMap(plan => plan.files.map(edit => edit.source.file)))) {
+        if (token.isCancellationRequested) return [];
+        if (await canRenameShaderSource(workspace.root, name)) editable.add(name);
+    }
+    if (!await workspace.unchanged()) return [];
+    return plans.filter(plan => plan.files.every(item => editable.has(item.source.file))).map(plan => ({
+        title: plan.title, kind: changeSignatureKind,
+        edit: {documentChanges: plan.files.map(item => {
+            const document = workspace.document(item.source);
+            return TextDocumentEdit.create({uri: workspace.uri(item.source), version: item.source.version},
+                item.replacements.map(edit => TextEdit.replace(sourceRange(document, edit), edit.text)));
+        })}
+    }));
 }
 
 async function fieldShaderBinding(doc: TextDocument, offset: number, token: CancellationToken, newName?: string) {
@@ -1591,6 +1623,9 @@ connection.onCodeAction(async (request, token) => {
     const startOffset = doc.offsetAt(request.range.start);
     const endOffset = doc.offsetAt(request.range.end);
     const invoked = request.context.triggerKind !== CodeActionTriggerKind.Automatic;
+    const wantsSignature = !only || only.some(kind =>
+        kind === CodeActionKind.Refactor || kind === CodeActionKind.RefactorRewrite || kind === changeSignatureKind);
+    if (invoked && wantsSignature) actions.push(...await signatureActions(doc, startOffset, endOffset, token));
     const wantsExtract = !only || only.some(kind =>
         kind === CodeActionKind.Refactor || kind === CodeActionKind.RefactorExtract || kind === extractLocalKind);
     if (invoked && wantsExtract && startOffset < endOffset && endOffset - startOffset <= 2048 &&

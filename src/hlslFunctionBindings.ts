@@ -4,12 +4,17 @@ import { Segment, withoutComments } from './shader';
 
 interface OffsetRange { start: number; end: number }
 
+export interface HlslParameterList extends OffsetRange {
+    slots: OffsetRange[];
+}
+
 interface Occurrence extends OffsetRange {
     name: string;
     conditional: boolean;
 }
 
 export interface HlslParameter {
+    name: string;
     type: string;
     qualifier?: 'in' | 'out' | 'inout';
     hasDefault: boolean;
@@ -17,6 +22,9 @@ export interface HlslParameter {
 
 export interface HlslFunctionDeclaration extends Occurrence {
     parameters: HlslParameter[];
+    list: HlslParameterList;
+    attributed?: true;
+    semantic?: true;
     returnType?: string;
     prototype: boolean;
     qualified: boolean;
@@ -25,6 +33,7 @@ export interface HlslFunctionDeclaration extends Occurrence {
 
 export interface HlslFunctionCall extends Occurrence {
     arguments: (OffsetRange & {type?: string})[];
+    list: HlslParameterList;
     qualified: boolean;
     close: number;
 }
@@ -150,7 +159,7 @@ function parameter(text: string): HlslParameter | undefined {
     const qualifier = /\b(inout|in|out)\b/.exec(prefix)?.[1] as HlslParameter['qualifier'];
     const type = (split[1].slice(prefix.length) + split[3]).replace(/\s+/g, '');
     if (!/^[A-Za-z_]\w*(?:::\w+)*(?:<[^;{}()]+>)?(?:\[[^\]]*\])*$/.test(type)) return;
-    return {type, qualifier, hasDefault: text.includes('=')};
+    return {name: split[2], type, qualifier, hasDefault: text.includes('=')};
 }
 
 function scalarLiteral(text: string): string | undefined {
@@ -255,11 +264,19 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
             if (!occurrence.qualified) continue;
         }
         if (generic !== undefined) continue;
+        const list = (): HlslParameterList => ({
+            start: segment.offset + tokens[open].index + 1,
+            end: closingOffset - 1,
+            slots: arguments_.map(([first, last]) => ({
+                start: segment.offset + tokens[first - 1].index + 1, end: segment.offset + tokens[last].index
+            }))
+        });
         let after = end + 1;
-        if (word(after) === ':' && identifier.test(word(after + 1))) after += 2;
+        const semantic = word(after) === ':' && identifier.test(word(after + 1));
+        if (semantic) after += 2;
 
-        const namePrefix = source.slice(tokens[statement]?.index, tokens[i].index)
-            .replace(/\[[^\]]*\]/g, '').trim();
+        const prefix = source.slice(tokens[statement]?.index, tokens[i].index);
+        const namePrefix = prefix.replace(/\[[^\]]*\]/g, '').trim();
         const returnType = /^(?:[A-Za-z_]\w*\s+)*[A-Za-z_]\w*(?:\s*::\s*\w+)*(?:\s*<[^;{}()]+>)?(?:\s+[A-Za-z_]\w*\s*::)?$/;
         const functionLike = i > statement && returnType.test(namePrefix) && !controls.test(namePrefix);
         if (functionLike && ['{', ';'].includes(word(after))) {
@@ -272,7 +289,8 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
                 const bodyEnd = word(after) === '{' ? close.get(after) : undefined;
                 const definition = bodyEnd === undefined ? undefined : {start: segment.offset + tokens[statement].index,
                     body: segment.offset + tokens[after].index, end: segment.offset + tokens[bodyEnd].index + 1};
-                declarations.push({...occurrence, qualified: occurrence.qualified || scopes.includes(false), parameters,
+                declarations.push({...occurrence, qualified: occurrence.qualified || scopes.includes(false), parameters, list: list(),
+                    ...(semantic ? {semantic: true} : {}), ...(prefix.includes('[') ? {attributed: true} : {}),
                     ...(identifier.test(type) ? {returnType: type} : {}), ...(definition ? {definition} : {}), prototype: word(after) === ';'});
                 continue;
             }
@@ -280,7 +298,7 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
             continue;
         }
 
-        calls.push({...occurrence, close: closingOffset, arguments: argumentRanges()});
+        calls.push({...occurrence, close: closingOffset, arguments: argumentRanges(), list: list()});
     }
     return {declarations, calls, constructors, entries: parsed.entries, includes: parsed.includes, macroNames: [...parsed.macroNames],
         uncertainNames: [...parsed.uncertainNames], balanced};

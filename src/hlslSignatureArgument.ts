@@ -1,0 +1,80 @@
+import {hlslExpressionTokens, parseHlslExpression, type HlslExpression} from './hlslExpression';
+import {hlslNumericShape} from './hlslNumericTypes';
+import type {Segment} from './shader';
+import {cleanHlsl} from './hlslSignatures';
+import {hlslLocalProbe, hlslVisibleSymbolLookup} from './sourceSymbols';
+
+interface Argument {
+    start: number;
+    end: number;
+}
+
+const stableNumeric = /^(?:bool|int|uint|float|double)(?:[2-4](?:x[2-4])?)?$/;
+
+/** Cross-backend evidence for an exact overload match. */
+export function hlslStableSignatureType(type: string, macros: ReadonlySet<string>) {
+    return stableNumeric.test(type) && !macros.has(type);
+}
+
+export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<string>) {
+    const lookup = hlslVisibleSymbolLookup([segment]);
+    const probe = hlslLocalProbe(segment);
+    const text = segment.text;
+    const offset = segment.offset;
+    const clean = cleanHlsl(text, true);
+    const volatileFunctions = new Map<number, boolean>();
+
+    function expression(argument: Argument) {
+        const raw = text.slice(argument.start - offset, argument.end - offset);
+        if (raw.length > 2048 || /\\(?:\r\n|\r|\n)/.test(raw)) return;
+        const tokens = hlslExpressionTokens(cleanHlsl(raw, true), argument.start);
+        if (tokens.some(token => macros.has(token.text))) return;
+        return parseHlslExpression(tokens, 0, tokens.length);
+    }
+
+    function numericLocal(node: HlslExpression) {
+        const binding = probe(node.text, node.start);
+        if (!binding.declaration || !binding.function) return;
+        const {start, end} = binding.function;
+        if (!volatileFunctions.has(start))
+            volatileFunctions.set(start, /\bvolatile\b/.test(clean.slice(start - offset, end - offset)));
+        if (volatileFunctions.get(start)) return;
+        const symbol = lookup(node.text, node.start);
+        if (symbol?.value && !symbol.value.ambiguous && symbol.value.arrayRank >= 0 &&
+            !macros.has(symbol.detail) && hlslNumericShape(symbol.detail)) return symbol;
+    }
+
+    function pure(node: HlslExpression): boolean {
+        if (node.kind === 'name') return Boolean(numericLocal(node));
+        if (node.kind === 'call') return false;
+        // Numeric members and indices can only read a value that was already
+        // available in this invocation. Resource loads and calls are excluded.
+        return node.children.every(pure);
+    }
+
+    function exact(node: HlslExpression): string | undefined {
+        if (node.kind === 'group') return exact(node.children[0]);
+        if (node.kind === 'cast' || node.kind === 'constructor') return node.text;
+        if (node.kind === 'name') {
+            const symbol = numericLocal(node);
+            if (symbol?.value?.arrayRank === 0) return symbol.detail;
+            return;
+        }
+        if (node.kind !== 'literal') return;
+        if (node.text === 'true' || node.text === 'false') return 'bool';
+        if (/^(?:0[xX][\da-f]+|0[bB][01]+|\d+)u$/i.test(node.text) && Number(node.text.slice(0, -1)) <= 0xffffffff) return 'uint';
+        if (/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?f$/i.test(node.text)) return 'float';
+    }
+
+    return {
+        pure(argument: Argument) {
+            const node = expression(argument);
+            return Boolean(node && pure(node));
+        },
+        exact(argument: Argument) {
+            const node = expression(argument);
+            const type = node && exact(node);
+            if (type && hlslStableSignatureType(type, macros)) return type;
+        }
+    };
+}

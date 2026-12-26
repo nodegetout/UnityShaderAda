@@ -12,6 +12,20 @@ const include = /^[ \t]*#[ \t]*include(?:_with_pragmas)?\b([^\r\n]*)/gm;
 const kernel = /^[ \t]*#[ \t]*pragma[ \t]+kernel[ \t]+[A-Za-z_]\w*([^\r\n]*)/gm;
 const variants = /^[ \t]*#[ \t]*pragma[ \t]+(?:multi_compile|shader_feature)(?:_local)?(?:_(?:vertex|fragment|geometry|hull|domain|raytracing))?[ \t]+([^\r\n]*)/gm;
 
+export function hlslPragmaMacroNames(text: string) {
+    const names = new Set<string>();
+    for (const match of text.matchAll(variants)) {
+        for (const keyword of match[1].trim().split(/\s+/)) if (/^[A-Za-z_]\w*$/.test(keyword)) names.add(keyword);
+    }
+    for (const match of text.matchAll(kernel)) {
+        for (const name of match[1].trim().split(/\s+/)) {
+            const symbol = /^([A-Za-z_]\w*)(?:=.*)?$/.exec(name);
+            if (symbol) names.add(symbol[1]);
+        }
+    }
+    return names;
+}
+
 export async function hlslRefactorContext(sources: readonly HlslSource[], read: (file: string) => Promise<string | undefined>,
     resolve: (from: string, specifier: string) => Promise<string | undefined>, cancelled: () => boolean) {
     const visited = new Set<string>();
@@ -38,20 +52,9 @@ export async function hlslRefactorContext(sources: readonly HlslSource[], read: 
             if (!aliases.has(name)) aliases.set(name, new Set());
             aliases.get(name)!.add(target);
         }
-        for (const match of text.matchAll(variants)) {
-            for (const keyword of match[1].trim().split(/\s+/)) if (/^[A-Za-z_]\w*$/.test(keyword)) {
-                macros.add(keyword);
-                if (hlslNumericShape(keyword)) unsafeAliases.add(keyword);
-            }
-        }
-        for (const match of text.matchAll(kernel)) {
-            for (const name of match[1].trim().split(/\s+/)) {
-                const symbol = /^([A-Za-z_]\w*)(?:=.*)?$/.exec(name);
-                if (symbol) {
-                    macros.add(symbol[1]);
-                    if (hlslNumericShape(symbol[1])) unsafeAliases.add(symbol[1]);
-                }
-            }
+        for (const name of hlslPragmaMacroNames(text)) {
+            macros.add(name);
+            if (hlslNumericShape(name)) unsafeAliases.add(name);
         }
         for (const match of text.matchAll(include)) {
             if (cancelled()) return;
