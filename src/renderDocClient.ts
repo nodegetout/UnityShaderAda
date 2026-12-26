@@ -4,6 +4,7 @@ import { TextDecoder } from 'node:util';
 export type RenderDocMethod = 'open' | 'actions' | 'inspect' | 'close' | 'shutdown';
 export interface RenderDocClientOptions {
     timeoutMs?: number;
+    cwd?: string;
 }
 
 type ObjectRecord = Record<string, unknown>;
@@ -52,7 +53,7 @@ export class RenderDocClient {
             throw new RangeError('Invalid RenderDoc adapter timeout.');
 
         // The caller resolves and validates the executable and adapter paths.
-        this.child = spawn(executable, [...args], {shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
+        this.child = spawn(executable, [...args], {cwd: options.cwd, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
         this.child.stdout.on('data', (chunk: Buffer) => this.receive(chunk));
         this.child.stdout.on('error', error => this.fail(error));
         this.child.stdin.on('error', error => this.fail(error));

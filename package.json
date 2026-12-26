@@ -36,10 +36,62 @@
           "default": "",
           "scope": "resource",
           "description": "Absolute path to the CGIncludes directory of the project's Unity Editor. Empty uses standard Unity Hub installations."
+        },
+        "unityShaderAda.renderDoc.pythonExecutable": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path to the local Python executable that can load the RenderDoc replay module."
         }
       }
     },
+    "views": {
+      "explorer": [
+        {
+          "id": "unityShaderAda.renderDocEvents",
+          "name": "RenderDoc Events",
+          "when": "unityShaderAda.renderDocCaptureOpen"
+        },
+        {
+          "id": "unityShaderAda.renderDocEventDetails",
+          "name": "RenderDoc Event Details",
+          "when": "unityShaderAda.renderDocCaptureOpen"
+        }
+      ]
+    },
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "unityShaderAda.openRenderDocCapture",
+          "when": "isWorkspaceTrusted && resourceExtname == .rdc",
+          "group": "navigation"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "unityShaderAda.closeRenderDocCapture",
+          "when": "view == unityShaderAda.renderDocEvents",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "unityShaderAda.closeRenderDocCapture",
+          "when": "unityShaderAda.renderDocCaptureOpen"
+        }
+      ]
+    },
     "commands": [
+      {
+        "command": "unityShaderAda.openRenderDocCapture",
+        "title": "UnityShaderAda: Open RenderDoc Capture",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "unityShaderAda.closeRenderDocCapture",
+        "title": "UnityShaderAda: Close RenderDoc Capture",
+        "icon": "$(close)"
+      },
       {
         "command": "unityShaderAda.selectPassContext",
         "title": "UnityShaderAda: Select Pass Context"

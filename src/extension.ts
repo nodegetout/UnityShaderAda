@@ -6,6 +6,7 @@ import { setupShaderColorEditor } from './shaderColorEditor';
 import { setupUnityDiagnostics } from './unityDiagnostics';
 import { setupUnityLiveEditor } from './unityLiveEditor';
 import { setupVariantEditor } from './variantEditor';
+import { setupRenderDocFrameView } from './renderDocFrameView';
 import { hdrpDeprecatedNotification } from './hdrpNotice';
 
 let client: LanguageClient | undefined;
@@ -30,6 +31,7 @@ export async function activate(context: vscode.ExtensionContext) {
     setupUnityDiagnostics(context, setupUnityLiveEditor(context, client));
     setupShaderTemplates(context);
     setupShaderColorEditor(context);
+    setupRenderDocFrameView(context);
 }
 
 export async function deactivate() {

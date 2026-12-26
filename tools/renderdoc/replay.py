@@ -21,7 +21,7 @@ class ReplayError(Exception):
 
 
 def label(value, limit=256):
-    return str(value)[:limit]
+    return ''.join(' ' if ord(char) < 32 or 127 <= ord(char) <= 159 else char for char in str(value)[:limit])
 
 
 def enum_label(value):

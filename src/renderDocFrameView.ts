@@ -1,0 +1,259 @@
+import {constants} from 'node:fs';
+import {access, realpath, stat} from 'node:fs/promises';
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import {RenderDocClient, RenderDocRemoteError} from './renderDocClient';
+import {readCapture, readEventDetails, RenderDocActionPages, RenderDocCapture, RenderDocEventDetails} from './renderDocFrame';
+
+const eventsViewId = 'unityShaderAda.renderDocEvents';
+const detailViewId = 'unityShaderAda.renderDocEventDetails';
+const contextKey = 'unityShaderAda.renderDocCaptureOpen';
+const inspectCommand = 'unityShaderAda.inspectRenderDocEvent';
+const loadMoreCommand = 'unityShaderAda.loadRenderDocEvents';
+const pageSize = 150;
+
+interface FrameNode {
+    id: string;
+    label: string;
+    description?: string;
+    tooltip?: string;
+    children?: FrameNode[];
+    command?: vscode.Command;
+}
+
+class FrameTree implements vscode.TreeDataProvider<FrameNode>, vscode.Disposable {
+    private roots: FrameNode[] = [];
+    private readonly change = new vscode.EventEmitter<void>();
+    readonly onDidChangeTreeData = this.change.event;
+
+    set(nodes: FrameNode[]) {
+        this.roots = nodes;
+        this.change.fire();
+    }
+
+    getChildren(node?: FrameNode) { return node ? node.children ?? [] : this.roots; }
+
+    getTreeItem(node: FrameNode) {
+        const item = new vscode.TreeItem(node.label, node.children?.length
+            ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
+        item.id = node.id;
+        item.description = node.description;
+        item.tooltip = node.tooltip;
+        item.command = node.command;
+        return item;
+    }
+
+    dispose() { this.change.dispose(); }
+}
+
+interface CaptureSession {
+    client: RenderDocClient;
+    capture?: RenderDocCapture;
+    pages?: RenderDocActionPages;
+    queue: Promise<unknown>;
+    busy: boolean;
+    selectedEvent?: number;
+}
+
+async function localFile(file: string, extension?: string) {
+    if (!path.isAbsolute(file) || file.startsWith('\\\\') || file.startsWith('//'))
+        throw new Error('Choose an absolute local file path.');
+    const resolved = await realpath(file);
+    if (resolved.startsWith('\\\\') || resolved.startsWith('//') || !(await stat(resolved)).isFile() ||
+        extension && [file, resolved].some(name => path.extname(name).toLowerCase() !== extension))
+        throw new Error('Choose a local ' + (extension ?? 'Python executable') + ' file.');
+    return resolved;
+}
+
+function actionNodes(pages: RenderDocActionPages) {
+    const roots: FrameNode[] = [];
+    const nodes = new Map<number, FrameNode>();
+    for (const row of pages.rows) {
+        const label = row.name || 'Unnamed action';
+        const node: FrameNode = {
+            id: 'action:' + row.eventId, label, description: 'Event ' + row.eventId,
+            tooltip: row.flags + '\n' + row.indexCount + ' indices · ' + row.instanceCount + ' instances',
+            children: [], command: row.eventId > 0 ? {command: inspectCommand, title: 'Inspect RenderDoc Event', arguments: [row.eventId]} : undefined
+        };
+        nodes.set(row.eventId, node);
+        if (row.parentEventId === null) roots.push(node);
+        else nodes.get(row.parentEventId)!.children!.push(node);
+    }
+    if (pages.nextOffset !== null) roots.push({id: 'more', label: 'Load more events',
+        command: {command: loadMoreCommand, title: 'Load more RenderDoc events'}});
+    return roots;
+}
+
+function detailNodes(details: RenderDocEventDetails): FrameNode[] {
+    const shaderStages = details.pipeline.stages.map(stage => ({id: 'stage:' + stage.stage,
+        label: stage.stage, description: stage.entryPoint, tooltip: stage.resourceId}));
+    const textures = details.textures.map((texture, ordinal) => {
+        const dimensions = `${texture.width} × ${texture.height}` + (texture.depth > 1 ? ` × ${texture.depth}` : '');
+        const slot = texture.stage ? `${texture.stage} slot ${texture.slot}[${texture.arrayElement}]` : `Attachment ${texture.slot}`;
+        return {id: 'texture:' + ordinal, label: texture.name || texture.resourceId,
+            description: `${dimensions} · ${texture.format}`, tooltip: [texture.usage, slot, texture.resourceId,
+                `${texture.mips} mip levels · ${texture.arraySize} array layers`].join('\n')};
+    });
+    return [
+        {id: 'pipeline', label: details.pipeline.graphicsApi, description: details.pipeline.topology, children: shaderStages},
+        {id: 'textures', label: 'Bound textures', description: textures.length + (details.truncated ? '+' : ''), children: textures}
+    ];
+}
+
+export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
+    const events = new FrameTree();
+    const details = new FrameTree();
+    const eventsView = vscode.window.createTreeView(eventsViewId, {treeDataProvider: events, showCollapseAll: true});
+    const detailView = vscode.window.createTreeView(detailViewId, {treeDataProvider: details});
+    let current: CaptureSession | undefined;
+    let openRequest = 0;
+
+    function reset() {
+        const session = current;
+        current = undefined;
+        events.set([]);
+        details.set([]);
+        eventsView.description = undefined;
+        eventsView.message = undefined;
+        detailView.description = undefined;
+        detailView.message = undefined;
+        void vscode.commands.executeCommand('setContext', contextKey, false);
+        return session;
+    }
+
+    async function stop(session: CaptureSession | undefined) {
+        if (!session) return;
+        try {
+            if (!session.busy) await session.client.request('shutdown', {});
+        } catch {
+            // Disposal also releases the process after a replay or transport failure.
+        } finally {
+            session.client.dispose();
+        }
+    }
+
+    async function closeCapture() {
+        openRequest++;
+        await stop(reset());
+    }
+
+    async function queue<T>(session: CaptureSession, task: () => Promise<T>) {
+        const pending = session.queue.then(async () => {
+            if (session !== current) return;
+            session.busy = true;
+            try { return await task(); }
+            finally { session.busy = false; }
+        });
+        session.queue = pending.catch(() => undefined);
+        return pending;
+    }
+
+    function failed(session: CaptureSession | undefined, error: unknown) {
+        if (session && current !== session) return;
+        if (session && (!session.capture || !(error instanceof RenderDocRemoteError))) reset()?.client.dispose();
+        const message = error instanceof Error ? error.message : String(error);
+        void vscode.window.showWarningMessage('RenderDoc: ' + message);
+    }
+
+    async function readPage(session: CaptureSession, signal?: AbortSignal) {
+        const pages = session.pages!;
+        const offset = pages.nextOffset;
+        if (offset === null) return;
+        const response = await session.client.request('actions', {offset, limit: pageSize}, signal);
+        if (session !== current) return;
+        const page = pages.append(response, pageSize);
+        events.set(actionNodes(pages));
+        return page;
+    }
+
+    async function openCapture(uri?: vscode.Uri) {
+        if (!vscode.workspace.isTrusted) {
+            void vscode.window.showWarningMessage('Trust the workspace to start local RenderDoc replay.');
+            return;
+        }
+        const asset = uri ?? (await vscode.window.showOpenDialog({
+            canSelectFiles: true, canSelectMany: false, filters: {'RenderDoc captures': ['rdc']}
+        }))?.[0];
+        if (!asset) return;
+        const requested = ++openRequest;
+        let session: CaptureSession | undefined;
+        try {
+            if (asset.scheme !== 'file' || asset.authority) throw new Error('Choose a local .rdc capture.');
+            const file = await localFile(asset.fsPath, '.rdc');
+            const setting = vscode.workspace.getConfiguration('unityShaderAda').inspect<string>('renderDoc.pythonExecutable')?.globalValue;
+            if (!setting) throw new Error('Set UnityShaderAda RenderDoc Python Executable in your user settings.');
+            const python = await localFile(setting, process.platform === 'win32' ? '.exe' : undefined);
+            await access(python, constants.X_OK);
+            const script = context.asAbsolutePath(path.join('tools', 'renderdoc', 'replay.py'));
+            const capture = await vscode.window.withProgress({
+                title: 'Open RenderDoc Capture', location: vscode.ProgressLocation.Notification, cancellable: true
+            }, async (_, token) => {
+                if (requested !== openRequest) return;
+                await stop(reset());
+                if (token.isCancellationRequested || requested !== openRequest) return;
+                const client = new RenderDocClient(python, ['-B', script], {cwd: path.dirname(script), timeoutMs: 60_000});
+                const next: CaptureSession = {client, queue: Promise.resolve(), busy: false};
+                current = session = next;
+                const cancellation = new AbortController();
+                const listener = token.onCancellationRequested(() => cancellation.abort());
+                try {
+                    return await queue(next, async () => {
+                        const opened = readCapture(await client.request('open', {path: file}, cancellation.signal));
+                        if (current !== next) return;
+                        next.pages = new RenderDocActionPages(opened.actionCount);
+                        await readPage(next, cancellation.signal);
+                        if (current !== next) return;
+                        next.capture = opened;
+                        eventsView.description = path.basename(file) + ' · ' + opened.graphicsApi;
+                        if (!opened.actionCount) eventsView.message = 'This capture has no actions.';
+                        else detailView.message = 'Select a render event to inspect its pipeline and textures.';
+                        await vscode.commands.executeCommand('setContext', contextKey, true);
+                        if (current === next) void vscode.commands.executeCommand(eventsViewId + '.focus');
+                        return opened;
+                    });
+                } catch (error) {
+                    if (!cancellation.signal.aborted) throw error;
+                    if (current === next) await closeCapture();
+                } finally {
+                    listener.dispose();
+                }
+            });
+            return capture;
+        } catch (error) {
+            if (requested === openRequest) failed(session, error);
+        }
+    }
+
+    async function inspectEvent(eventId: number) {
+        const session = current;
+        if (!session?.capture || !Number.isSafeInteger(eventId) || eventId < 1 ||
+            !session.pages?.rows.some(row => row.eventId === eventId)) return;
+        session.selectedEvent = eventId;
+        try {
+            return await queue(session, async () => {
+                if (session.selectedEvent !== eventId) return;
+                const result = readEventDetails(await session.client.request('inspect', {eventId}), eventId);
+                if (current !== session || session.selectedEvent !== eventId) return;
+                if (result.pipeline.graphicsApi !== session.capture!.graphicsApi) throw new Error('The replay graphics API changed.');
+                detailView.description = 'Event ' + eventId;
+                detailView.message = undefined;
+                details.set(detailNodes(result));
+                return result;
+            });
+        } catch (error) {
+            failed(session, error);
+        }
+    }
+
+    context.subscriptions.push(events, details, eventsView, detailView, {dispose() { current?.client.dispose(); }},
+        vscode.commands.registerCommand('unityShaderAda.openRenderDocCapture', openCapture),
+        vscode.commands.registerCommand('unityShaderAda.closeRenderDocCapture', closeCapture),
+        vscode.commands.registerCommand(inspectCommand, inspectEvent),
+        vscode.commands.registerCommand(loadMoreCommand, async () => {
+            const session = current;
+            if (!session?.capture) return;
+            try { return await queue(session, () => readPage(session)); }
+            catch (error) { failed(session, error); }
+        })
+    );
+}

@@ -6,6 +6,8 @@ This adapter inspects existing local RenderDoc capture files. It opens one captu
 
 Build the native Python replay module using the official RenderDoc source and build instructions. Run the adapter with the same CPython version and architecture as the module build. Put the build's module on `PYTHONPATH` and its same-build `renderdoc.dll` alongside the module or in the DLL search path. The adapter expects this locally configured installation.
 
+Set `unityShaderAda.renderDoc.pythonExecutable` in VS Code user settings to the absolute Python executable from that installation, then use **UnityShaderAda: Open RenderDoc Capture**. The Explorer shows **RenderDoc Events** and **RenderDoc Event Details**. Choose a render event to view its metadata or **Load more events** to request another page. **UnityShaderAda: Close RenderDoc Capture** releases the replay process.
+
 [RenderDoc official source v1.43](https://github.com/baldurk/renderdoc/tree/v1.43) · [Standalone Python replay setup and ABI requirements](https://github.com/baldurk/renderdoc/blob/v1.43/docs/python_api/examples/renderdoc_intro.rst) · [Replay pipeline API](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/pipestate.h)
 
 ```sh
@@ -33,3 +35,9 @@ python -B tests/renderdoc-replay/test_replay.py
 ```
 
 The mock tests exercise action hierarchy, pagination, event validation, resource bindings, unsupported replay, cleanup, and stdout isolation with native-style FD output. The development machine is macOS arm64 with no installed RenderDoc Python module or executable. Windows replay against an authorized local capture requires a Windows verification environment.
+
+The isolated VS Code host test loads the bundled Python adapter with a mock RenderDoc module. It checks opening a fixture capture, loading a second page, retrieving metadata for events on both pages, and releasing capture resources on close. Run `npm run compile`, then the command below. Set `ADA_EXTENSION_ROOT` to test an installed VSIX instead.
+
+```sh
+node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python
+```
