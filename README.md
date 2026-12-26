@@ -24,6 +24,20 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.3.0 源码补全
+
+UnityShaderAda 在当前 Pass 的表达式中补全可见变量、参数、结构体、类型别名和函数。在 `#pragma vertex` 等入口指令的参数位置提供函数候选。宏补全依照当前游标前的 `#define` 和 `#undef`，并提供同一程序显式声明的 `shader_feature`、`multi_compile` 关键字。P0 采用静态作用域，变体求值与筛选属于 P1。
+
+在隔离 VS Code 宿主中只安装 UnityShaderAda 即可复现，语法模式由 VS Code 内置的 ShaderLab/HLSL 提供。支持 Unity Tools 的 `UnityShader` 模式。
+
+```sh
+npm test
+ADA_PREPROCESSOR_TEST=1 node test/host/run.cjs
+node test/host/builtin-symbols-run.cjs /path/to/BuiltinExample
+```
+
+BuiltinExample 实测包含 `_ReflectionTex`、`_ReflectionIntensity`、`screenUV`、片元参数 `i` 以及 `vert` 和 `frag` 函数。宿主检查源码文件校验值，宏与关键字使用独立的临时 Shader 夹具。
+
 ### 0.2.0 P0 验收
 
 | 组合 | VS Code 验收 | Unity Editor 验收 |
