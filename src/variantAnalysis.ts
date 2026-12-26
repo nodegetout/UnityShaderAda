@@ -6,6 +6,7 @@ import { resolvesVariantMacro, VariantEnvironment, variantEnvironmentMacros } fr
 
 export interface VariantSource {
     file: string;
+    originalText: string;
     segments: Segment[];
     inactive: {start: number; end: number}[];
     cursorMacros?: ReadonlyMap<string, string>;
@@ -34,10 +35,10 @@ export async function analyzeVariant(
     let active: VariantSource | undefined;
     let remainingIncludes = 512;
 
-    async function visit(file: string, segments: Segment[], initialMacros: ReadonlyMap<string, string>) {
+    async function visit(file: string, originalText: string, segments: Segment[], initialMacros: ReadonlyMap<string, string>) {
         if (cancelled()) return initialMacros;
         stack.add(file);
-        const result: VariantSource = {file, segments: [], inactive: []};
+        const result: VariantSource = {file, originalText, segments: [], inactive: []};
         sources.push(result);
         if (file === query && !active) active = result;
         let macros = initialMacros;
@@ -64,7 +65,7 @@ export async function analyzeVariant(
                 const text = textCache.get(target) ?? await read(target);
                 if (text === undefined) return;
                 textCache.set(target, text);
-                return visit(target, [{text, offset: 0}], includeMacros);
+                return visit(target, text, [{text, offset: 0}], includeMacros);
             }, capture);
             macros = parsed.macros;
             if (parsed.macrosAtOffset) result.cursorMacros = parsed.macrosAtOffset;
@@ -82,7 +83,7 @@ export async function analyzeVariant(
     const source = await read(root);
     if (source === undefined || !pass.segments.length) return {sources};
     textCache.set(root, source);
-    await visit(root, pass.segments.map(segment => ({
+    await visit(root, source, pass.segments.map(segment => ({
         offset: segment.offset,
         text: source.slice(segment.offset, segment.offset + segment.text.length)
     })), new Map([...initial, ...variantEnvironmentMacros(environment)]));

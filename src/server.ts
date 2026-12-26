@@ -12,7 +12,7 @@ import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
 import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
 import { csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName } from './csharpShaderNames';
-import { activeHlslCall, cleanHlsl, hlslSignatures, hlslTokens } from './hlslSignatures';
+import { activeHlslCall, cleanHlsl, hlslSignatures, hlslTokens, HlslSignatureSegment } from './hlslSignatures';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
@@ -888,6 +888,11 @@ function unityDocumentation(reference: UnityShaderReference) {
         '```hlsl\n' + reference.syntax + '\n```' + include + '\n\n' + `[Unity Manual](${reference.url})`;
 }
 
+function escapedCommentMarkdown(text: string) {
+    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/[\\`*_{}\[\]()#+.!|~-]/g, '\\$&');
+}
+
 connection.onHover(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return;
@@ -941,6 +946,24 @@ connection.onHover(async (request, token) => {
                 relative !== '..' && !relative.startsWith('..' + path.sep);
             if (!token.isCancellationRequested && (library || builtin) && unityReferenceMatches(unity.reference, builtin, [library]))
                 return {contents: [{language: 'hlsl', value: text}, unityDocumentation(unity.reference)], range: sourceRange(doc, unity)};
+        }
+        if (active && !isCsharp(doc) && !token.isCancellationRequested) {
+            const originalText = file.getText();
+            const definitionOffset = file.offsetAt(result.range.start);
+            const name = /^[A-Za-z_]\w*/.exec(originalText.slice(definitionOffset))?.[0];
+            const definition = name && hlslSignatures(visibleSegments(originalText, definitionOffset, isShaderLab(file))
+                .map(segment => ({...segment, originalText})), name, definitionOffset)[0];
+            if (definition && definition.documentation) {
+                const {summary, returns, parameters} = definition.documentation;
+                const prose = [escapedCommentMarkdown(summary)];
+                for (const [index, value] of parameters.entries()) {
+                    if (!value) continue;
+                    const [start, end] = definition.parameters[index];
+                    prose.push(escapedCommentMarkdown(definition.label.slice(start, end)) + ' — ' + escapedCommentMarkdown(value));
+                }
+                if (returns) prose.push('**Returns** ' + escapedCommentMarkdown(returns));
+                return {contents: [{language: 'hlsl', value: definition.label}, prose.filter(Boolean).join('\n\n')]};
+            }
         }
         return {contents: {language: 'hlsl', value: text}};
     }
@@ -1197,18 +1220,21 @@ connection.onCompletion(async (request, token) => {
     ];
 });
 async function signatureCandidates(doc: TextDocument, segments: Segment[],
-    evaluated: Awaited<ReturnType<typeof preview>>, token: CancellationToken, requireComplete = false) {
+    evaluated: Awaited<ReturnType<typeof preview>>, token: CancellationToken,
+    {requireComplete = false, documentation = false} = {}): Promise<HlslSignatureSegment[]> {
+    const withSource = (scope: Segment[], originalText: string): HlslSignatureSegment[] =>
+        documentation ? scope.map(segment => ({...segment, originalText})) : scope;
     const view = evaluated?.analysis.active;
     if (view && evaluated) {
-        return evaluated.analysis.sources.flatMap(file => file.segments);
+        return evaluated.analysis.sources.flatMap(file => withSource(file.segments, file.originalText));
     }
     if (requireComplete && segments.some(segment => dynamicInclude.test(segment.text))) return [];
     if (doc.uri.startsWith('file:') && segments.some(segment => segment.text.match(includes))) {
         const env = await environment(doc);
         const visited = new Set([doc.uri]);
         let incomplete = false;
-        const scan = async (file: TextDocument, scope: Segment[]): Promise<Segment[]> => {
-            const discovered: Segment[] = [];
+        const scan = async (file: TextDocument, scope: Segment[]): Promise<HlslSignatureSegment[]> => {
+            const discovered: HlslSignatureSegment[] = [];
             for (const segment of scope) {
                 if (requireComplete && dynamicInclude.test(segment.text)) incomplete = true;
                 for (const inc of segment.text.matchAll(includes)) {
@@ -1229,16 +1255,17 @@ async function signatureCandidates(doc: TextDocument, segments: Segment[],
                         incomplete = true;
                         continue;
                     }
-                    const visible = visibleSegments(dependency.getText(), 0, false);
-                    discovered.push(...visible, ...await scan(dependency, visible));
+                    const source = dependency.getText();
+                    const visible = visibleSegments(source, 0, false);
+                    discovered.push(...withSource(visible, source), ...await scan(dependency, visible));
                 }
             }
             return discovered;
         };
         const dependencies = await scan(doc, segments);
-        return requireComplete && incomplete ? [] : [...segments, ...dependencies];
+        return requireComplete && incomplete ? [] : [...withSource(segments, doc.getText()), ...dependencies];
     }
-    return segments;
+    return withSource(segments, doc.getText());
 }
 
 connection.onSignatureHelp(async (request, token) => {
@@ -1256,7 +1283,7 @@ connection.onSignatureHelp(async (request, token) => {
     const relativeOffset = offset - scope.offset;
     const call = activeHlslCall(scope.text, relativeOffset);
     if (!call) return;
-    const candidates = await signatureCandidates(doc, segments, evaluated, token);
+    const candidates = await signatureCandidates(doc, segments, evaluated, token, {documentation: true});
     if (token.isCancellationRequested) return;
     const sourceSignatures = hlslSignatures(candidates, call.name);
     const intrinsic = !sourceSignatures.length && activeHlslCall(scope.text, relativeOffset, true) &&
@@ -1266,9 +1293,17 @@ connection.onSignatureHelp(async (request, token) => {
     const activeSignature = Math.max(0, signatures.findIndex(signature => signature.parameters.length > call.argument));
     const count = signatures[activeSignature].parameters.length;
     return {
-        signatures: signatures.map(signature => ({label: signature.label,
-            documentation: intrinsic && {kind: MarkupKind.Markdown, value: intrinsic.summary + '\n\n' + `[Microsoft Learn](${intrinsic.url})`},
-            parameters: signature.parameters.map(label => ({label}))})),
+        signatures: signatures.map(signature => {
+            const comments = signature.documentation;
+            const prose = [comments?.summary, comments?.returns && 'Returns: ' + comments.returns].filter(Boolean).join('\n\n');
+            return {label: signature.label,
+                documentation: intrinsic ? {kind: MarkupKind.Markdown, value: intrinsic.summary + '\n\n' + `[Microsoft Learn](${intrinsic.url})`}
+                    : prose ? {kind: MarkupKind.PlainText, value: prose} : undefined,
+                parameters: signature.parameters.map((label, index) => {
+                    const value = comments?.parameters[index];
+                    return {label, documentation: value ? {kind: MarkupKind.PlainText, value} : undefined};
+                })};
+        }),
         activeSignature,
         activeParameter: count ? Math.min(call.argument, count - 1) : undefined
     };
@@ -1299,7 +1334,7 @@ async function spellingDiagnostics(doc: TextDocument, scopes: Segment[][], token
             if (reference) suggestions.push({name, offset: active.offset + item.index, replacement: reference.name});
         }
         if (!suggestions.length) continue;
-        const candidates = await signatureCandidates(doc, segments, undefined, token, true);
+        const candidates = await signatureCandidates(doc, segments, undefined, token, {requireComplete: true});
         if (!candidates.length || token.isCancellationRequested) continue;
         const declared = macroDeclarations(candidates);
         const checked = new Map<string, boolean>();

@@ -1,5 +1,6 @@
 import {Segment} from './shader';
 import {inCommentOrString} from './shaderCompletion';
+import {hlslDocumentationAt} from './hlslDocumentation';
 
 const identifier = /^[A-Za-z_]\w*$/;
 const notFunction = /^(?:if|for|while|switch|return|sizeof|register|packoffset|defined)$/;
@@ -47,6 +48,15 @@ export function activeHlslCall(source: string, offset: number, directOnly = fals
 export interface HlslSignature {
     label: string;
     parameters: [number, number][];
+    documentation?: {
+        summary: string;
+        returns?: string;
+        parameters: (string | undefined)[];
+    };
+}
+
+export interface HlslSignatureSegment extends Segment {
+    originalText?: string;
 }
 
 export function makeHlslSignature(returnType: string, name: string, args: readonly string[]): HlslSignature {
@@ -60,9 +70,10 @@ export function makeHlslSignature(returnType: string, name: string, args: readon
     return {label: label + ')', parameters};
 }
 
-export function hlslSignatures(segments: readonly Segment[], name: string): HlslSignature[] {
+export function hlslSignatures(segments: readonly HlslSignatureSegment[], name: string, declarationOffset?: number): HlslSignature[] {
     if (!identifier.test(name) || notFunction.test(name)) return [];
     const signatures = new Map<string, HlslSignature>();
+    const conflictingDocumentation = new Set<string>();
     for (const segment of segments) {
         const source = cleanHlsl(segment.text);
         const lexed = hlslTokens(source);
@@ -74,6 +85,7 @@ export function hlslSignatures(segments: readonly Segment[], name: string): Hlsl
                 continue;
             }
             if (word !== name || lexed[i+1]?.[0] !== '(' || i <= statement) continue;
+            if (declarationOffset !== undefined && segment.offset + lexed[i].index !== declarationOffset) continue;
             const returnType = source.slice(lexed[statement].index, lexed[i].index)
                 .replace(/\[[^\]]*\]/g, '').trim().replace(/\s+/g, ' ');
             if (!/^[a-z_][\w\s:<>,]*$/i.test(returnType) ||
@@ -103,7 +115,28 @@ export function hlslSignatures(segments: readonly Segment[], name: string): Hlsl
             if (args.length === 1 && args[0] === 'void') args.length = 0;
             if (!args.every(arg => /^[A-Za-z_]\w*(?:\s*::\s*\w+)*(?:\s*<[^]+?>)?\s+[A-Za-z_]/.test(arg))) continue;
             const signature = makeHlslSignature(returnType, name, args);
-            signatures.set(signature.label, signature);
+            const previous = signatures.get(signature.label);
+            const originalText = segment.originalText;
+            if (originalText && !conflictingDocumentation.has(signature.label)) {
+                const documentation = hlslDocumentationAt(originalText, segment.offset + lexed[statement].index);
+                if (documentation) {
+                    signature.documentation = {
+                        summary: documentation.summary,
+                        returns: documentation.returns,
+                        parameters: args.map(arg => {
+                            const parameter = /\b([A-Za-z_]\w*)\s*(?=\[|:(?!:)|=|$)/.exec(arg)?.[1];
+                            return parameter ? documentation.parameters.get(parameter) : undefined;
+                        })
+                    };
+                }
+            }
+            if (!previous) signatures.set(signature.label, signature);
+            else if (!previous.documentation && signature.documentation) previous.documentation = signature.documentation;
+            else if (previous.documentation && signature.documentation &&
+                JSON.stringify(previous.documentation) !== JSON.stringify(signature.documentation)) {
+                delete previous.documentation;
+                conflictingDocumentation.add(signature.label);
+            }
         }
     }
     return [...signatures.values()];
