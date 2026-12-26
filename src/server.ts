@@ -8,6 +8,7 @@ import {
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { macEditorIncludes } from './hub';
+import { readPipelineContext } from './pipeline';
 import { missingLocalEntries } from './entries';
 import { compatibilityIssues } from './compatibility';
 import { readEditorVersion } from './editor';
@@ -112,6 +113,15 @@ connection.onDefinition(async (request, token) => {
 connection.onHover(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return;
+    const lineText = doc.getText(Range.create(request.position.line, 0, request.position.line + 1, 0));
+    const header = /^\s*Shader\s+"[^"]+"/.exec(lineText);
+    if (doc.languageId === 'shaderlab' && header && request.position.character < header[0].length) {
+        const env = await environment(doc);
+        if (env.version) {
+            const pipeline = await readPipelineContext(env.root, env.editorIncludes);
+            return {contents: {kind: 'plaintext', value: 'Unity ' + env.version + '\n' + pipeline}};
+        }
+    }
     const result = await target(doc, doc.offsetAt(request.position), token);
     if (!result) return;
     const file = await loadDocument(fileURLToPath(result.uri));
