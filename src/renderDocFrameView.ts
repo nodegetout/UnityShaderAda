@@ -3,8 +3,9 @@ import {access, realpath, stat} from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {RenderDocClient, RenderDocRemoteError} from './renderDocClient';
-import {readCapture, readEventDetails, readTexturePreview, renderDocPreviewMip, RenderDocActionPages, RenderDocCapture,
-    RenderDocEventDetails, RenderDocTexturePreview, RenderDocTextureSelection} from './renderDocFrame';
+import {readCapture, readEventDetails, readTexturePreview, renderDocPreviewMip, renderDocActionFilter, RenderDocAction,
+    RenderDocActionPages, RenderDocCapture, RenderDocEventDetails, RenderDocFilterPages, RenderDocTexturePreview,
+    RenderDocTextureSelection} from './renderDocFrame';
 import {renderDocTextureView} from './renderDocTextureView';
 import {renderDocVertexView, RenderDocVertexSelection} from './renderDocVertexView';
 import {readVertexPage, RenderDocVertexPage} from './renderDocVertices';
@@ -15,6 +16,10 @@ import {readPixel} from './renderDocPixel';
 const eventsViewId = 'unityShaderAda.renderDocEvents';
 const detailViewId = 'unityShaderAda.renderDocEventDetails';
 const contextKey = 'unityShaderAda.renderDocCaptureOpen';
+const filterContextKey = 'unityShaderAda.renderDocEventFilterActive';
+const filterCommand = 'unityShaderAda.filterRenderDocEvents';
+const clearFilterCommand = 'unityShaderAda.clearRenderDocEventFilter';
+const drawsFilterCommand = 'unityShaderAda.toggleRenderDocDrawFilter';
 const inspectCommand = 'unityShaderAda.inspectRenderDocEvent';
 const loadMoreCommand = 'unityShaderAda.loadRenderDocEvents';
 const textureCommand = 'unityShaderAda.previewRenderDocTexture';
@@ -58,11 +63,15 @@ class FrameTree implements vscode.TreeDataProvider<FrameNode>, vscode.Disposable
 
 interface CaptureSession {
     client: RenderDocClient;
+    captureName: string;
     capture?: RenderDocCapture;
     pages?: RenderDocActionPages;
+    filter?: RenderDocFilterPages;
+    filterRequest: number;
     queue: Promise<unknown>;
     busy: boolean;
     selectedEvent?: number;
+    selectedAction?: RenderDocAction;
     eventDetails?: RenderDocEventDetails;
     textureRequest: number;
     pixelRequest: number;
@@ -82,7 +91,7 @@ async function localFile(file: string, extension?: string) {
     return resolved;
 }
 
-function actionNodes(pages: RenderDocActionPages) {
+function actionNodes(pages: Pick<RenderDocActionPages, 'rows' | 'nextOffset'>) {
     const roots: FrameNode[] = [];
     const nodes = new Map<number, FrameNode>();
     for (const row of pages.rows) {
@@ -147,6 +156,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         textures.dispose();
         vertices.dispose();
         void vscode.commands.executeCommand('setContext', contextKey, false);
+        void vscode.commands.executeCommand('setContext', filterContextKey, false);
         return session;
     }
 
@@ -184,6 +194,18 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         void vscode.window.showWarningMessage('RenderDoc: ' + message);
     }
 
+    function updateEvents(session: CaptureSession) {
+        const pages = session.filter ?? session.pages;
+        if (!pages) return;
+        events.set(actionNodes(pages));
+        if (!session.capture) return;
+        const matches = session.filter?.matchCount;
+        eventsView.description = session.captureName + ' · ' + session.capture.graphicsApi +
+            (matches === undefined ? '' : ` · ${matches} ${matches === 1 ? 'match' : 'matches'}`);
+        eventsView.message = matches === 0 ? 'No matching events.' :
+            session.capture.actionCount === 0 ? 'This capture has no actions.' : undefined;
+    }
+
     async function readPage(session: CaptureSession, signal?: AbortSignal) {
         const pages = session.pages!;
         const offset = pages.nextOffset;
@@ -191,8 +213,65 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         const response = await session.client.request('actions', {offset, limit: pageSize}, signal);
         if (session !== current) return;
         const page = pages.append(response, pageSize);
-        events.set(actionNodes(pages));
+        updateEvents(session);
         return page;
+    }
+
+    async function readFilteredPage(session: CaptureSession, pages: RenderDocFilterPages, requested: number) {
+        const offset = pages.nextOffset;
+        if (offset === null || session.filterRequest !== requested) return;
+        const response = await session.client.request('filterActions', {...pages.filter, offset, limit: pageSize});
+        if (current !== session || session.filterRequest !== requested) return;
+        const page = pages.append(response, pageSize);
+        session.filter = pages;
+        updateEvents(session);
+        void vscode.commands.executeCommand('setContext', filterContextKey, true);
+        return page;
+    }
+
+    function clearFilter() {
+        const session = current;
+        if (!session?.capture) return false;
+        session.filterRequest++;
+        session.filter = undefined;
+        updateEvents(session);
+        void vscode.commands.executeCommand('setContext', filterContextKey, false);
+        return true;
+    }
+
+    async function filterEvents(selection?: unknown) {
+        const session = current;
+        if (!session?.capture) return;
+        if (selection === undefined) {
+            const query = await vscode.window.showInputBox({
+                title: 'Filter RenderDoc Events',
+                prompt: 'Search action names or enter an exact event ID',
+                value: session.filter?.filter.query ?? '',
+                validateInput(value) {
+                    try { renderDocActionFilter({query: value, drawsOnly: false}); }
+                    catch { return 'Enter up to 256 characters without control characters.'; }
+                    return undefined;
+                }
+            });
+            if (query === undefined || session !== current) return;
+            selection = {query, drawsOnly: session.filter?.filter.drawsOnly ?? false};
+        }
+        if (!selection || typeof selection !== 'object' || !('query' in selection) || !('drawsOnly' in selection) ||
+            typeof selection.query !== 'string' || typeof selection.drawsOnly !== 'boolean') return;
+        let filter: ReturnType<typeof renderDocActionFilter>;
+        try { filter = renderDocActionFilter({query: selection.query, drawsOnly: selection.drawsOnly}); }
+        catch { return; }
+        if (!filter.query && !filter.drawsOnly) {
+            clearFilter();
+            return;
+        }
+        const requested = ++session.filterRequest;
+        try {
+            const pages = new RenderDocFilterPages(session.capture.actionCount, filter);
+            return await queue(session, () => readFilteredPage(session, pages, requested));
+        } catch (error) {
+            if (session.filterRequest === requested) failed(session, error);
+        }
     }
 
     async function openCapture(uri?: vscode.Uri) {
@@ -221,7 +300,8 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
                 await stop(reset());
                 if (token.isCancellationRequested || requested !== openRequest) return;
                 const client = new RenderDocClient(python, ['-B', script], {cwd: path.dirname(script), timeoutMs: 60_000});
-                const next: CaptureSession = {client, queue: Promise.resolve(), busy: false, textureRequest: 0, pixelRequest: 0, vertexRequest: 0};
+                const next: CaptureSession = {client, captureName: path.basename(file), queue: Promise.resolve(), busy: false,
+                    filterRequest: 0, textureRequest: 0, pixelRequest: 0, vertexRequest: 0};
                 current = session = next;
                 const cancellation = new AbortController();
                 const listener = token.onCancellationRequested(() => cancellation.abort());
@@ -233,9 +313,8 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
                         await readPage(next, cancellation.signal);
                         if (current !== next) return;
                         next.capture = opened;
-                        eventsView.description = path.basename(file) + ' · ' + opened.graphicsApi;
-                        if (!opened.actionCount) eventsView.message = 'This capture has no actions.';
-                        else detailView.message = 'Select a render event to inspect its pipeline and textures.';
+                        updateEvents(next);
+                        if (opened.actionCount) detailView.message = 'Select a render event to inspect its pipeline and textures.';
                         await vscode.commands.executeCommand('setContext', contextKey, true);
                         if (current === next) void vscode.commands.executeCommand(eventsViewId + '.focus');
                         return opened;
@@ -255,8 +334,9 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
 
     async function inspectEvent(eventId: number) {
         const session = current;
-        if (!session?.capture || !Number.isSafeInteger(eventId) || eventId < 1 ||
-            !session.pages?.rows.some(row => row.eventId === eventId)) return;
+        if (!session?.capture || !Number.isSafeInteger(eventId) || eventId < 1) return;
+        const action = (session.filter ?? session.pages)?.rows.find(row => row.eventId === eventId);
+        if (!action) return;
         if (session.selectedEvent !== eventId) {
             session.eventDetails = undefined;
             session.textureRequest++;
@@ -270,6 +350,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
             detailView.message = 'Reading event details…';
         }
         session.selectedEvent = eventId;
+        session.selectedAction = action;
         try {
             return await queue(session, async () => {
                 if (session.selectedEvent !== eventId) return;
@@ -348,8 +429,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
             !session.eventDetails.pipeline.stages.some(stage => stage.stage === 'Vertex')) return;
         if (!selection || typeof selection !== 'object') return;
         const {instance = 0, view = 0, offset = 0} = selection;
-        const action = session.pages?.rows.find(row => row.eventId === eventId);
-        const instances = action?.instanceCount ?? 0;
+        const instances = session.selectedAction?.instanceCount ?? 0;
         if (![instance, view, offset].every(value => Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff) ||
             instance >= instances) return;
         const requested = ++session.vertexRequest;
@@ -413,6 +493,11 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
     context.subscriptions.push(events, details, eventsView, detailView, textures, vertices, {dispose() { current?.client.dispose(); }},
         vscode.commands.registerCommand('unityShaderAda.openRenderDocCapture', openCapture),
         vscode.commands.registerCommand('unityShaderAda.closeRenderDocCapture', closeCapture),
+        vscode.commands.registerCommand(filterCommand, filterEvents),
+        vscode.commands.registerCommand(clearFilterCommand, clearFilter),
+        vscode.commands.registerCommand(drawsFilterCommand, () => filterEvents({
+            query: current?.filter?.filter.query ?? '', drawsOnly: !current?.filter?.filter.drawsOnly
+        })),
         vscode.commands.registerCommand(inspectCommand, inspectEvent),
         vscode.commands.registerCommand(textureCommand, previewTexture),
         vscode.commands.registerCommand('unityShaderAda.sampleRenderDocPixel', samplePixel),
@@ -422,8 +507,16 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         vscode.commands.registerCommand(loadMoreCommand, async () => {
             const session = current;
             if (!session?.capture) return;
-            try { return await queue(session, () => readPage(session)); }
-            catch (error) { failed(session, error); }
+            const active = session.filter;
+            const requested = session.filterRequest;
+            try {
+                return await queue(session, () => {
+                    if (session.filter !== active || session.filterRequest !== requested) return Promise.resolve(undefined);
+                    return active ? readFilteredPage(session, active, requested) : readPage(session);
+                });
+            } catch (error) {
+                if (session.filterRequest === requested) failed(session, error);
+            }
         })
     );
 }

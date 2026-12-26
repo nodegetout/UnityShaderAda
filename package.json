@@ -113,6 +113,19 @@
       ],
       "view/title": [
         {
+          "command": "unityShaderAda.filterRenderDocEvents",
+          "when": "view == unityShaderAda.renderDocEvents",
+          "group": "navigation@1"
+        },
+        {
+          "command": "unityShaderAda.toggleRenderDocDrawFilter",
+          "when": "view == unityShaderAda.renderDocEvents"
+        },
+        {
+          "command": "unityShaderAda.clearRenderDocEventFilter",
+          "when": "view == unityShaderAda.renderDocEvents && unityShaderAda.renderDocEventFilterActive"
+        },
+        {
           "command": "unityShaderAda.closeRenderDocCapture",
           "when": "view == unityShaderAda.renderDocEvents",
           "group": "navigation"
@@ -135,6 +148,22 @@
         "command": "unityShaderAda.closeRenderDocCapture",
         "title": "UnityShaderAda: Close RenderDoc Capture",
         "icon": "$(close)"
+      },
+      {
+        "command": "unityShaderAda.filterRenderDocEvents",
+        "title": "UnityShaderAda: Filter RenderDoc Events",
+        "icon": "$(filter)",
+        "enablement": "unityShaderAda.renderDocCaptureOpen"
+      },
+      {
+        "command": "unityShaderAda.toggleRenderDocDrawFilter",
+        "title": "UnityShaderAda: Toggle RenderDoc Draw Calls Only",
+        "enablement": "unityShaderAda.renderDocCaptureOpen"
+      },
+      {
+        "command": "unityShaderAda.clearRenderDocEventFilter",
+        "title": "UnityShaderAda: Clear RenderDoc Event Filter",
+        "enablement": "unityShaderAda.renderDocEventFilterActive"
       },
       {
         "command": "unityShaderAda.selectPassContext",
