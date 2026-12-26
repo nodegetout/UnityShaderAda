@@ -48,3 +48,12 @@
 | 格式化 | 隔离 VS Code 测试文档、选区、CRLF、预处理缩进与 HLSL 制表符。用最小行首缩进编辑保持选区外代码。 |
 
 下一阶段继续完善 HLSL 语义作用域、重载与成员分析，并为跨语言重构补真实 C# 符号绑定。Live Testing、平台宏与 Windows 帧分析仍按矩阵验收。
+
+## 0.7.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| 模板与片段 | 隔离 VS Code 验证片段和创建未保存 Shader 或 Compute 文档。Unity 6.7.1f1 Metal 编译 Built-in Unlit、Surface 的 Pass 0，并 Dispatch Compute 内核读回 0。Unity 7.0.0b2 Metal 分别激活 URP 17.7.0 和 HDRP 17.7.0 验证 Unlit Pass 0。 |
+| Live Testing 的 Pass 编译 | Unity 6.7.1f1 Metal 通过可选 Editor 包接受 VS Code 选择的 Pass 和同名 Pass 的显式变体关键字，回传编译结果和可跳转的诊断。测试覆盖过期源码、无效 Pass、无效关键字和工程路径限制。实时渲染、场景材质关键字、Compute 实时编译与其他运行环境待验收。 |
+
+[模板复现步骤](../tests/unity-template-smoke/README.md) · [实时编译复现步骤](../tests/unity-live-bridge/README.md)

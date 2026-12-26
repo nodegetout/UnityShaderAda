@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
 const {createHash, randomUUID} = require('node:crypto');
-const {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync} = require('node:fs');
+const {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
@@ -11,7 +11,8 @@ if (!editor || !existsSync(editor) || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version))
     throw new Error('Usage: node tests/unity-live-bridge/run.cjs /path/to/Unity VERSION');
 
 const root = path.resolve(__dirname, '../..');
-const project = mkdtempSync(path.join(tmpdir(), 'unity-live-bridge-'));
+const extensionRoot = process.env.ADA_EXTENSION_ROOT || root;
+const project = realpathSync(mkdtempSync(path.join(tmpdir(), 'unity-live-bridge-')));
 const asset = 'Assets/Good.shader';
 const brokenAsset = 'Assets/Broken.shader';
 const template = (name, color) => `Shader "Hidden/UnityShaderAda/${name}" {
@@ -48,7 +49,7 @@ write(asset, template('LiveGood', 'float4(0.2, 0.5, 1, 1)'));
 write(brokenAsset, template('LiveBroken', 'UNDEFINED_LIVE_FIXTURE'));
 write('Outside.shader', template('Outside', 'float4(1,1,1,1)'));
 symlinkSync(path.join(project, 'Outside.shader'), path.join(project, 'Assets', 'Symlink.shader'));
-cpSync(path.join(root, 'unity', 'com.nodegetout.unityshaderada'),
+cpSync(path.join(extensionRoot, 'unity', 'com.nodegetout.unityshaderada'),
     path.join(project, 'Packages', 'com.nodegetout.unityshaderada'), {recursive:true});
 
 const original = sha(asset);
@@ -73,6 +74,25 @@ async function awaitJson(file, timeout) {
         await delay(100);
     }
     throw new Error('Timed out waiting for ' + file);
+}
+
+async function runHost() {
+    const code = process.env.VSCODE_EXECUTABLE || '/Applications/Visual Studio Code.app/Contents/MacOS/Code';
+    const temp = mkdtempSync(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'ada-live-'));
+    console.log('VS Code profile:', temp);
+    const env = {...process.env};
+    delete env.ELECTRON_RUN_AS_NODE;
+    const result = await new Promise((resolve, reject) => {
+        const child = spawn(code, [
+            '--user-data-dir=' + path.join(temp, 'profile'), '--extensions-dir=' + path.join(temp, 'extensions'),
+            '--disable-updates', '--disable-extensions', '--disable-workspace-trust',
+            '--extensionDevelopmentPath=' + extensionRoot,
+            '--extensionTestsPath=' + path.join(root, 'test', 'host', 'unity-live.cjs'), project
+        ], {env, stdio:'inherit', timeout:120000});
+        child.once('error', reject);
+        child.once('close', resolve);
+    });
+    assert.equal(result, 0, 'The isolated VS Code host test failed');
 }
 
 async function main() {
@@ -101,7 +121,13 @@ async function main() {
     const compile = await request({operation:'compile', assetPath:asset, sourceSha256:original, passIndex:0, keywords:['LIVE_RED']});
     assert.ok(compile.ok, compile.error);
     assert.equal(compile.compiled, true);
+    assert.deepEqual(compile.keywords, ['LIVE_RED']);
     assert.deepEqual(compile.diagnostics, []);
+
+    const unknownKeyword = await request({operation:'compile', assetPath:asset, sourceSha256:original, passIndex:0,
+        keywords:['UNKNOWN_SHADER_KEYWORD']});
+    assert.equal(unknownKeyword.ok, false);
+    assert.match(unknownKeyword.error, /does not declare keyword/);
 
     const failed = await request({operation:'compile', assetPath:brokenAsset, sourceSha256:broken, passIndex:0});
     assert.equal(failed.ok, false);
@@ -119,6 +145,7 @@ async function main() {
         const rejected = await request({operation:'inspect', assetPath:escape});
         assert.equal(rejected.ok, false, escape);
     }
+    if (process.env.ADA_LIVE_HOST === '1') await runHost();
     assert.equal(sha(asset), original);
     assert.equal(sha(brokenAsset), broken);
     console.log('ADA_CHECK Unity bridge inspected and compiled the selected variant, returned Shader errors, rejected stale hash, unavailable pass and path escapes; source unchanged');

@@ -19,6 +19,7 @@ export interface UnityLiveResponse {
     sourceSha256: string;
     passes?: {index: number; name: string}[];
     compiled?: boolean;
+    keywords?: string[];
     diagnostics?: {file: string; line: number; message: string; severity: 'warning' | 'error'}[];
 }
 
@@ -94,6 +95,8 @@ function response(data: unknown, id: string, session: string, request: UnityLive
         (!hashPattern.test(data.sourceSha256) && (data.ok || data.sourceSha256 !== '')) ||
         (data.ok && request.sourceSha256 !== undefined && data.sourceSha256 !== request.sourceSha256) ||
         (data.error !== undefined && typeof data.error !== 'string') ||
+        (data.keywords !== undefined && (!Array.isArray(data.keywords) ||
+            !data.keywords.every(keyword => typeof keyword === 'string' && identifier.test(keyword)))) ||
         (data.compiled !== undefined && typeof data.compiled !== 'boolean')) {
         throw new Error('Invalid Unity bridge response.');
     }
@@ -113,6 +116,7 @@ function response(data: unknown, id: string, session: string, request: UnityLive
         sourceSha256: data.sourceSha256,
         passes: (passes as UnityLiveResponse['passes'])?.map(({index, name}) => ({index, name})),
         compiled: data.compiled as boolean | undefined,
+        keywords: data.keywords as string[] | undefined,
         diagnostics: (diagnostics as UnityLiveResponse['diagnostics'])?.map(({file, line, message, severity}) =>
             ({file, line, message, severity}))
     };

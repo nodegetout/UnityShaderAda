@@ -59,6 +59,10 @@
       {
         "command": "unityShaderAda.newShader",
         "title": "UnityShaderAda: New Shader"
+      },
+      {
+        "command": "unityShaderAda.compileShaderPass",
+        "title": "UnityShaderAda: Compile Shader Pass in Unity"
       }
     ],
     "snippets": [

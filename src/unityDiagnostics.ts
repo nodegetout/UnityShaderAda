@@ -15,17 +15,8 @@ function isInside(root: string, file: string): boolean {
 async function findProject(): Promise<string | undefined> {
     const folders = vscode.workspace.workspaceFolders?.filter(folder => folder.uri.scheme === 'file') ?? [];
     const active = vscode.window.activeTextEditor?.document.uri;
-    const source = active?.scheme === 'file' ? active.fsPath : undefined;
-    const owner = active && vscode.workspace.getWorkspaceFolder(active);
-    if (source && owner?.uri.scheme === 'file') {
-        let directory = path.dirname(source);
-        while (isInside(owner.uri.fsPath, directory)) {
-            if (await isFile(path.join(directory, 'ProjectSettings', 'ProjectVersion.txt'))) return directory;
-            const parent = path.dirname(directory);
-            if (parent === directory) break;
-            directory = parent;
-        }
-    }
+    const project = active && await unityProjectForUri(active);
+    if (project) return project;
 
     const candidates = [];
     for (const folder of folders) {
@@ -34,6 +25,18 @@ async function findProject(): Promise<string | undefined> {
     }
     if (candidates.length < 2) return candidates[0];
     return vscode.window.showQuickPick(candidates, {placeHolder: 'Select the Unity project that produced this log'});
+}
+
+export async function unityProjectForUri(uri: vscode.Uri): Promise<string | undefined> {
+    const owner = vscode.workspace.getWorkspaceFolder(uri);
+    if (uri.scheme !== 'file' || owner?.uri.scheme !== 'file') return;
+    let directory = path.dirname(uri.fsPath);
+    while (isInside(owner.uri.fsPath, directory)) {
+        if (await isFile(path.join(directory, 'ProjectSettings', 'ProjectVersion.txt'))) return directory;
+        const parent = path.dirname(directory);
+        if (parent === directory) break;
+        directory = parent;
+    }
 }
 
 function isFile(file: string): Promise<boolean> {
@@ -77,11 +80,40 @@ async function sourcePath(entry: UnityShaderLogDiagnostic, root: string): Promis
     if (canonical && isInside(root, canonical) && await isFile(canonical)) return canonical;
 }
 
-export function setupUnityDiagnostics(context: vscode.ExtensionContext) {
+export async function compilerDiagnostics(entries: readonly UnityShaderLogDiagnostic[], root: string,
+    source: string, savedOnly = false) {
+    const grouped = new Map<string, vscode.Diagnostic[]>();
+    for (const entry of entries) {
+        if (entry.line < 1) continue;
+        const file = await sourcePath(entry, root);
+        if (!file) continue;
+        const uri = vscode.Uri.file(file);
+        const key = uri.toString();
+        const doc = await vscode.workspace.openTextDocument(uri);
+        if ((savedOnly && doc.isDirty) || entry.line > doc.lineCount) continue;
+        const line = doc.lineAt(entry.line - 1);
+        if (entry.column !== undefined && entry.column > line.text.length + 1) continue;
+        const range = entry.column === undefined ? line.range :
+            new vscode.Range(line.lineNumber, entry.column - 1,
+                line.lineNumber, Math.min(entry.column, line.text.length));
+        const severity = entry.severity === 'error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning;
+        const diagnostic = new vscode.Diagnostic(range, entry.message, severity);
+        diagnostic.source = source;
+        const items = grouped.get(key) ?? [];
+        items.push(diagnostic);
+        grouped.set(key, items);
+    }
+    return grouped;
+}
+
+export function setupUnityDiagnostics(context: vscode.ExtensionContext, clearLive: () => void) {
     const collection = vscode.languages.createDiagnosticCollection('Unity compiler');
     context.subscriptions.push(
         collection,
-        vscode.commands.registerCommand('unityShaderAda.clearUnityCompilerDiagnostics', () => collection.clear()),
+        vscode.commands.registerCommand('unityShaderAda.clearUnityCompilerDiagnostics', () => {
+            collection.clear();
+            clearLive();
+        }),
         vscode.commands.registerCommand(importCommand, async (logUri?: vscode.Uri) => {
             try {
                 const project = await findProject();
@@ -103,26 +135,7 @@ export function setupUnityDiagnostics(context: vscode.ExtensionContext) {
                     return;
                 }
 
-                const grouped = new Map<string, vscode.Diagnostic[]>();
-                for (const entry of parseUnityShaderLog(text)) {
-                    const file = await sourcePath(entry, root);
-                    if (!file) continue;
-                    const uri = vscode.Uri.file(file);
-                    const key = uri.toString();
-                    const doc = await vscode.workspace.openTextDocument(uri);
-                    if (entry.line > doc.lineCount) continue;
-                    const line = doc.lineAt(entry.line - 1);
-                    if (entry.column !== undefined && entry.column > line.text.length + 1) continue;
-                    const range = entry.column === undefined ? line.range :
-                        new vscode.Range(line.lineNumber, entry.column - 1,
-                            line.lineNumber, Math.min(entry.column, line.text.length));
-                    const severity = entry.severity === 'error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning;
-                    const diagnostic = new vscode.Diagnostic(range, entry.message, severity);
-                    diagnostic.source = 'Unity compiler';
-                    const items = grouped.get(key) ?? [];
-                    items.push(diagnostic);
-                    grouped.set(key, items);
-                }
+                const grouped = await compilerDiagnostics(parseUnityShaderLog(text), root, 'Unity compiler');
                 collection.clear();
                 let count = 0;
                 for (const [uri, items] of grouped) {

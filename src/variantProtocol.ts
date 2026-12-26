@@ -16,6 +16,7 @@ export interface ShaderLocation {
 export interface PassOption {
     id: string;
     label: string;
+    passName?: string;
 }
 
 export interface VariantState {

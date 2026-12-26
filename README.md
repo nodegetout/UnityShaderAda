@@ -7,7 +7,7 @@
 
 在 VS Code 的扩展视图中选择「从 VSIX 安装」，再打开一个包含 `Assets/` 和 `ProjectSettings/` 的 Unity 工程。在 `.shader` 文件中，将光标放在 `#pragma vertex` 的入口名、函数调用或 include 路径上，按 F12 查看定义。在 Shader 名称上悬停可查看 Editor 版本及 Graphics、Quality 管线设置。
 
-当前版本提供 Pass 局部与共享代码块导航、分层大纲、按上下文补全 ShaderLab 指令、include 路径补全、折叠和基础诊断。与 Unity Tools 的 `UnityShader` 语言模式兼容。macOS 会检查标准 Hub 安装及 Hub 登记的外置 Editor；Windows 检查默认 Hub 目录中新旧 Editor 的 include 布局。其他安装布局可通过 `unityShaderAda.editorIncludes` 指定对应 Editor 的 `CGIncludes` 目录。函数导航使用声明文本和 include 顺序，变体选择、重载类型匹配、跨工程重构仍在开发计划中。
+扩展提供 Pass 局部与共享代码块导航、分层大纲、按上下文补全 ShaderLab 指令、include 路径补全、折叠和基础诊断。静态编辑功能可独立运行，也兼容 Unity Tools 的 `UnityShader` 语言模式。macOS 会检查标准 Hub 安装及 Hub 登记的外置 Editor，Windows 检查默认 Hub 目录中新旧 Editor 的 include 布局。其他安装布局可通过 `unityShaderAda.editorIncludes` 指定对应 Editor 的 `CGIncludes` 目录。
 
 ## 开发与验证
 
@@ -23,6 +23,15 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 `npm test` 编译 TypeScript 并运行独立单元测试。`test:host` 使用临时用户配置和临时项目启动 VS Code，验证 F12、跨文件跳转和未保存文档。它默认使用 macOS 的 VS Code，可通过 `VSCODE_EXECUTABLE` 指定其他安装的可执行文件。
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
+
+### 0.7.0 Shader 模板与 Unity 实时编译
+
+- **UnityShaderAda: New Shader** 从 Built-in Unlit、Built-in Surface、URP Unlit、HDRP Unlit 和 Compute 模板创建待保存文档。ShaderLab 和 HLSL 中也可插入常用片段。
+- **UnityShaderAda: Compile Shader Pass in Unity** 让打开该工程的 Unity Editor 编译选定 Pass。在同一个可唯一匹配的命名 Pass 中，命令沿用编辑器当前选中的显式变体关键字。编译诊断显示在 VS Code Problems，完整结果写入 **Unity Shader Live Testing** 输出。重新编辑或执行 **Clear Unity Compiler Diagnostics** 会清除当前结果。
+
+实时编译需要从 Unity Package Manager 选择 **Add package from disk**，指向 VS Code 扩展安装目录内 `unity/com.nodegetout.unityshaderada/package.json`。这个可选 Unity Editor 包要求 Unity 6.7 或更新版本。打开 Unity 工程中的已保存 `.shader` 后即可调用命令。实时编译当前覆盖项目 `Assets` 下的 Shader，使用当前 Unity Editor 的图形后端。场景和材质联动、渲染预览、以及平台切换见对标矩阵。
+
+[端到端实时编译测试](tests/unity-live-bridge/README.md) · [模板实机测试](tests/unity-template-smoke/README.md)
 
 ### 0.6.0：Shader 重构、C# 调用和格式化
 

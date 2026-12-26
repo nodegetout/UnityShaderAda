@@ -62,6 +62,7 @@ namespace Nodegetout.UnityShaderAda
             public string sourceSha256;
             public Pass[] passes;
             public bool compiled;
+            public string[] keywords;
             public Diagnostic[] diagnostics;
         }
 
@@ -100,8 +101,7 @@ namespace Nodegetout.UnityShaderAda
                 Directory.CreateDirectory(Responses);
                 if (now >= nextHeartbeat)
                 {
-                    Publish(Path.Combine(Queue, "status.json"), new Heartbeat { time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
-                    nextHeartbeat = now + 1;
+                    PublishHeartbeat();
                 }
                 if (now >= nextCleanup)
                 {
@@ -157,7 +157,14 @@ namespace Nodegetout.UnityShaderAda
             {
                 response.error = "Unity could not process the Shader request: " + error.Message;
             }
+            PublishHeartbeat();
             Publish(Path.Combine(Responses, id + ".json"), response);
+        }
+
+        private static void PublishHeartbeat()
+        {
+            Publish(Path.Combine(Queue, "status.json"), new Heartbeat { time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
+            nextHeartbeat = EditorApplication.timeSinceStartup + 1;
         }
 
         private static void Execute(Request request, Response response)
@@ -202,8 +209,17 @@ namespace Nodegetout.UnityShaderAda
                     return;
                 }
 
-                if (request.keywords != null)
-                    material.shaderKeywords = request.keywords;
+                foreach (var name in request.keywords ?? Array.Empty<string>())
+                {
+                    var keyword = shader.keywordSpace.FindKeyword(name);
+                    if (!keyword.isValid)
+                    {
+                        response.error = "The Shader does not declare keyword " + name + ".";
+                        return;
+                    }
+                    material.EnableKeyword(keyword);
+                }
+                response.keywords = material.shaderKeywords;
                 ShaderUtil.CompilePass(material, request.passIndex, true);
                 response.diagnostics = Messages(shader, request.assetPath);
                 response.compiled = ShaderUtil.IsPassCompiled(material, request.passIndex) && !ShaderUtil.ShaderHasError(shader);

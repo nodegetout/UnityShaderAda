@@ -114,7 +114,7 @@ const selectedPasses = new Map<string, ShaderPassContext>();
 const variantSelections = new Map<string, Record<string, string> | null>();
 
 const readSource = async (file: string) => (await loadDocument(file))?.getText();
-const describePass = (pass: ShaderPassContext) => ({id: pass.id, label: pass.label});
+const describePass = (pass: ShaderPassContext) => ({id: pass.id, label: pass.label, passName: pass.passName});
 
 async function currentPass(doc: TextDocument, offset: number) {
     if (isShaderLab(doc)) {

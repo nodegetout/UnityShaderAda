@@ -6,6 +6,7 @@ export interface ShaderPassContext {
     file: string;
     offset: number;
     label: string;
+    passName?: string;
     segments: Segment[];
 }
 
@@ -34,6 +35,7 @@ export function shaderPasses(file: string, source: string): ShaderPassContext[] 
             id: file + '#' + encodeURIComponent(key) + ':' + occurrence,
             file,
             offset: region.start,
+            passName: pass?.label,
             label: (shader.label || path.basename(file)) + ' · ' + (pass?.label || 'Program ' + ordinal)
                 + ' (' + path.basename(file) + ':' + line + ')',
             segments: visibleSegments(source, region.start, true)
