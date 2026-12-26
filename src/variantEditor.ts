@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
 import { PassOption, ShaderLocation, VariantState, VariantTargetSelection, variantRequests } from './variantProtocol';
 import { graphicsApis } from './variantEnvironment';
+import { selectUnityMaterialCommand, selectUnityMaterialVariant } from './unityMaterialVariant';
 
 const selectPassCommand = 'unityShaderAda.selectPassContext';
 const selectVariantCommand = 'unityShaderAda.selectVariant';
@@ -129,10 +130,11 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 void vscode.window.showInformationMessage('Place the cursor in a shader program or choose a Pass context for this include.');
                 return;
             }
-            const choices: (vscode.QuickPickItem & {mode?: 'static' | 'default'; groupId?: string; target?: boolean})[] = [
+            const choices: (vscode.QuickPickItem & {mode?: 'static' | 'default'; groupId?: string; command?: string})[] = [
                 {label: 'Static source', description: 'Show all branches', mode: 'static'},
                 {label: 'Default variant', description: 'Reset keyword choices', mode: 'default'},
-                {label: 'Select graphics API or shader stage…', target: true},
+                {label: 'Select graphics API or shader stage…', command: selectTargetCommand},
+                {label: 'Use selected Unity material…', command: selectUnityMaterialCommand},
                 ...state.groups.map(group => ({
                     label: '#pragma ' + group.pragma + ' ' + group.keywords.join(' '),
                     description: state.selections[group.id] || (group.allowsNone ? '(none)' : group.keywords[0]),
@@ -141,7 +143,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             ];
             const choice = await vscode.window.showQuickPick(choices, {placeHolder: state.pass.label});
             if (!choice) return;
-            if (choice.target) return vscode.commands.executeCommand(selectTargetCommand);
+            if (choice.command) return vscode.commands.executeCommand(choice.command);
             if (choice.mode) {
                 await client.sendRequest(variantRequests.selectVariant, {...target, mode: choice.mode});
                 schedule();
@@ -186,6 +188,13 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             const applied = await client.sendRequest<boolean>(variantRequests.selectTarget, {...target, ...selection});
             schedule();
             return applied;
+        }),
+        vscode.commands.registerCommand(selectUnityMaterialCommand, async (selection?: {assetPath?: string}) => {
+            const editor = shaderEditor(vscode.window.activeTextEditor);
+            if (!editor) return;
+            const selected = await selectUnityMaterialVariant(editor, client, selection?.assetPath);
+            if (selected) schedule();
+            return selected;
         })
     );
     schedule();

@@ -5,6 +5,7 @@ const {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, r
 const {tmpdir} = require('node:os');
 const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
+const {runLiveHost} = require('../unity-live-host.cjs');
 
 const [editor, version = '6000.7.1f1'] = process.argv.slice(2);
 if (!editor || !existsSync(editor) || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version))
@@ -76,25 +77,6 @@ async function awaitJson(file, timeout) {
     throw new Error('Timed out waiting for ' + file);
 }
 
-async function runHost() {
-    const code = process.env.VSCODE_EXECUTABLE || '/Applications/Visual Studio Code.app/Contents/MacOS/Code';
-    const temp = mkdtempSync(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'ada-live-'));
-    console.log('VS Code profile:', temp);
-    const env = {...process.env};
-    delete env.ELECTRON_RUN_AS_NODE;
-    const result = await new Promise((resolve, reject) => {
-        const child = spawn(code, [
-            '--user-data-dir=' + path.join(temp, 'profile'), '--extensions-dir=' + path.join(temp, 'extensions'),
-            '--disable-updates', '--disable-extensions', '--disable-workspace-trust',
-            '--extensionDevelopmentPath=' + extensionRoot,
-            '--extensionTestsPath=' + path.join(root, 'test', 'host', 'unity-live.cjs'), project
-        ], {env, stdio:'inherit', timeout:120000});
-        child.once('error', reject);
-        child.once('close', resolve);
-    });
-    assert.equal(result, 0, 'The isolated VS Code host test failed');
-}
-
 async function main() {
     const heartbeat = await awaitJson(status, 90000);
     assert.equal(heartbeat.protocol, 1);
@@ -145,7 +127,7 @@ async function main() {
         const rejected = await request({operation:'inspect', assetPath:escape});
         assert.equal(rejected.ok, false, escape);
     }
-    if (process.env.ADA_LIVE_HOST === '1') await runHost();
+    if (process.env.ADA_LIVE_HOST === '1') await runLiveHost(project, 'unity-live.cjs', extensionRoot);
     assert.equal(sha(asset), original);
     assert.equal(sha(brokenAsset), broken);
     console.log('ADA_CHECK Unity bridge inspected and compiled the selected variant, returned Shader errors, rejected stale hash, unavailable pass and path escapes; source unchanged');

@@ -5,12 +5,14 @@ const fs = require('node:fs');
 const {tmpdir} = require('node:os');
 const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
+const {runLiveHost} = require('../unity-live-host.cjs');
 
 const [editor, version = '6000.7.1f1'] = process.argv.slice(2);
 if (!editor || !fs.existsSync(editor) || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version))
     throw new Error('Usage: node tests/unity-material-selection/run.cjs /path/to/Unity VERSION');
 
-const project = fs.mkdtempSync(path.join(tmpdir(), 'ada-material-selection-'));
+const extensionRoot = process.env.ADA_EXTENSION_ROOT || path.resolve(__dirname, '../..');
+const project = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'ada-material-selection-')));
 const asset = 'Assets/Selected.shader';
 const log = path.join(project, 'Editor.log');
 const queue = path.join(project, 'Temp', 'UnityShaderAda', 'v1');
@@ -24,7 +26,7 @@ fs.cpSync(path.join(__dirname, 'Assets'), path.join(project, 'Assets'), {recursi
 write('Assets/Decoy.shader', fs.readFileSync(path.join(project, asset), 'utf8').replace('SelectedMaterials', 'DecoyMaterial'));
 write('ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: ' + version + '\n');
 write('Packages/manifest.json', '{"dependencies":{}}\n');
-fs.cpSync(path.resolve(__dirname, '../../unity/com.nodegetout.unityshaderada'),
+fs.cpSync(path.join(extensionRoot, 'unity', 'com.nodegetout.unityshaderada'),
     path.join(project, 'Packages', 'com.nodegetout.unityshaderada'), {recursive:true});
 
 console.log('Project:', project);
@@ -81,6 +83,7 @@ async function main() {
     const stale = await request('0'.repeat(64));
     assert.equal(stale.ok, false);
     assert.match(stale.error, /changed/);
+    if (process.env.ADA_LIVE_HOST === '1') await runLiveHost(project, 'unity-material.cjs', extensionRoot);
     write('Temp/ClearMaterialSmokeSelection', '');
     await waitFor('selection clear', () => text(log).includes('UNITY_ADA_MATERIAL_SELECTION_CLEARED'));
     const empty = await request(source);

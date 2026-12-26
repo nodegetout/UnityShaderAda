@@ -49,3 +49,18 @@ export function selectedVariantMacros(groups: readonly VariantGroup[],
     }
     return macros;
 }
+
+export function materialVariantSelections(groups: readonly VariantGroup[], enabled: readonly string[]) {
+    const keywords = new Set(enabled);
+    const selections: Record<string, string> = {};
+    const unresolved: string[] = [];
+    for (const group of groups) {
+        const active = group.keywords.filter(keyword => keywords.has(keyword));
+        if (active.length > 1 || (!active.length && !group.allowsNone)) {
+            unresolved.push(group.keywords.join(' / '));
+        } else {
+            selections[group.id] = active[0] ?? '';
+        }
+    }
+    return {selections, unresolved};
+}

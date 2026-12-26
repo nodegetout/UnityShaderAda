@@ -18,8 +18,18 @@ interface CompileSelection {
     keywords?: string[];
 }
 
-async function savedHash(file: string) {
+export async function savedHash(file: string) {
     return createHash('sha256').update(await readFile(file)).digest('hex');
+}
+
+export async function liveShader(uri: vscode.Uri) {
+    const project = await unityProjectForUri(uri);
+    const assetPath = project && path.relative(project, uri.fsPath).split(path.sep).join('/');
+    if (!project || !assetPath?.startsWith('Assets/') || !/\.shader$/i.test(assetPath))
+        throw new Error('Open the Unity project that owns this shader under its Assets folder.');
+    const doc = await vscode.workspace.openTextDocument(uri);
+    if (doc.isDirty) throw new Error('Save the shader before requesting its data from Unity.');
+    return {project, root: await realpath(project), assetPath, doc};
 }
 
 export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: LanguageClient) {
@@ -59,20 +69,9 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
             const title = 'Compile Shader Pass in Unity';
             const requestOptions = {signal, timeoutMs: 60000};
             try {
-                const project = await unityProjectForUri(uri);
-                const assetPath = project && path.relative(project, uri.fsPath).split(path.sep).join('/');
-                if (!project || !assetPath?.startsWith('Assets/')) {
-                    void vscode.window.showWarningMessage('Open the Unity project that owns this shader under its Assets folder.');
-                    return;
-                }
+                const {project, root, assetPath, doc} = await liveShader(uri);
                 signal.throwIfAborted();
                 projectFolder = project;
-                const root = await realpath(project);
-                const doc = await vscode.workspace.openTextDocument(uri);
-                if (doc.isDirty) {
-                    void vscode.window.showWarningMessage('Save the shader before compiling it in Unity.');
-                    return;
-                }
                 const version = doc.version;
                 const sha = await savedHash(uri.fsPath);
                 const position = editor?.document === doc ? editor.selection.active : undefined;

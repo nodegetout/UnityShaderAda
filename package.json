@@ -53,6 +53,10 @@
         "title": "UnityShaderAda: Select Variant Graphics API or Stage"
       },
       {
+        "command": "unityShaderAda.selectUnityMaterialVariant",
+        "title": "UnityShaderAda: Use Selected Unity Material"
+      },
+      {
         "command": "unityShaderAda.importUnityCompilerLog",
         "title": "UnityShaderAda: Import Unity Compiler Log"
       },

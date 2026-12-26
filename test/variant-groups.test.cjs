@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {readVariantGroups, selectedVariantMacros} = require('../out/variantGroups');
+const {materialVariantSelections, readVariantGroups, selectedVariantMacros} = require('../out/variantGroups');
 
 test('catalogs explicit Unity variant groups and resolves valid per-group choices', () => {
     const groups = readVariantGroups([
@@ -35,4 +35,18 @@ test('catalogs explicit Unity variant groups and resolves valid per-group choice
         [effect]: 'EFFECT', [mode]: 'SECOND', [quality]: '', [detail]: 'unlisted', [feature]: ''
     })], [['EFFECT', '1'], ['SECOND', '1'], ['FOO', '1']]);
     assert.equal(readVariantGroups(['#pragma multi_compile_vertex SECOND FIRST'])[0].id, mode);
+});
+
+test('maps material keywords onto one choice per explicit group', () => {
+    const groups = readVariantGroups(['#pragma shader_feature_local _ EFFECT\n#pragma multi_compile_local RED BLUE']);
+    const [effect, color] = groups.map(group => group.id);
+    assert.deepEqual(materialVariantSelections(groups, ['RED', 'UNRELATED']), {
+        selections: {[effect]: '', [color]: 'RED'}, unresolved: []
+    });
+    assert.deepEqual(materialVariantSelections(groups, ['EFFECT', 'RED', 'BLUE']), {
+        selections: {[effect]: 'EFFECT'}, unresolved: ['RED / BLUE']
+    });
+    assert.deepEqual(materialVariantSelections(groups, []), {
+        selections: {[effect]: ''}, unresolved: ['RED / BLUE']
+    });
 });

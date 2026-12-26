@@ -8,6 +8,7 @@ export const variantRequests = {
     state: 'unityShaderAda/variantState',
     selectVariant: 'unityShaderAda/selectVariant',
     selectTarget: 'unityShaderAda/selectVariantTarget',
+    selectMaterial: 'unityShaderAda/selectMaterialVariant',
 };
 
 export interface ShaderLocation {
@@ -19,6 +20,7 @@ export interface PassOption {
     id: string;
     label: string;
     passName?: string;
+    shaderUri: string;
 }
 
 export interface VariantState {

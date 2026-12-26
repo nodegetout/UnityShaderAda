@@ -18,7 +18,7 @@ import { computeKernels, isKernelCompletion } from './computeKernels';
 import { visibleSourceSymbols } from './sourceSymbols';
 import { analyzeVariant } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
-import { readVariantGroups, selectedVariantMacros } from './variantGroups';
+import { materialVariantSelections, readVariantGroups, selectedVariantMacros } from './variantGroups';
 import { variantRequests, ShaderLocation, VariantState, VariantTargetSelection } from './variantProtocol';
 import { graphicsApis, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
@@ -116,7 +116,9 @@ const variantSelections = new Map<string, Record<string, string> | null>();
 const variantTargets = new Map<string, VariantEnvironment>();
 
 const readSource = async (file: string) => (await loadDocument(file))?.getText();
-const describePass = (pass: ShaderPassContext) => ({id: pass.id, label: pass.label, passName: pass.passName});
+const describePass = (pass: ShaderPassContext) => ({
+    id: pass.id, label: pass.label, passName: pass.passName, shaderUri: pathToFileURL(pass.file).href
+});
 
 async function currentPass(doc: TextDocument, offset: number) {
     if (isShaderLab(doc)) {
@@ -235,6 +237,21 @@ connection.onRequest(variantRequests.selectTarget, async (request: ShaderLocatio
         variantTargets.delete(pass.id);
     }
     return true;
+});
+
+connection.onRequest(variantRequests.selectMaterial, async (request: ShaderLocation & {
+    passId: string; keywords: string[];
+}) => {
+    const doc = documents.get(request.uri);
+    if (!doc || !Array.isArray(request.keywords) ||
+        !request.keywords.every(keyword => typeof keyword === 'string')) return;
+    const pass = await currentPass(doc, doc.offsetAt(request.position));
+    if (!pass || pass.id !== request.passId) return;
+    const groups = readVariantGroups(pass.segments.map(segment => segment.text));
+    if (!groups.length) return;
+    const {selections, unresolved} = materialVariantSelections(groups, request.keywords);
+    if (!unresolved.length) variantSelections.set(pass.id, selections);
+    return {unresolved};
 });
 
 async function projectShaders(root: string, editorIncludes?: string) {
