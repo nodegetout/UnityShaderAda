@@ -256,3 +256,12 @@
 | RenderDoc 事件筛选 | 隔离 VS Code 与模拟回放验证名称搜索、精确事件 ID、仅绘制事件、跨页匹配、祖先节点和清除筛选。筛选后回归本地源码断点和捕获文件校验。Windows 原生回放和按绑定 Shader 筛选仍待验收。 |
 
 [RenderDoc 帧事件联测](../tools/renderdoc/README.md)
+
+## 0.32.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| RenderDoc 绑定 Shader 筛选 | 隔离 VS Code 与模拟回放验证跨页名称和入口匹配、精确资源 ID、祖先节点、条件组合、阶段隔离及缓存复用。支持绘制、Compute 和 Mesh Dispatch，Windows 原生回放仍待验收。 |
+| Allman 大括号格式化 | 隔离 VS Code 验证全文与选区格式化、CRLF、幂等性和 Tags 设置组合。Unity 6.7.1f1 导入了由 VS Code 保存的 Shader 并编译 `AllmanSmoke` Pass。当前处理行末附着的左大括号。 |
+
+[RenderDoc 帧事件联测](../tools/renderdoc/README.md) · [Allman 宿主与 Unity 测试](../test/host/allman-format-run.cjs)

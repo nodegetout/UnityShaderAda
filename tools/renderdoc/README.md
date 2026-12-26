@@ -10,6 +10,8 @@ Set `unityShaderAda.renderDoc.pythonExecutable` in VS Code user settings to the 
 
 Use **Filter RenderDoc Events** to search the entire capture by action name or exact event ID. The view menu also offers **Toggle RenderDoc Draw Calls Only** and **Clear RenderDoc Event Filter**. Filtered results include the ancestors needed to place matching events in the tree.
 
+Choose **Filter RenderDoc by Bound Shader** to search case-insensitive shader resource names and entry points, or give the exact resource ID from **RenderDoc Event Details**. This criterion combines with the action name, event ID, or draws-only filter. It covers graphics draws, compute dispatches, and mesh dispatches. The first search shows cancellable progress while the adapter replays those actions in batches. Subsequent searches reuse the index until the capture closes. Available names come from the capture and may depend on its API and debug information. Windows native validation is pending.
+
 Select a 2D texture row to open its image. Choose an available mip and slice using **Show** in the preview. Point to the image or focus it and use the arrow keys to read the exported PNG coordinates and RGBA values.
 
 Click a pixel or use the arrow keys, then select **Read GPU pixel** for the typed values returned by the replay driver. When the texture uses MSAA, the first read uses sample 0 and reveals a sample selector. This read supports regular 2D color formats with floating-point or signed and unsigned integer components.
@@ -32,8 +34,9 @@ Send one UTF-8 JSON object per line, using `id` (a nonempty string of up to 128 
 | --- | --- | --- |
 | `open` | `path`: absolute local `.rdc` path | `graphicsApi`, `actionCount` |
 | `actions` | Optional `offset` and `limit`. Defaults are 0 and 100, with a limit of 250. | Flat pre-order `actions` with `eventId`, `actionId`, `parentEventId`, `depth`, `name`, `flags`, `indexCount`, `instanceCount`; plus `total` and nullable `nextOffset`. |
-| `filterActions` | Optional `query` (up to 256 characters), `drawsOnly`, `offset`, and `limit`. Same paging bounds as `actions`. | Trimmed `query`, `drawsOnly`, filtered `actions` with ancestors, `total`, `matchCount`, nullable `nextOffset`. |
-| `inspect` | `eventId` from an action in the open capture | `eventId`, `pipeline` (API, topology and bound shader stage IDs and entry points), `textures` (used shader textures and bound color/depth outputs), `truncated`. |
+| `indexActionShaders` | None. Repeat until `indexed` equals `total` before requesting a shader filter. | `indexed` and `total` action counts. A batch replays at most eight actions. |
+| `filterActions` | Optional `query`, `shaderQuery` (up to 256 characters each), `drawsOnly`, `offset`, and `limit`. Same paging bounds as `actions`. | Trimmed `query`, `shaderQuery`, `drawsOnly`, filtered `actions` with ancestors, `total`, `matchCount`, nullable `nextOffset`. |
+| `inspect` | `eventId` from an action in the open capture | `eventId`, `pipeline` (API, topology and bound shader stage resource IDs, names and entry points), `textures` (used shader textures and bound color/depth outputs), `truncated`. |
 | `texture` | `eventId`, bound `resourceId`, optional zero-based `mip` and `slice`. | `eventId`, `resourceId`, actual `mip` and `slice`, `width`, `height`, `outputAttachment`, and `pngBase64`. |
 | `pixel` | Bound `eventId` and `resourceId`, zero-based `mip`, `slice`, `x`, `y`, optional `sample` (default 0). | The echoed selection, `sampleCount`, native mip `width` and `height`, `format`, numeric `kind`, and one to four `values`. |
 | `vertices` | `eventId`, optional zero-based `instance`, `view`, and `offset` (default 0), and `limit` (default 100, max 128). | `eventId`, `instance`, `view`, `stage: "vs-out"`, `indexed`, `offset`, `total`, nullable `nextOffset`, and `rows`. |
@@ -70,6 +73,7 @@ node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --debug
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --debug-local
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --pixel
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --filter
+node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --shader-filter
 ```
 
 The replay worker also accepts `debug` with `eventId`, `stage` (`vertex`

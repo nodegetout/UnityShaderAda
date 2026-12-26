@@ -2,7 +2,7 @@
   "name": "unity-shader-ada",
   "displayName": "UnityShaderAda",
   "description": "Unity project-aware ShaderLab and HLSL navigation",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "publisher": "nodegetout",
   "license": "MIT",
   "repository": "https://github.com/nodegetout/UnityShaderAda",
@@ -25,13 +25,23 @@
       {
         "type": "unityShaderAda.renderDocShader",
         "label": "RenderDoc Shader",
-        "languages": ["shaderlab", "UnityShader", "hlsl"]
+        "languages": [
+          "shaderlab",
+          "UnityShader",
+          "hlsl"
+        ]
       }
     ],
     "breakpoints": [
-      {"language": "shaderlab"},
-      {"language": "UnityShader"},
-      {"language": "hlsl"}
+      {
+        "language": "shaderlab"
+      },
+      {
+        "language": "UnityShader"
+      },
+      {
+        "language": "hlsl"
+      }
     ],
     "languages": [
       {
@@ -64,7 +74,10 @@
         },
         "unityShaderAda.formatting.braceStyle": {
           "type": "string",
-          "enum": ["preserve", "allman"],
+          "enum": [
+            "preserve",
+            "allman"
+          ],
           "enumDescriptions": [
             "Keep opening braces on their original lines.",
             "Move attached opening braces at the end of a line to their own line."
@@ -75,7 +88,12 @@
         },
         "unityShaderAda.formatting.preprocessorStyle": {
           "type": "string",
-          "enum": ["hierarchy", "followCode", "flushLeft", "preservePreprocessor"],
+          "enum": [
+            "hierarchy",
+            "followCode",
+            "flushLeft",
+            "preservePreprocessor"
+          ],
           "enumDescriptions": [
             "Indent conditional code and nested directives.",
             "Align directives and conditional code to their code scope.",

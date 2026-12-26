@@ -24,6 +24,14 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.32.0 RenderDoc 绑定 Shader 筛选与 Allman 格式化
+
+在 **RenderDoc Events** 菜单中选择 **Filter RenderDoc by Bound Shader**，按捕获记录中的 Shader 名称、入口函数或精确资源 ID 筛选绘制与 Dispatch 事件。首次筛选分批建立索引，可取消，后续搜索复用它。Windows 原生捕获仍待验收。
+
+将 `unityShaderAda.formatting.braceStyle` 设为 `allman` 后，文档和选区格式化会把可拆分的行末左大括号移到下一行，保留换行符和注释。Unity 6.7 已编译隔离 VS Code 保存的格式化 Shader。默认值为 `preserve`。
+
+[RenderDoc 回放适配器](tools/renderdoc/README.md) · [功能验收记录](docs/shader-parity.md)
+
 ### 0.31.0 RenderDoc 帧事件筛选
 
 在 **RenderDoc Events** 中可以按事件名称或精确 ID 搜索整个捕获，也可以只显示带绘制标志的事件。筛选结果保留祖先节点，并显示实际匹配数。清除筛选会恢复已打开的事件树。

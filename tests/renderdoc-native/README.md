@@ -23,6 +23,8 @@ The fixture uses Unity's D3D11 debug symbol pragma. Native source mapping still 
 
 Configure unityShaderAda.renderDoc.pythonExecutable with the Python executable that can import the RenderDoc 1.43 module and load its matching Windows DLLs. Confirm the Python version and bitness match the module. Open the saved capture in Unity Shader Ada and select the two captured draw events.
 
+- **Bound shader filter.** In Event Details, record each draw's bound pixel shader resource ID and entry point. Filter by the recorded ID and confirm both draws appear if their IDs agree, or appear under their respective IDs if they differ. Compare other matching events with their inspected bindings. Filter by a captured resource name or entry point and confirm case-insensitive matches. Combine the shader filter with each exact event ID, clear the filter, and confirm that the original event tree returns. Record the names and entry points actually supplied by the capture.
+
 - **Vertex output.** Open RenderDoc Vertex Output for each draw at instance 0, view 0. Read SV_POSITION in draw-element order. The source index sequence is 0, 1, 2, 2, 1, 3. Compare clip-space coordinates with a tolerance of 0.00001.
 
   | Draw | X by element | Y by element | Z | W |
