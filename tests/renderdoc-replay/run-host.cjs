@@ -6,14 +6,15 @@ const {runLiveHost} = require('../unity-live-host.cjs');
 
 const [python, mode] = process.argv.slice(2);
 if (!python || !path.isAbsolute(python) || !fs.existsSync(python))
-    throw new Error('Usage: node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python [--vertices|--debug|--debug-local|--pixel]');
+    throw new Error('Usage: node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python [--vertices|--debug|--debug-local|--pixel|--filter]');
 
-if (mode !== undefined && !['--vertices', '--debug', '--debug-local', '--pixel'].includes(mode)) throw new Error('Unknown RenderDoc host test mode.');
+if (mode !== undefined && !['--vertices', '--debug', '--debug-local', '--pixel', '--filter'].includes(mode)) throw new Error('Unknown RenderDoc host test mode.');
 const vertices = mode === '--vertices';
 const debug = mode === '--debug';
 const debugLocal = mode === '--debug-local';
 const pixel = mode === '--pixel';
-const host = debugLocal ? 'renderdoc-debug-local.cjs' : pixel ? 'renderdoc-pixel.cjs' : debug ? 'renderdoc-debug.cjs' : vertices ? 'renderdoc-vertices.cjs' : 'renderdoc-frame.cjs';
+const filter = mode === '--filter';
+const host = filter ? 'renderdoc-event-filter.cjs' : debugLocal ? 'renderdoc-debug-local.cjs' : pixel ? 'renderdoc-pixel.cjs' : debug ? 'renderdoc-debug.cjs' : vertices ? 'renderdoc-vertices.cjs' : 'renderdoc-frame.cjs';
 
 const workspace = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'ada-rdc-mock-')));
 const capture = path.join(workspace, 'Fixture.rdc');
@@ -23,6 +24,7 @@ fs.writeFileSync(capture, content);
 process.env.ADA_RENDERDOC_PYTHON = python;
 process.env.ADA_RENDERDOC_TRACE = trace;
 process.env.PYTHONPATH = path.join(__dirname, 'mock');
+process.env.ADA_RENDERDOC_FILTER_FIXTURE = filter ? '1' : '0';
 process.env.ADA_RENDERDOC_PIXEL_FIXTURE = pixel ? '1' : '0';
 process.env.ADA_RENDERDOC_VERTEX_FIXTURE = vertices || debug || debugLocal ? '1' : '0';
 const shader = path.join(workspace, 'Assets', 'ShaderTrace.hlsl');
@@ -60,6 +62,9 @@ runLiveHost(workspace, host, process.env.ADA_EXTENSION_ROOT || path.resolve(__di
         } else if (vertices) {
             assert.deepEqual(sequence.filter(item => Array.isArray(item) && item[0] === 'vertices'),
                 [['vertices', 0, 0, 'VSOut'], ['vertices', 1, 1, 'VSOut'], ['vertices', 0, 0, 'VSOut']]);
+        } else if (filter) {
+            assert.ok(sequence.some(item => Array.isArray(item) && item[0] === 'event' && item[1] === 157));
+            assert.ok(sequence.some(item => Array.isArray(item) && item[0] === 'event' && item[1] === 5));
         } else {
             assert.ok(sequence.some(item => Array.isArray(item) && item[0] === 'event' && item[1] === 157));
             assert.deepEqual(sequence.filter(item => Array.isArray(item) && item[0] === 'texture'),
