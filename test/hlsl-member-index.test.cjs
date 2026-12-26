@@ -180,3 +180,140 @@ test('checks a replacement against Compute kernel macros', async () => {
     assert.equal(result.safe, true);
     assert.equal(result.conflict, true);
 });
+
+test('keeps parameters, block variables and for initializers separate from method field occurrences', async () => {
+    const text = [
+        '// 🎨 UTF-16 fixture',
+        'struct Surface {',
+        '    float tone;',
+        '    float Parameter(float tone) { return tone + this.tone; }',
+        '    float Local() {',
+        '        float outer = tone;',
+        '        { float tone = 2; outer += tone; }',
+        '        outer += (tone);',
+        '        for (int tone = 0; tone < 3; tone++) { outer += tone * 2; }',
+        '        return tone;',
+        '    }',
+        '};',
+        'void Use() { Surface value; value.tone = 1; }',
+    ].join('\r\n');
+    const fixture = project({'Surface.compute': text});
+    const siteOffset = (needle, name = 'tone') => text.indexOf(needle) + needle.lastIndexOf(name);
+    const def = await fixture.search('Surface.compute', 'float tone;', 'tone', 'hue');
+    assert.equal(def.safe, true);
+    assert.equal(def.conflict, false);
+    assert.deepEqual(def.occurrences.map(site => site.start).sort((a, b) => a - b), [
+        'float tone;', 'this.tone', 'outer = tone', 'outer += (tone)', 'return tone;', 'value.tone',
+    ].map(needle => siteOffset(needle)));
+    for (const needle of ['float tone)', 'return tone + ', 'float tone = 2', 'outer += tone; }',
+        'int tone = 0', 'tone < 3', 'tone++', 'tone * 2']) {
+        assert.equal(hlslFieldSelection({text, offset:0}, siteOffset(needle) + 1), undefined, needle);
+    }
+    const selected = await fixture.search('Surface.compute', 'outer += (tone)', 'tone');
+    assert.equal(selected.occurrences[0].start, siteOffset('float tone;'));
+});
+
+test('indexes explicit this and implicit nested roots inside struct methods', async () => {
+    const text = [
+        'struct Child { float intensity; };',
+        'struct Other { float intensity; };',
+        'struct Frame {',
+        '    Child lights[2];',
+        '    float Use(Other lights) { return this.lights[1].intensity + lights.intensity; }',
+        '    float Nested() { return lights[0].intensity; }',
+        '};',
+    ].join('\n');
+    const fixture = project({'Frame.compute': text});
+    const find = needle => text.indexOf(needle) + needle.lastIndexOf('intensity');
+    const result = await fixture.search('Frame.compute', 'lights[0].intensity', 'intensity', 'strength');
+    assert.equal(result.safe, true);
+    assert.equal(result.conflict, false);
+    assert.deepEqual(result.occurrences.map(site => site.start).sort((a, b) => a - b), [
+        find('float intensity;'), find('this.lights[1].intensity'), find('lights[0].intensity'),
+    ]);
+    const root = await fixture.search('Frame.compute', 'lights[0].intensity', 'lights', 'emitters');
+    assert.equal(root.safe, true);
+    assert.deepEqual(root.occurrences.map(site => site.start).sort((a, b) => a - b), [
+        'Child lights', 'this.lights', 'return lights[0]',
+    ].map(needle => text.indexOf(needle) + needle.indexOf('lights')));
+});
+
+test('rejects method names and names that could capture an unqualified reference on rename', async () => {
+    const text = [
+        'float globalValue;',
+        'float unusedGlobal;',
+        'float staticGlobal;',
+        'struct Surface {',
+        '    float tone;',
+        '    float Read(float parameter) {',
+        '        float local = globalValue;',
+        '        return tone + local + parameter;',
+        '    }',
+        '    static float ReadStatic() { return staticGlobal; }',
+        '};',
+    ].join('\n');
+    const fixture = project({'Surface.compute': text});
+    for (const name of ['Read', 'parameter', 'local', 'globalValue', 'staticGlobal']) {
+        const result = await fixture.search('Surface.compute', 'float tone;', 'tone', name);
+        assert.equal(result.safe, true, name);
+        assert.equal(result.conflict, true, name);
+    }
+    const fresh = await fixture.search('Surface.compute', 'float tone;', 'tone', 'unusedGlobal');
+    assert.equal(fresh.safe, true);
+    assert.equal(fresh.conflict, false);
+});
+
+test('blocks partial rename for macro-injected or unsupported method bodies', async () => {
+    const variants = [
+        ['#define INJECT() return tone;', 'float Read() { INJECT() }'],
+        ['#define DECLARE_MEMBER float tone;', 'DECLARE_MEMBER'],
+        ['', 'float Unsupported(float value);'],
+        ['', 'float WithDirective() {\n#if MODE\nreturn tone;\n#endif\nreturn 0; }'],
+        ['', 'float WithSwitch(int value) { switch(value) { default: return tone; } }'],
+    ];
+    for (const [macro, member] of variants) {
+        const text = [macro, 'struct Surface {', 'float tone;', member, '};'].join('\n');
+        const fixture = project({'Surface.compute': text});
+        const result = await fixture.search('Surface.compute', '\nfloat tone;', 'tone', 'hue');
+        assert.equal(result.safe, false, member);
+    }
+});
+
+test('does not omit a potentially active method use and allow a partial field rename', async () => {
+    const text = [
+        'struct Surface {',
+        '    float tone;',
+        '#if FEATURE',
+        '    float Conditional() { return tone; }',
+        '#endif',
+        '    float Unconditional() { return this.tone; }',
+        '};',
+    ].join('\n');
+    const fixture = project({'Surface.compute': text});
+    const result = await fixture.search('Surface.compute', 'float tone;', 'tone', 'hue');
+    assert.deepEqual({safe: result.safe, fields: refs(result)}, {
+        safe:false, fields:[['Surface.compute', 'tone', true], ['Surface.compute', 'tone', false]],
+    });
+});
+
+test('does not bind a conditional method receiver to a same-named global', async () => {
+    const text = [
+        'struct Outer { float tone; };',
+        'struct Inner { half tone; };',
+        'Outer value;',
+        'struct Surface {',
+        '    Inner value;',
+        '#if FEATURE',
+        '    float Read() { return value.tone; }',
+        '#endif',
+        '};',
+        'float Proven() { return value.tone; }',
+    ].join('\n');
+    const fixture = project({'Surface.compute': text});
+    const reference = await fixture.search('Surface.compute', 'Read() { return value.tone', 'tone');
+    assert.deepEqual(reference, {ambiguous:true});
+    const declaration = await fixture.search('Surface.compute', 'float tone;', 'tone', 'hue');
+    assert.equal(declaration.safe, false);
+    assert.deepEqual(refs(declaration), [['Surface.compute', 'tone', true], ['Surface.compute', 'tone', false]]);
+    assert.equal(declaration.occurrences[1].start, text.lastIndexOf('tone'));
+});
