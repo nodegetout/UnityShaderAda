@@ -1,0 +1,105 @@
+import {Segment, withoutComments} from './shader';
+import {inCommentOrString} from './shaderCompletion';
+
+const identifier = /^[A-Za-z_]\w*$/;
+const notFunction = /^(?:if|for|while|switch|return|sizeof|register|packoffset|defined)$/;
+
+function clean(source: string) {
+    return withoutComments(source).replace(
+        /^[ \t]*#(?:\\\r?\n|[^\r\n])*|"(?:\\.|[^"\\\r\n])*"/gm,
+        match => match.replace(/[^\r\n]/g, ' '),
+    );
+}
+
+function tokens(source: string) {
+    return [...source.matchAll(/[A-Za-z_]\w*|::|[^\s]/g)];
+}
+
+export function activeHlslCall(source: string, offset: number): {name: string; argument: number} | undefined {
+    const prefix = source.slice(0, offset);
+    if (inCommentOrString(prefix)) return;
+    const sourceTokens = tokens(clean(prefix));
+    const stack: {close: string; name?: string; argument: number}[] = [];
+    for (let i = 0; i < sourceTokens.length; i++) {
+        const token = sourceTokens[i][0];
+        const previous = sourceTokens[i - 1]?.[0] ?? '';
+        const current = stack.at(-1);
+        if (token === '(' || token === '[' || token === '{') {
+            const name = token === '(' && identifier.test(previous) && !notFunction.test(previous) ? previous : undefined;
+            const close = token === '(' ? ')' : token === '[' ? ']' : '}';
+            stack.push({close, name, argument: 0});
+        } else if (token === '<' && identifier.test(previous) && /^\w+Buffer$|^Texture|^RWTexture|^(?:vector|matrix)$/.test(previous)) {
+            stack.push({close: '>', argument: 0});
+        } else if (token === current?.close) {
+            stack.pop();
+        } else if (token === ',' && current?.name) {
+            current.argument++;
+        }
+    }
+    for (let i = stack.length - 1; i >= 0; i--) {
+        const scope = stack[i];
+        if (scope.close === '}') break;
+        if (scope.name) return {name: scope.name, argument: scope.argument};
+    }
+}
+
+export interface HlslSignature {
+    label: string;
+    parameters: [number, number][];
+}
+
+export function hlslSignatures(segments: readonly Segment[], name: string): HlslSignature[] {
+    if (!identifier.test(name) || notFunction.test(name)) return [];
+    const signatures = new Map<string, HlslSignature>();
+    for (const segment of segments) {
+        const source = clean(segment.text);
+        const lexed = tokens(source);
+        let statement = 0;
+        for (let i = 0; i < lexed.length; i++) {
+            const word = lexed[i][0];
+            if (/^[;{}]$/.test(word) || /^(?:HLSL|CG)(?:PROGRAM|INCLUDE)$/.test(word)) {
+                statement = i + 1;
+                continue;
+            }
+            if (word !== name || lexed[i+1]?.[0] !== '(' || i <= statement) continue;
+            const returnType = source.slice(lexed[statement].index, lexed[i].index)
+                .replace(/\[[^\]]*\]/g, '').trim().replace(/\s+/g, ' ');
+            if (!/^[a-z_][\w\s:<>,]*$/i.test(returnType) ||
+                /\b(?:return|discard|if|while|for|else|case|switch)\b/.test(returnType)) continue;
+
+            let depth = 0;
+            let start = i + 2;
+            let end = start;
+            const args: string[] = [];
+            for (; end < lexed.length; end++) {
+                const token = lexed[end][0];
+                if (depth === 0 && (token === ',' || token === ')')) {
+                    if (start < end) {
+                        const value = source.slice(lexed[start].index, lexed[end].index).trim().replace(/\s+/g, ' ');
+                        args.push(value);
+                    } else if (token === ',') break;
+                    start = end + 1;
+                    if (token === ')') break;
+                } else if ('([<{'.includes(token)) depth++;
+                else if (')]}>'.includes(token)) depth--;
+                if (depth < 0 || token === ';') break;
+            }
+            const after = lexed[end+1]?.[0];
+            if (lexed[end]?.[0] !== ')' || !after || !['{', ';', ':'].includes(after)) continue;
+            if (after === ':' &&
+                (!identifier.test(lexed[end+2]?.[0] ?? '') || !['{',';'].includes(lexed[end+3]?.[0] ?? ''))) continue;
+            if (args.length === 1 && args[0] === 'void') args.length = 0;
+            if (!args.every(arg => /^[A-Za-z_]\w*(?:\s*::\s*\w+)*(?:\s*<[^]+?>)?\s+[A-Za-z_]/.test(arg))) continue;
+            let label = returnType + ' ' + name + '(';
+            const parameters: [number, number][] = [];
+            for (const arg of args) {
+                if (parameters.length) label += ', ';
+                parameters.push([label.length, label.length + arg.length]);
+                label += arg;
+            }
+            label += ')';
+            signatures.set(label, {label, parameters});
+        }
+    }
+    return [...signatures.values()];
+}
