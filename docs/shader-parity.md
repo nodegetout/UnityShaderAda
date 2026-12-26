@@ -182,3 +182,11 @@
 | 共享 include 变体 | 隔离 VS Code 验证同一 include 在两个 Pass 的变体选择、F12 和宏补全。Unity 6.7.1f1、7.0.0b2 和 2022.3.62f3 Metal 中，Pass A 启用 `FEATURE_ON` 后由红变品红。普通 include 的 Pass B 在 6.7 和 7 Beta 保持绿色，在 2022.3 由绿变青。独立 Shader、物理文件、顺序和两种嵌套路径复现了 2022.3 行为。测试还覆盖缺失来源时保留分支、循环引用和 Unity 2019 项目的选择器边界。 |
 
 [共享变体实测](../tests/unity-pragma-include/README.md) · [Unity 版本对照](../tests/unity-pragma-include-version-controls/README.md) · [Unity pragma 规则](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-PragmaDirectives.html)
+
+## 0.23.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| `#pragma skip_variants` | 隔离 VS Code 验证来自共享 pragma include 的剥离声明只影响当前 Pass，未剥离关键字仍可选，剥离整个必选组后状态栏提示无可用选择。Unity 6.7.1f1 和 2022.3.62f3 Metal 实测默认红色、`KEEP` 绿色。启用 `CUT` 后，剥离 Pass 读回红色，保留 Pass 读回蓝色。 |
+
+[变体剥离实机验证](../tests/unity-variant-skip/README.md)

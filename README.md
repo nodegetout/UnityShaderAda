@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.23.0 Pass 变体剥离
+
+变体选择器识别当前 Pass 内无条件的 `#pragma skip_variants`，标出已剥离的关键字，并保留仍可用的选项和无关键字分支。切换 Pass 后，选择器按新 Pass 的声明和剥离列表重新计算。
+
+[Unity 变体剥离实测](tests/unity-variant-skip/README.md)
+
 ### 0.22.0 共享 include 的变体声明
 
 命名关键字选择器读取当前 Pass 引用的无条件变体声明，并显示声明文件和行号。Unity 6.7 从 `#include_with_pragmas` 读取，Unity 2022.3 配置也会检查项目内普通 include。切换共享 include 的 Pass 时，保留各 Pass 的选择。遇到无法评估的 pragma 来源时，编辑器保留全部源码分支。
