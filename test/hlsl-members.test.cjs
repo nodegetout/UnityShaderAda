@@ -16,14 +16,17 @@ test('identifies direct member edits with full suffix ranges and original offset
         assert.deepEqual(member(text), {receiver: 'value', receiverOffset: base + source.indexOf('value'),
             prefix, start: base + source.indexOf('fi|eld'), end: base + source.indexOf('fi|eld') + 5});
     }
-    assert.deepEqual(member('value.|'), {receiver: 'value', receiverOffset: 100, prefix: '', start: 106, end: 106});
+    for (const suffix of ['', ';', ')', ',', ']', '}']) {
+        assert.deepEqual(member('value.|' + suffix),
+            {receiver: 'value', receiverOffset: 100, prefix: '', start: 106, end: 106});
+    }
     assert.deepEqual(member('value . fi|eld'), {receiver: 'value', receiverOffset: 100, prefix: 'fi', start: 108, end: 113});
 });
 
 test('rejects chains, non-identifier receivers and positions hidden in code trivia', () => {
     for (const source of [
         'obj.value.|', 'obj -> value.fi|eld', 'ns::value.fi|eld', 'values[2].fi|eld',
-        'get().fi|eld', '(value).fi|eld', '2.fi|eld', '123value.fi|eld',
+        'get().fi|eld', '(value).fi|eld', '2.fi|eld', '123value.fi|eld', '2.0|;', 'value.|.field', 'ordinary|',
         '// value.fi|eld', '/* value.fi|eld */', '"val.value.fi|eld"',
         'value. /* comment | */', '#define M value.fi|eld',
         '#define M \\\r\n value.fi|eld', 'value../* no */|', 'true.fi|eld',

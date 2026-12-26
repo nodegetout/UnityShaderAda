@@ -29,6 +29,11 @@ const horizontalSpace = /^[ \t]*$/;
 export function hlslMemberAccess(segment: Segment, offset: number): HlslMemberAccess | undefined {
     const cursor = offset - segment.offset;
     if (!Number.isInteger(cursor) || cursor < 0 || cursor > segment.text.length) return;
+    // Most completion and definition requests are not member accesses.
+    let dotOffset = cursor;
+    while (dotOffset > 0 && /[A-Za-z_0-9]/.test(segment.text[dotOffset - 1])) dotOffset--;
+    while (dotOffset > 0 && /[ \t]/.test(segment.text[dotOffset - 1])) dotOffset--;
+    if (segment.text[dotOffset - 1] !== '.') return;
     const tokens = hlslTokens(cleanHlsl(segment.text));
     let last = tokens.findIndex(token => token.index >= cursor);
     if (last === -1) last = tokens.length;
@@ -38,7 +43,7 @@ export function hlslMemberAccess(segment: Segment, offset: number): HlslMemberAc
         field = tokens[dotIndex];
         dotIndex--;
         if (!field || cursor > field.index + field[0].length) return;
-    } else if (field?.index !== cursor) {
+    } else if (field?.index !== cursor || /^[;),}\]]$/.test(field[0])) {
         field = undefined;
     }
     const dot = tokens[dotIndex];
