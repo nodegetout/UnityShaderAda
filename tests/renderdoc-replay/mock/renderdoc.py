@@ -29,6 +29,9 @@ def open_file():
             earlier[1].flags = ActionFlags.Dispatch
             for action in later:
                 action.flags = ActionFlags.Drawcall
+        if os.environ.get('ADA_RENDERDOC_SHADER_FILTER_FIXTURE') == '1':
+            from bound_shader_fixture import install
+            install(controller, earlier, later, mock.ResultCode.Succeeded)
         controller.GetRootActions = lambda: earlier + later
         texture = controller.GetTextures()[0]
         texture.arraysize = 2
@@ -124,6 +127,8 @@ MeshDataStage = SimpleNamespace(VSOut='VSOut')
 if os.environ.get('ADA_RENDERDOC_DEBUG_SOURCE'):
     from shader_debug_fixture import ActionFlags
     DebugPixelInputs = lambda: SimpleNamespace(sample=0xffffffff, primitive=0xffffffff, view=0xffffffff)
+elif os.environ.get('ADA_RENDERDOC_SHADER_FILTER_FIXTURE') == '1':
+    from bound_shader_fixture import ActionFlags, ShaderStage
 elif os.environ.get('ADA_RENDERDOC_FILTER_FIXTURE') == '1':
     class ActionFlags(IntFlag):
         Drawcall = 1
