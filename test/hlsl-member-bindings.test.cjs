@@ -142,3 +142,56 @@ test('rejects ambiguous and uncertain fields at either intermediate hop', async 
     assert.ok(maybeMiddle.uncertain.length);
     assert.equal(bind(head + access, '; }', [maybeMiddle, leaf]), undefined);
 });
+
+test('binds zero-argument, defaulted, prototyped and nested field paths on call results', () => {
+    const defs = typeDefs + 'Outer Make();\nInner Defaulted(float factor = 1.0);\n' +
+        'struct Container { Inner entries[2]; };\nContainer Build(int id);\n';
+    assert.deepEqual(fields(bind(defs + 'void use() { Make().', '; }')), ['outerField']);
+    assert.deepEqual(fields(bind(defs + 'void use() { Defaulted().', '; }')), ['innerField']);
+    assert.deepEqual(fields(bind(defs + 'void use() { Build(1).entries[0].', '; }')), ['innerField']);
+    assert.equal(bind(defs + 'void use() { Build().', '; }'), undefined);
+    const sharedType = {uri: include, offset: 15, text: 'struct Result { float4 output; };\nResult Make(float factor);'};
+    const result = bind('void use() { Make(2.0).', '; }', [sharedType]);
+    assert.equal(result?.uri, include);
+    assert.deepEqual(fields(result), ['output']);
+});
+
+test('uses exact scalar and vector arguments and conservatively accepts same-return overloads', () => {
+    const defs = typeDefs + 'Outer Choose(float value);\nInner Choose(float3 value);\n';
+    assert.deepEqual(fields(bind(defs + 'void use() { Choose(1.0).', '; }')), ['outerField']);
+    assert.deepEqual(fields(bind(defs + 'void use() { Choose(2.0h).', '; }')), ['outerField']);
+    assert.deepEqual(fields(bind(defs + 'void use() { Choose(float3(1, 2, 3)).', '; }')), ['innerField']);
+    assert.deepEqual(fields(bind(defs + 'void use() { float3 local; Choose(local).', '; }')), ['innerField']);
+    assert.equal(bind(defs + 'void use() { Choose(expression.field).', '; }'), undefined);
+    assert.deepEqual(fields(bind(typeDefs + 'Outer Same(int v);\nOuter Same(float3 v);\n' +
+        'void use() { Same(expression.field).', '; }')), ['outerField']);
+});
+
+test('withholds unsafe function-return guesses for macros, conditions, shadowing and precision aliases', () => {
+    const defs = typeDefs + 'Outer Choose(float value);\nInner Choose(float3 value);\n';
+    assert.equal(bind(defs + 'void use() { Choose(2.0).', '; }', [], ['Choose']), undefined);
+    assert.equal(bind(defs + 'void use() { float3 ARG; Choose(ARG).', '; }', [], ['ARG']), undefined);
+    assert.equal(bind(defs + 'void use() { float Choose; Choose(2.0).', '; }'), undefined);
+    assert.equal(bind(typeDefs + '#if FEATURE\nOuter Conditional();\n#endif\nvoid use() { Conditional().', '; }'), undefined);
+    assert.equal(bind(typeDefs + 'Outer Conditional();\nvoid use() {\n#if FEATURE\nConditional().',
+        ';\n#endif\n}'), undefined);
+    assert.equal(bind(typeDefs + 'Outer Later(int);\nvoid use() { Later(,).', '; }'), undefined);
+    assert.equal(bind(typeDefs + 'Outer Later(int);\nvoid use() { Later(1,).', '; }'), undefined);
+    // Unity can map half to float: a spelling match alone cannot rank these overloads.
+    const aliased = typeDefs + 'Outer Precision(float value);\nInner Precision(half value);\n';
+    for (const argument of ['1.0h', '1.0', 'typedHalf']) {
+        assert.equal(bind(aliased + 'void use() { half typedHalf; Precision(' + argument + ').', '; }'), undefined);
+    }
+    assert.deepEqual(fields(bind(typeDefs + 'Outer Precision(float value);\nOuter Precision(half value);\n' +
+        'void use() { half typedHalf; Precision(typedHalf).', '; }')), ['outerField']);
+});
+
+test('does not bind a call receiver when an include can supply conflicting value declarations', () => {
+    const before = typeDefs + 'Outer Choose();\nvoid use() { Choose().';
+    const uncertain = [{uri: include, text:'#if FEATURE\nfloat Choose;\n#endif', offset:0}];
+    const repeated = [
+        {uri: include, text:'float Choose;', offset:0},
+        {uri: 'file:///Assets/More.hlsl', text:'float Choose;', offset:0},
+    ];
+    assert.deepEqual([bind(before, '; }', uncertain), bind(before, '; }', repeated)], [undefined, undefined]);
+});
