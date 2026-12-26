@@ -1,0 +1,52 @@
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'unityshaderada-vscode-'));
+const project = path.join(temp, 'project');
+const env = {...process.env};
+const version = env.ADA_UNITY_VERSION;
+const pkg = env.ADA_URP_VERSION;
+const symbol = pkg ? 'TransformObjectToHClip' : 'UnityObjectToClipPos';
+const specifier = pkg ? 'Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl' : 'UnityCG.cginc';
+const root = path.resolve(__dirname, '../..');
+function write(name, content) {
+    const file = path.join(project, name);
+    fs.mkdirSync(path.dirname(file), {recursive:true});
+    fs.writeFileSync(file, content);
+}
+
+try {
+    write('Assets/Math.hlsl', 'float4 ApplyTransform(float4 p) { return p; }\n');
+    write('Assets/Example.shader', [
+        'Shader "Example" { SubShader { Pass { HLSLPROGRAM', '#pragma vertex vert',
+        '#include "Math.hlsl"', ...(version ? ['#include "' + specifier + '"'] : []),
+        'float4 vert(float4 p : POSITION) : SV_POSITION {',
+        ...(version ? ['p = ' + symbol + '(p.xyz);'] : []),
+        'return ApplyTransform(p);', '}', 'ENDHLSL } } }'
+    ].join('\n'));
+    if (version) {
+        write('ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: ' + version);
+        env.ADA_LIBRARY_SYMBOL = symbol;
+        env.ADA_LIBRARY_FILE = pkg ? 'SpaceTransforms.hlsl' : 'UnityCG.cginc';
+        env.ADA_EDITOR_ROOT ||= '/Applications/Unity/Hub/Editor/' + version + '/';
+    }
+    if (pkg) {
+        const dependencies = {};
+        for (const id of ['core','universal'])
+            dependencies['com.unity.render-pipelines.' + id] = {source:'builtin', version:pkg};
+        write('Packages/packages-lock.json', JSON.stringify({dependencies}));
+    }
+    delete env.ELECTRON_RUN_AS_NODE;
+    const code = env.VSCODE_EXECUTABLE || '/Applications/Visual Studio Code.app/Contents/MacOS/Code';
+    const result = spawnSync(code, [
+        '--user-data-dir=' + path.join(temp, 'profile'), '--extensions-dir=' + path.join(temp, 'extensions'),
+        '--disable-updates', '--disable-extensions', '--disable-workspace-trust',
+        '--extensionDevelopmentPath=' + root, '--extensionTestsPath=' + path.join(__dirname, 'navigation.cjs'), project
+    ], {env, stdio:'inherit', timeout:120000});
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+} finally {
+    fs.rmSync(temp, {recursive:true, force:true, maxRetries:3});
+}
