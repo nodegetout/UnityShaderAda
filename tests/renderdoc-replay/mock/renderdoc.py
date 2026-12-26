@@ -1,3 +1,4 @@
+from enum import IntFlag
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,14 @@ def open_file():
         earlier = controller.GetRootActions()
         earlier[0].children[0].numInstances = 2
         earlier[0].children[0].numIndices = 105
-        controller.GetRootActions = lambda: earlier + [fixtures['action'](i) for i in range(8, 158)]
+        later = [fixtures['action'](i) for i in range(8, 158)]
+        if os.environ.get('ADA_RENDERDOC_FILTER_FIXTURE') == '1':
+            earlier[0].flags = ActionFlags.PushMarker
+            earlier[0].children[0].flags = ActionFlags.Drawcall
+            earlier[1].flags = ActionFlags.Dispatch
+            for action in later:
+                action.flags = ActionFlags.Drawcall
+        controller.GetRootActions = lambda: earlier + later
         texture = controller.GetTextures()[0]
         texture.arraysize = 2
         state = controller.GetPipelineState()
@@ -116,6 +124,11 @@ MeshDataStage = SimpleNamespace(VSOut='VSOut')
 if os.environ.get('ADA_RENDERDOC_DEBUG_SOURCE'):
     from shader_debug_fixture import ActionFlags
     DebugPixelInputs = lambda: SimpleNamespace(sample=0xffffffff, primitive=0xffffffff, view=0xffffffff)
+elif os.environ.get('ADA_RENDERDOC_FILTER_FIXTURE') == '1':
+    class ActionFlags(IntFlag):
+        Drawcall = 1
+        Dispatch = 2
+        PushMarker = 4
 
 if os.environ.get('ADA_RENDERDOC_PIXEL_FIXTURE') == '1':
     CompType = SimpleNamespace(Typeless='Typeless', Float='Float', UNorm='UNorm', SNorm='SNorm',
