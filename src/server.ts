@@ -20,7 +20,7 @@ import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
-import { hlslUnusedLocals } from './hlslUnusedLocals';
+import { hlslLocalDiagnostics } from './hlslUnusedLocals';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
 import { computeKernelContexts, computeKernels, isKernelCompletion } from './computeKernels';
@@ -1466,16 +1466,18 @@ async function spellingDiagnostics(doc: TextDocument, scopes: Segment[][], token
 }
 
 const unusedLocalCode = 'hlsl-unused-local';
+const unusedAssignmentCode = 'hlsl-unused-assignment';
 
 async function unusedLocalsInScope(doc: TextDocument, scopes: Segment[], token: CancellationToken) {
     const original = doc.getText();
     const active = scopes[0];
-    if (!active) return [];
+    if (!active) return;
     const segment = {offset: active.offset, text: original.slice(active.offset, active.offset + active.text.length)};
-    const preliminary = hlslUnusedLocals(segment);
-    if (!preliminary.length || token.isCancellationRequested) return [];
-    const context = await localMacroContext(doc, preliminary[0].start, scopes, token, true);
-    return context ? hlslUnusedLocals(segment, context.macros) : [];
+    const preliminary = hlslLocalDiagnostics(segment);
+    const first = preliminary.locals[0] ?? preliminary.assignments[0];
+    if (!first || token.isCancellationRequested) return;
+    const context = await localMacroContext(doc, first.start, scopes, token, true);
+    if (context) return hlslLocalDiagnostics(segment, context.macros);
 }
 
 connection.onCodeAction(async (request, token) => {
@@ -1486,7 +1488,7 @@ connection.onCodeAction(async (request, token) => {
     for (const diagnostic of request.context.diagnostics) {
         if (token.isCancellationRequested) return [];
         if (diagnostic.source !== 'UnityShaderAda') continue;
-        if (diagnostic.code === unusedLocalCode) {
+        if (diagnostic.code === unusedLocalCode || diagnostic.code === unusedAssignmentCode) {
             const version: unknown = diagnostic.data?.version;
             if (version !== doc.version) continue;
             const start = doc.offsetAt(diagnostic.range.start);
@@ -1495,11 +1497,15 @@ connection.onCodeAction(async (request, token) => {
             if (!scopes.length) continue;
             const key = scopes[0].offset;
             if (!unused.has(key)) unused.set(key, unusedLocalsInScope(doc, scopes, token));
-            const issue = (await unused.get(key))?.find(issue => issue.start === start && issue.end === end);
+            const analysis = await unused.get(key);
+            const matches = diagnostic.code === unusedLocalCode ? analysis?.locals : analysis?.assignments;
+            const issue = matches?.find(issue => issue.start === start && issue.end === end);
             if (!issue?.removal || doc.version !== version || token.isCancellationRequested) continue;
             const edit = TextDocumentEdit.create({uri: doc.uri, version: doc.version},
                 [TextEdit.del(sourceRange(doc, issue.removal))]);
-            actions.push({title: `Remove unused local '${issue.name}'`, kind: CodeActionKind.QuickFix, diagnostics: [diagnostic],
+            const title = 'kind' in issue ? issue.kind === 'initializer' ? `Remove unused initializer of '${issue.name}'` :
+                `Remove unused assignment to '${issue.name}'` : `Remove unused local '${issue.name}'`;
+            actions.push({title, kind: CodeActionKind.QuickFix, diagnostics: [diagnostic],
                 edit: {documentChanges: [edit]}, isPreferred: true});
             continue;
         }
@@ -1532,11 +1538,17 @@ connection.languages.diagnostics.on(async (request, token) => {
         items.push(...await spellingDiagnostics(doc, spellingScopes, token));
         for (const scopes of spellingScopes) {
             if (token.isCancellationRequested || doc.version !== version) break;
-            for (const issue of await unusedLocalsInScope(doc, scopes, token)) {
-                if (doc.version !== version || token.isCancellationRequested) break;
+            const analysis = await unusedLocalsInScope(doc, scopes, token);
+            if (doc.version !== version || token.isCancellationRequested) break;
+            for (const issue of analysis?.locals ?? []) {
                 items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Hint, tags: [DiagnosticTag.Unnecessary],
                     source: 'UnityShaderAda', code: unusedLocalCode,
                     message: issue.assigned ? `Local '${issue.name}' is assigned but never read.` : `Local '${issue.name}' is never read.`,
+                    data: {version}});
+            }
+            for (const issue of analysis?.assignments ?? []) {
+                items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Hint, tags: [DiagnosticTag.Unnecessary],
+                    source: 'UnityShaderAda', code: unusedAssignmentCode, message: `Value assigned to '${issue.name}' is never read.`,
                     data: {version}});
             }
         }
