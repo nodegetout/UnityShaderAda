@@ -9,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from pixel_values import read_pixel
 from vertices import read_vertices
 from debug_selection import debug_invocation, is_output_attachment
 
@@ -322,6 +323,7 @@ def serve(stdin, output, replay):
         'actions': lambda p: replay.list_actions(p.get('offset', 0), p.get('limit', 100)),
         'inspect': lambda p: replay.inspect(p.get('eventId')),
         'texture': replay.texture,
+        'pixel': lambda p: read_pixel(replay, p, integer, label, ReplayError),
         'vertices': lambda p: read_vertices(replay, p, integer, ReplayError),
         'debug': replay.debug,
         'close': lambda p: replay.close(),
