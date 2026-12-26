@@ -12,8 +12,9 @@ import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
 import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
 import { csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName } from './csharpShaderNames';
-import { activeHlslCall, hlslSignatures } from './hlslSignatures';
+import { activeHlslCall, cleanHlsl, hlslSignatures, hlslTokens } from './hlslSignatures';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
+import { lookupUnityShaderReference, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
@@ -842,6 +843,38 @@ function macroDeclarations(candidates: readonly Segment[]) {
         .matchAll(/^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)/gm)].map(match => match[1])));
 }
 
+function unityReferenceAt(segment: Segment, offset: number) {
+    const cursor = offset - segment.offset;
+    const prefix = /[A-Za-z_0-9]*$/.exec(segment.text.slice(0, cursor))![0];
+    const start = cursor - prefix.length;
+    const rest = /^[A-Za-z_0-9]*/.exec(segment.text.slice(cursor))![0];
+    const reference = lookupUnityShaderReference(prefix + rest);
+    if (!reference) return;
+    const tokens = hlslTokens(cleanHlsl(segment.text));
+    const index = tokens.findIndex(token => token.index === start && token[0] === reference.name);
+    if (index < 0 || ['.', '::', '->'].includes(tokens[index - 1]?.[0] ?? '') ||
+        tokens[index + 1]?.[0] === '::' || (reference.kind === 'function' && tokens[index + 1]?.[0] !== '(')) return;
+    return {reference, start: segment.offset + start, end: segment.offset + start + reference.name.length};
+}
+
+function shaderLibrary(file: string) {
+    return /(?:^|\/)(?:Packages|PackageCache)\/com\.unity\.render-pipelines\.(universal|core|high-definition)(?:\/|@)/
+        .exec(file.replace(/\\/g, '/'))?.[1];
+}
+
+function unityReferenceMatches(reference: UnityShaderReference, builtin: boolean, libraries: readonly (string | undefined)[]) {
+    if (reference.availability === 'builtin') return builtin;
+    if (reference.availability === 'urp') return libraries.includes('universal');
+    if (reference.availability === 'srp') return libraries.some(Boolean);
+    return true;
+}
+
+function unityDocumentation(reference: UnityShaderReference) {
+    const include = reference.include ? '\n\nShader library: `' + reference.include + '`' : '';
+    return `**${reference.name}**\n\n${reference.summary}\n\n` +
+        '```hlsl\n' + reference.syntax + '\n```' + include + '\n\n' + `[Unity Manual](${reference.url})`;
+}
+
 connection.onHover(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return;
@@ -878,21 +911,46 @@ connection.onHover(async (request, token) => {
     }
     const targetLocation = await target(doc, offset, token);
     const result = Array.isArray(targetLocation) ? targetLocation[0] : targetLocation;
+    const segments = isCsharp(doc) ? [] : visibleSegments(source, offset, isShaderLab(doc));
+    const active = segments[0];
+    const unity = active && unityReferenceAt(active, offset);
     if (result) {
-        const file = await loadDocument(fileURLToPath(result.uri));
+        const filePath = fileURLToPath(result.uri);
+        const file = await loadDocument(filePath);
         if (!file) return;
         const line = result.range.start.line;
         const text = file.getText(Range.create(line, 0, line + 1, 0)).trim();
+        if (unity) {
+            const library = shaderLibrary(filePath);
+            const {editorIncludes} = await environment(doc);
+            const relative = editorIncludes ? path.relative(editorIncludes, filePath) : undefined;
+            const builtin = relative !== undefined && !path.isAbsolute(relative) &&
+                relative !== '..' && !relative.startsWith('..' + path.sep);
+            if (!token.isCancellationRequested && (library || builtin) && unityReferenceMatches(unity.reference, builtin, [library]))
+                return {contents: [{language: 'hlsl', value: text}, unityDocumentation(unity.reference)], range: sourceRange(doc, unity)};
+        }
         return {contents: {language: 'hlsl', value: text}};
     }
     if (Array.isArray(targetLocation) || token.isCancellationRequested || isCsharp(doc)) return;
-    const segments = visibleSegments(source, offset, isShaderLab(doc));
-    const active = segments[0];
     if (!active) return;
     const reference = hlslBuiltinAt(active.text, offset - active.offset);
-    if (!reference) return;
+    if (!reference && !unity) return;
     const evaluated = await preview(doc, offset, token);
     if (evaluated?.analysis.active?.inactive.some(range => offset >= range.start && offset < range.end)) return;
+    if (unity) {
+        const headers = segments.flatMap(segment => [...segment.text.matchAll(includes)].map(match => match[1]));
+        const builtin = /^\s*CG(?:PROGRAM|INCLUDE)\b/.test(active.text) ||
+            headers.some(header => /^Unity(?:CG|ShaderVariables|ShaderUtilities|Instancing)\.cginc$/.test(header));
+        const libraries = [...headers.map(shaderLibrary), shaderLibrary(fileURLToPath(doc.uri))];
+        const name = unity.reference.name;
+        if (!unityReferenceMatches(unity.reference, builtin, libraries) ||
+            macroDeclarations(segments).has(name) || evaluated?.analysis.active?.cursorMacros?.has(name) ||
+            visibleSourceSymbols(segments, offset).some(symbol => symbol.name === name)) return;
+        if (!token.isCancellationRequested) return {
+            contents: {kind: MarkupKind.Markdown, value: unityDocumentation(unity.reference)}, range: sourceRange(doc, unity)
+        };
+    }
+    if (!reference) return;
     if (reference.kind === 'intrinsic') {
         const candidates = await signatureCandidates(doc, segments, evaluated, token);
         if (macroDeclarations(candidates).has(reference.name) || evaluated?.analysis.active?.cursorMacros?.has(reference.name)) return;
@@ -955,14 +1013,16 @@ connection.languages.semanticTokens.on((request, token) => {
 async function formattingEdits(uri: string, options: FormattingOptions, selection?: Range): Promise<TextEdit[]> {
     const doc = documents.get(uri);
     if (!doc || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return [];
-    const collapseTags = isShaderLab(doc) && await connection.workspace.getConfiguration({
-        scopeUri: doc.uri, section: 'unityShaderAda.formatting.tagsSingleLine'
-    });
+    const [collapseTags, indentCbuffer] = await connection.workspace.getConfiguration([
+        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.tagsSingleLine'},
+        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.indentCbuffer'}
+    ]);
     const current = doc.getText();
     const startLine = selection?.start.line;
     const endLine = selection && selection.end.line - Number(selection.end.character === 0);
-    const formatted = formatShader(current, {...options, shaderlab: isShaderLab(doc), startLine, endLine});
-    const tags = collapseTags === true ? shaderTagsFormattingEdits(current) : [];
+    const formatted = formatShader(current, {...options, shaderlab: isShaderLab(doc), startLine, endLine,
+        indentCbuffer: indentCbuffer === true});
+    const tags = isShaderLab(doc) && collapseTags === true ? shaderTagsFormattingEdits(current) : [];
     const selected = selection ? tags.filter(edit =>
         edit.start >= doc.offsetAt(selection.start) && edit.end <= doc.offsetAt(selection.end)) : tags;
     if (current === formatted && !selected.length) return [];
