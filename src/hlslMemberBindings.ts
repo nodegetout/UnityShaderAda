@@ -1,3 +1,4 @@
+import {hlslCallArityMatches, hlslExactCallTypes, scanHlslFunctionBindings} from './hlslFunctionBindings';
 import {hlslStructs, HlslMemberAccess, HlslStruct} from './hlslMembers';
 import {Segment} from './shader';
 import {SourceSymbol, visibleSourceSymbols} from './sourceSymbols';
@@ -5,11 +6,23 @@ import {SourceSymbol, visibleSourceSymbols} from './sourceSymbols';
 interface Span { start: number; end: number }
 const identifier = /^[A-Za-z_]\w*$/;
 const numeric = /^(?:bool|(?:min10|min16)?float|half|fixed|double|(?:min12|min16)?int|(?:min16)?uint|dword)(?:[1-4](?:x[1-4])?)?$/;
+const platformPrecision = /^(?:half|fixed|min(?:10|12|16)(?:float|int|uint))(?:[1-4](?:x[1-4])?)?$/;
 
 export interface HlslMemberSource extends Segment {
     uri: string;
     uncertain?: readonly Span[];
     structs?: readonly HlslStruct[];
+}
+
+const functionBindings = new WeakMap<HlslMemberSource, ReturnType<typeof scanHlslFunctionBindings>>();
+
+function functionsIn(source: HlslMemberSource) {
+    let bindings = functionBindings.get(source);
+    if (!bindings) {
+        bindings = scanHlslFunctionBindings(source);
+        functionBindings.set(source, bindings);
+    }
+    return bindings;
 }
 
 // A conventional outer include guard does not make declarations optional at its
@@ -57,6 +70,47 @@ function fieldElementType(type: string, indices: number): string | undefined {
     if (depth === 0 && rank === indices) return name;
 }
 
+function callReceiverType(active: HlslMemberSource, sources: readonly HlslMemberSource[], access: HlslMemberAccess,
+    isUncertain: (source: HlslMemberSource, offset: number) => boolean,
+    valueAt: (name: string, offset: number) => SourceSymbol | undefined, macros: ReadonlySet<string>) {
+    const name = access.receiver;
+    const call = functionsIn(active).calls.find(item => item.start === access.receiverOffset && item.name === name);
+    if (!call || call.qualified || isUncertain(active, call.start)) return;
+    const types = call.arguments.map(argument => {
+        const expression = active.text.slice(argument.start - active.offset, argument.end - active.offset);
+        if (macros.has(/^[A-Za-z_]\w*/.exec(expression)?.[0] ?? '')) return;
+        if (argument.type) {
+            // Unity treats floating-point literals with precision suffixes as float.
+            return /^(?:half|double)$/.test(argument.type) && /^[+\-.\d]/.test(expression) ? 'float' : argument.type;
+        }
+        if (!identifier.test(expression)) return;
+        const symbol = valueAt(expression, argument.start);
+        if (symbol?.value?.arrayRank === 0 && !macros.has(symbol.detail)) return symbol.detail;
+    });
+    const candidates = [];
+    for (const source of sources) {
+        if (!source.text.includes(name)) continue;
+        const bindings = functionsIn(source);
+        if (bindings.uncertainNames.includes(name)) return;
+        for (const declaration of bindings.declarations) {
+            if (declaration.name !== name || declaration.qualified ||
+                (source === active && declaration.start >= call.start) ||
+                !hlslCallArityMatches(declaration, types.length)) continue;
+            if (isUncertain(source, declaration.start)) return;
+            candidates.push(declaration);
+        }
+    }
+    // Exact input matches take precedence. If ranking would require conversion
+    // or l-value rules, every viable overload must agree on the return type.
+    const uncertainRanking = candidates.some(declaration => declaration.parameters.slice(0, types.length).some(parameter =>
+        parameter.qualifier === 'out' || parameter.qualifier === 'inout' || platformPrecision.test(parameter.type))) ||
+        types.some(type => type !== undefined && platformPrecision.test(type));
+    const exact = uncertainRanking ? [] : candidates.filter(declaration => hlslExactCallTypes(declaration, types));
+    const possible = exact.length ? exact : candidates;
+    const type = possible[0]?.returnType;
+    if (type && possible.every(declaration => declaration.returnType === type)) return type;
+}
+
 export function bindHlslMember(program: readonly Segment[], uri: string, sources: readonly HlslMemberSource[],
     access: HlslMemberAccess, macros: ReadonlySet<string>, includeNumericReceiver = false) {
     if (macros.has(access.receiver)) return;
@@ -66,24 +120,34 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
         ranges.set(source, intervals);
         return intervals.some(range => range.start <= position && position < range.end);
     };
-    const visible = (scope: readonly Segment[], offset: number) =>
-        visibleSourceSymbols(scope, offset).find(symbol => symbol.name === access.receiver);
+    const visible = (scope: readonly Segment[], name: string, offset: number) =>
+        visibleSourceSymbols(scope, offset).find(symbol => symbol.name === name);
     function declaredValue(symbol: SourceSymbol | undefined, source: HlslMemberSource | undefined) {
         if (!symbol?.value || symbol.value.ambiguous || !source || isUncertain(source, symbol.value.declarationStart)) return;
         return symbol;
     }
 
-    const local = visible(program, access.receiverOffset);
-    let receiver = local && declaredValue(local,
-        sources.find(source => source.uri === uri && source.offset === local.value?.segmentOffset));
-    if (!local) {
+    function valueAt(name: string, offset: number) {
+        const local = visible(program, name, offset);
+        if (local) return declaredValue(local,
+            sources.find(source => source.uri === uri && source.offset === local.value?.segmentOffset));
         const matches = sources.filter(source => source.uri !== uri)
-            .map(source => ({source, symbol: visible([source], source.offset + source.text.length + 1)}))
+            .map(source => ({source, symbol: visible([source], name, source.offset + source.text.length + 1)}))
             .filter(({symbol}) => symbol?.value);
         if (matches.length !== 1) return;
-        receiver = declaredValue(matches[0].symbol, matches[0].source);
+        return declaredValue(matches[0].symbol, matches[0].source);
     }
-    if (!receiver?.value || receiver.value.arrayRank !== (access.receiverIndices ?? 0)) return;
+
+    let receiverType: string | undefined;
+    if (access.receiverCall) {
+        if (visible(program, access.receiver, access.receiverOffset)?.value || valueAt(access.receiver, access.receiverOffset)) return;
+        const active = sources.find(source => source.uri === uri && source.offset === program[0]?.offset);
+        if (active) receiverType = callReceiverType(active, sources, access, isUncertain, valueAt, macros);
+    } else {
+        const receiver = valueAt(access.receiver, access.receiverOffset);
+        if (receiver?.value?.arrayRank === (access.receiverIndices ?? 0)) receiverType = receiver?.detail;
+    }
+    if (!receiverType) return;
 
     const members = new Map<string, ReturnType<typeof membersOf>>();
     function membersOf(type: string) {
@@ -104,7 +168,7 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
         if (!members.has(type)) members.set(type, membersOf(type));
         return members.get(type);
     }
-    let binding = findMembers(receiver.detail);
+    let binding = findMembers(receiverType);
     for (const component of access.parents ?? []) {
         const field = binding?.fields.find(candidate => candidate.name === component.name);
         const type = field && fieldElementType(field.type, component.indices);

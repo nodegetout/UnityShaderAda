@@ -1,6 +1,7 @@
 import {ShaderPassContext, shaderPasses} from './passContexts';
 import {cleanHlsl} from './hlslSignatures';
-import {scanHlslFunctionBindings, HlslFunctionCall, HlslFunctionDeclaration, HlslEntryReference, HlslInclude} from './hlslFunctionBindings';
+import {scanHlslFunctionBindings, hlslCallArityMatches, hlslExactCallTypes, HlslFunctionCall, HlslFunctionDeclaration,
+    HlslEntryReference, HlslInclude} from './hlslFunctionBindings';
 import {Segment} from './shader';
 import {SourceSnapshot} from './shaderRefactorIndex';
 
@@ -70,17 +71,6 @@ function signature(declaration: HlslFunctionDeclaration) {
     return JSON.stringify(declaration.parameters.map(parameter => parameter.type));
 }
 
-function eligible(declaration: HlslFunctionDeclaration, call: HlslFunctionCall) {
-    return declaration.parameters.length >= call.arguments.length &&
-        declaration.parameters.slice(call.arguments.length).every(parameter => parameter.hasDefault);
-}
-
-function exact(declaration: HlslFunctionDeclaration, call: HlslFunctionCall) {
-    return call.arguments.every((argument, index) => argument.type !== undefined &&
-        argument.type === declaration.parameters[index].type &&
-        !/^(?:out|inout)$/.test(declaration.parameters[index].qualifier ?? ''));
-}
-
 function candidates(item: FunctionOccurrence, declarations: FunctionDeclaration[], available: ReadonlyMap<string, boolean>) {
     if (item.kind === 'declaration') {
         const ownSignature = signature(item.token);
@@ -88,9 +78,10 @@ function candidates(item: FunctionOccurrence, declarations: FunctionDeclaration[
     }
     if (item.kind === 'entry') return declarations;
     const call = item.token;
-    const visible = declarations.filter(declaration => available.has(signature(declaration.token)) && eligible(declaration.token, call));
-    if (!call.arguments.every(argument => argument.type !== undefined)) return visible;
-    const matches = visible.filter(declaration => exact(declaration.token, call));
+    const types = call.arguments.map(argument => argument.type);
+    const visible = declarations.filter(declaration => available.has(signature(declaration.token)) && hlslCallArityMatches(declaration.token, types.length));
+    if (!types.every(type => type !== undefined)) return visible;
+    const matches = visible.filter(declaration => hlslExactCallTypes(declaration.token, types));
     return matches.length ? matches : visible;
 }
 

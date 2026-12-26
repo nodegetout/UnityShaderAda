@@ -16,6 +16,7 @@ export interface HlslParameter {
 
 export interface HlslFunctionDeclaration extends Occurrence {
     parameters: HlslParameter[];
+    returnType?: string;
     prototype: boolean;
     qualified: boolean;
 }
@@ -53,6 +54,16 @@ const qualifiedBy = ['.', '->', '::'];
 const scalar = '(?:bool|int|uint|half|float|double|fixed|min16float|min10float|min16int|min12int|min16uint)';
 const explicitType = new RegExp('^' + scalar + '(?:[1-4](?:x[1-4])?)?$');
 const templateType = /^(?:vector|matrix|\w*Buffer|(?:RW)?Texture\w*|(?:Input|Output)Patch|(?:Point|Line|Triangle)Stream)$/;
+
+export function hlslCallArityMatches(declaration: HlslFunctionDeclaration, count: number) {
+    return declaration.parameters.length >= count &&
+        declaration.parameters.slice(count).every(parameter => parameter.hasDefault);
+}
+
+export function hlslExactCallTypes(declaration: HlslFunctionDeclaration, types: readonly (string | undefined)[]) {
+    return types.every((type, index) => type !== undefined && type === declaration.parameters[index].type &&
+        !/^(?:out|inout)$/.test(declaration.parameters[index].qualifier ?? ''));
+}
 
 export function scanHlslDirectives(segment: Segment) {
     const source = withoutComments(segment.text);
@@ -228,7 +239,9 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
             if (arguments_.length === 1 && word(arguments_[0][0]) === 'void' && arguments_[0][1] - arguments_[0][0] === 1)
                 parameters.length = 0;
             if (parameters.every(item => item !== undefined)) {
-                declarations.push({...occurrence, qualified: occurrence.qualified || scopes.includes(false), parameters, prototype: word(after) === ';'});
+                const type = namePrefix.replace(/^(?:(?:inline|static|extern|const|precise|volatile)\s+)*/, '');
+                declarations.push({...occurrence, qualified: occurrence.qualified || scopes.includes(false), parameters,
+                    ...(identifier.test(type) ? {returnType: type} : {}), prototype: word(after) === ';'});
                 continue;
             }
             parsed.uncertainNames.add(name);

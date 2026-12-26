@@ -5,6 +5,7 @@ export interface HlslMemberAccess {
     receiver: string;
     receiverOffset: number;
     receiverIndices?: number;
+    receiverCall?: true;
     parents?: {name: string; indices: number}[];
     prefix: string;
     start: number;
@@ -45,11 +46,12 @@ const maxIndexTokens = 128;
 const maxIndexLength = 512;
 const incompleteIndexTail = /^[+*/%<>=!&|^~?:.,-]$/;
 
-function indexOpener(source: string, clean: string, tokens: Tokens, close: number): number | undefined {
+function receiverOpener(source: string, clean: string, tokens: Tokens, close: number): number | undefined {
     const end = tokens[close].index + 1;
-    const expected = ['['];
+    const indexed = tokens[close][0] === ']';
+    const expected = [indexed ? '[' : '('];
     const last = tokens[close - 1];
-    if (!last || (incompleteIndexTail.test(last[0]) &&
+    if (!last || (indexed && incompleteIndexTail.test(last[0]) &&
         !((last[0] === '+' || last[0] === '-') && tokens[close - 2]?.[0] === last[0] &&
             tokens[close - 2].index + 1 === last.index))) return;
     for (let index = close - 1; index >= 0 && close - index <= maxIndexTokens; index--) {
@@ -61,7 +63,7 @@ function indexOpener(source: string, clean: string, tokens: Tokens, close: numbe
         else if (token === '[' || token === '(') {
             if (expected.pop() !== token || (token === '[' && /^[,\]]$/.test(tokens[index + 1]?.[0] ?? ''))) return;
             if (!expected.length) {
-                if (source.slice(match.index, end) === clean.slice(match.index, end)) return index;
+                if (!indexed || source.slice(match.index, end) === clean.slice(match.index, end)) return index;
                 return;
             }
         } else if (/^[{};#]$/.test(token)) return;
@@ -69,7 +71,7 @@ function indexOpener(source: string, clean: string, tokens: Tokens, close: numbe
 }
 
 function receiverPath(source: string, clean: string, tokens: Tokens, dot: number) {
-    const parts: {name: string; offset: number; indices: number}[] = [];
+    const parts: {name: string; offset: number; indices: number; call?: true}[] = [];
     let index = dot - 1;
     let nextOffset = tokens[dot].index;
     while (index >= 0 && parts.length < maxPathParts) {
@@ -77,19 +79,27 @@ function receiverPath(source: string, clean: string, tokens: Tokens, dot: number
         while (tokens[index]?.[0] === ']') {
             const end = tokens[index].index + 1;
             if (count >= maxIndices || !horizontalSpace.test(source.slice(end, nextOffset))) return;
-            const open = indexOpener(source, clean, tokens, index);
+            const open = receiverOpener(source, clean, tokens, index);
             if (open === undefined) return;
             nextOffset = tokens[open].index;
             index = open - 1;
             count++;
         }
+        const call = tokens[index]?.[0] === ')';
+        if (call) {
+            if (count || !horizontalSpace.test(source.slice(tokens[index].index + 1, nextOffset))) return;
+            const open = receiverOpener(source, clean, tokens, index);
+            if (open === undefined) return;
+            nextOffset = tokens[open].index;
+            index = open - 1;
+        }
         const part = tokens[index];
         if (!part || !identifier.test(part[0]) || reserved.test(part[0]) ||
             /\w/.test(source[part.index - 1] ?? '') ||
             !horizontalSpace.test(source.slice(part.index + part[0].length, nextOffset))) return;
-        parts.push({name: part[0], offset: part.index, indices: count});
+        parts.push({name: part[0], offset: part.index, indices: count, ...(call ? {call: true} : {})});
         const previous = tokens[index - 1];
-        if (previous?.[0] === '->' || previous?.[0] === '::') return;
+        if (previous?.[0] === '->' || previous?.[0] === '::' || (call && previous?.[0] === '.')) return;
         if (previous?.[0] !== '.') return parts.reverse();
         if (!horizontalSpace.test(source.slice(previous.index + 1, part.index))) return;
         nextOffset = previous.index;
@@ -122,6 +132,7 @@ function memberAtDot(segment: Segment, clean: string, tokens: Tokens, dot: numbe
     return {receiver: root.name, receiverOffset: segment.offset + root.offset,
         prefix: segment.text.slice(start, cursor), start: segment.offset + start, end: segment.offset + end,
         ...(root.indices ? {receiverIndices: root.indices} : {}),
+        ...(root.call ? {receiverCall: true} : {}),
         ...(parents.length ? {parents: parents.map(({name, indices}) => ({name, indices}))} : {})};
 }
 
