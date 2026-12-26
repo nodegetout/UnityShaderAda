@@ -133,39 +133,50 @@ test('checks same-struct and macro replacement conflicts without conflating dist
     assert.equal((await fixture.search('Types.hlsl', 'float r', 'r', 'MACRO_NAME')).conflict, true);
 });
 
-test('shared vector swizzle and struct field are different binding identities',
-    {todo: 'Record non-field bindings when a physical site has multiple Pass contexts'}, async () => {
-        const fixture = project({
-            'Both.shader': shader(
-                shared('#include "Swizzle.hlsl"'),
-                pass('#include "Field.hlsl"\nfloat Definite() { return payload.r; }'),
-                pass('#include "Vector.hlsl"'),
-            ),
-            'Swizzle.hlsl': guarded('SWIZZLE_GUARD', 'float Shared() { return payload.r; }'),
-            'Field.hlsl': 'struct Data { float r; };\nData payload;',
-            'Vector.hlsl': 'float4 payload;',
-        });
-        const site = await fixture.search('Swizzle.hlsl', 'payload.r', 'r');
-        const declaration = await fixture.search('Field.hlsl', 'float r', 'r', 'red');
-        assert.deepEqual({site, safe: declaration.safe, occurrences: refs(declaration)}, {
-            site: {ambiguous: true}, safe: false,
-            occurrences: [['Field.hlsl', 'r', true], ['Both.shader', 'r', false]],
-        });
+test('shared vector swizzle and struct field are different binding identities', async () => {
+    const fixture = project({
+        'Both.shader': shader(
+            shared('#include "Swizzle.hlsl"'),
+            pass('#include "Field.hlsl"\nfloat Definite() { return payload.r; }'),
+            pass('#include "Vector.hlsl"'),
+        ),
+        'Swizzle.hlsl': guarded('SWIZZLE_GUARD', 'float Shared() { return payload.r; }'),
+        'Field.hlsl': 'struct Data { float r; };\nData payload;',
+        'Vector.hlsl': 'float4 payload;',
     });
+    const site = await fixture.search('Swizzle.hlsl', 'payload.r', 'r');
+    const declaration = await fixture.search('Field.hlsl', 'float r', 'r', 'red');
+    assert.deepEqual({site, safe: declaration.safe, occurrences: refs(declaration)}, {
+        site: {ambiguous: true}, safe: false,
+        occurrences: [['Field.hlsl', 'r', true], ['Both.shader', 'r', false]],
+    });
+});
 
-test('ignores a member access hidden by a line-spliced comment',
-    {todo: 'Preserve continuation backslashes when handing source to member lexing'}, async () => {
-        const fixture = project({
-            'Compute.compute': [
-                'struct Surface { float color; };',
-                'float Read() { Surface local;',
-                '  // comment continues \\',
-                '  return local.color;',
-                '  return 0;',
-                '}',
-            ].join('\n'),
-        });
-        const result = await fixture.search('Compute.compute', 'float color', 'color', 'updated');
-        assert.equal(result.safe, true);
-        assert.deepEqual(refs(result), [['Compute.compute', 'color', true]]);
+test('ignores a member access hidden by a line-spliced comment', async () => {
+    const fixture = project({
+        'Compute.compute': [
+            'struct Surface { float color; };',
+            'float Read() { Surface local;',
+            '  // comment continues \\',
+            '  return local.color;',
+            '  return 0;',
+            '}',
+        ].join('\n'),
     });
+    const result = await fixture.search('Compute.compute', 'float color', 'color', 'updated');
+    assert.equal(result.safe, true);
+    assert.deepEqual(refs(result), [['Compute.compute', 'color', true]]);
+});
+
+test('checks a replacement against Compute kernel macros', async () => {
+    const fixture = project({
+        'Compute.compute': [
+            '#pragma kernel Run FIELD_ALIAS=1',
+            'struct Output { float color; };',
+            '[numthreads(1,1,1)] void Run() { Output data; data.color = 1; }',
+        ].join('\n'),
+    });
+    const result = await fixture.search('Compute.compute', 'float color', 'color', 'FIELD_ALIAS');
+    assert.equal(result.safe, true);
+    assert.equal(result.conflict, true);
+});
