@@ -4,6 +4,7 @@ export interface SourceSymbol {
     name: string;
     kind: 'variable' | 'parameter' | 'function' | 'type';
     detail: string;
+    value?: {segmentOffset: number; declarationStart: number; scopeStart: number; array: boolean; ambiguous: boolean};
 }
 
 interface Token {
@@ -96,21 +97,28 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
         return {index, type: tokens.slice(typeStart, index).map(token => token.text).join('')};
     }
 
-    function addVariable(index: number, type: string, table: Map<string, SourceSymbol>, kind: 'variable' | 'parameter' = 'variable') {
+    function addVariable(index: number, type: string, table: Map<string, SourceSymbol>, scopeStart: number,
+        kind: 'variable' | 'parameter' = 'variable') {
         const name = tokens[index];
         if (probe && table === local && name.text === probe.name && name.start <= offset && type !== 'void') {
             probe.declaration = name;
             probe.kind = kind;
         }
-        if (!functionsOnly && name.end < offset && type !== 'void') table.set(name.text, {name: name.text, kind, detail: type});
+        if (!functionsOnly && name.end < offset && type !== 'void') {
+            const previous = table.get(name.text)?.value;
+            const ambiguous = previous?.segmentOffset === segment.offset && previous.scopeStart === scopeStart;
+            table.set(name.text, {name: name.text, kind, detail: type, value: {
+                segmentOffset: segment.offset, declarationStart: name.start, scopeStart, array: word(index + 1) === '[', ambiguous
+            }});
+        }
     }
 
-    function variables(index: number, type: string, limit: number, table: Map<string, SourceSymbol>) {
+    function variables(index: number, type: string, limit: number, table: Map<string, SourceSymbol>, scopeStart: number) {
         let next = index;
         while (next < limit && identifier.test(word(next))) {
             const after = word(next + 1);
             if (after && !['[', ':', '=', ',', ';'].includes(after)) break;
-            addVariable(next, type, table);
+            addVariable(next, type, table, scopeStart);
             const stop = skipTo(next + 1, limit, [',', ';']);
             if (word(stop) !== ',') break;
             next = stop + 1;
@@ -119,6 +127,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
 
     function scan(start: number, limit: number, scope: 'global' | 'local' | 'buffer') {
         const table = scope === 'local' ? local : global;
+        const scopeStart = scope === 'local' ? tokens[start - 1].start : segment.offset;
         for (let index = start; index < limit;) {
             const token = word(index);
             if (token === '[' && closing.has(index)) {
@@ -156,7 +165,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                 const end = bodyEnd(body, limit);
                 if (token !== 'struct' && scope !== 'local') scan(body + 1, end, 'buffer');
                 if (token === 'struct' && identifier.test(word(end + 1)))
-                    variables(end + 1, name.text, skipTo(end + 1, limit, [';']), table);
+                    variables(end + 1, name.text, skipTo(end + 1, limit, [';']), table, scopeStart);
                 index = end + 1;
                 continue;
             }
@@ -182,7 +191,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                                 probe.function = {start: tokens[index].start, body: tokens[body].start, end: tokens[end].end};
                             for (let arg = open + 1; arg < close; arg = skipTo(arg, close, [',']) + 1) {
                                 const param = nameAfterType(arg, close);
-                                if (param) addVariable(param.index, param.type, local, 'parameter');
+                                if (param) addVariable(param.index, param.type, local, tokens[body].start, 'parameter');
                             }
                             if (editingBody) scan(body + 1, end, 'local');
                         }
@@ -199,7 +208,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                 const end = statementEnd(body, limit);
                 if (inside(open, end)) {
                     const initializer = nameAfterType(open + 1, close ?? limit);
-                    if (initializer) variables(initializer.index, initializer.type, skipTo(open + 1, close ?? limit, [';']), local);
+                    if (initializer) variables(initializer.index, initializer.type, skipTo(open + 1, close ?? limit, [';']), local, tokens[open].start);
                     if (body < end && offset >= tokens[body].start) {
                         if (word(body) === '{') scan(body + 1, end, 'local');
                         else scan(body, Math.min(end + 1, limit), 'local');
@@ -211,7 +220,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
 
             if (declared && [';', ',', ':', '[', '=', ''].includes(word(declared.index + 1))) {
                 const end = skipTo(declared.index + 1, limit, [';']);
-                variables(declared.index, declared.type, end, table);
+                variables(declared.index, declared.type, end, table, scopeStart);
                 index = end + 1;
                 continue;
             }

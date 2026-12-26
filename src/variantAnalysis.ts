@@ -9,6 +9,7 @@ export interface VariantSource {
     originalText: string;
     segments: Segment[];
     inactive: {start: number; end: number}[];
+    uncertain: {start: number; end: number}[];
     cursorMacros?: ReadonlyMap<string, string>;
 }
 
@@ -38,7 +39,7 @@ export async function analyzeVariant(
     async function visit(file: string, originalText: string, segments: Segment[], initialMacros: ReadonlyMap<string, string>) {
         if (cancelled()) return initialMacros;
         stack.add(file);
-        const result: VariantSource = {file, originalText, segments: [], inactive: []};
+        const result: VariantSource = {file, originalText, segments: [], inactive: [], uncertain: []};
         sources.push(result);
         if (file === query && !active) active = result;
         let macros = initialMacros;
@@ -74,6 +75,9 @@ export async function analyzeVariant(
             else result.segments.push(evaluated);
             for (const range of parsed.inactive) {
                 result.inactive.push({start: segment.offset + range.start, end: segment.offset + range.end});
+            }
+            for (const range of parsed.uncertain) {
+                result.uncertain.push({start: segment.offset + range.start, end: segment.offset + range.end});
             }
         }
         stack.delete(file);

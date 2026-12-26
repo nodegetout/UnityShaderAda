@@ -116,6 +116,7 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
     let macros = new Map(initial);
     const frames: Frame[] = [];
     const inactive: {start:number; end:number}[] = [];
+    const uncertain: {start:number; end:number}[] = [];
     const parts: string[] = [];
     let macrosAtOffset: Map<string,string> | undefined;
     let active: Truth = true;
@@ -171,14 +172,15 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
                 if (result) macros = new Map(result);
             }
         }
-        if (!control && active === false) {
-            const last = inactive.at(-1);
+        if (!control && active !== true) {
+            const target = active === false ? inactive : uncertain;
+            const last = target.at(-1);
             if (last?.end === start) last.end = end;
-            else inactive.push({start,end});
+            else target.push({start,end});
         }
         const ambiguousDirective = active === undefined && (kind === 'define' || kind === 'undef');
         parts.push(control || ambiguousDirective || active === false ? blank(original) : original);
     }
     if (captureOffset === source.length) macrosAtOffset = new Map(macros);
-    return {text: parts.join(''), inactive, macros, macrosAtOffset};
+    return {text: parts.join(''), inactive, uncertain, macros, macrosAtOffset};
 }
