@@ -1,0 +1,17 @@
+#pragma kernel DefaultKernel
+#pragma kernel AlternateKernel DIAG_ALT=1
+#include "DiagnosticContext.hlsl"
+
+RWStructuredBuffer<float> Output;
+
+[numthreads(1, 1, 1)]
+void DefaultKernel(uint3 index : SV_DispatchThreadID)
+{
+    Output[index.x] = InspectDiagnostics().y;
+}
+
+[numthreads(1, 1, 1)]
+void AlternateKernel(uint3 index : SV_DispatchThreadID)
+{
+    Output[index.x] = InspectDiagnostics().y;
+}
