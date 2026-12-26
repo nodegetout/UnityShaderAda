@@ -66,3 +66,11 @@
 | Unity 7 Beta 实时编译 | 增补 0.7.0 VSIX 与 Unity 7.0.0b2 Metal 的联测，验证独立 HLSL Pass、显式关键字和真实诊断回传。URP、HDRP 及其他平台的实时编译另行验收。 |
 
 [颜色测试复现步骤](../tests/unity-color-smoke/README.md) · [Unity 7 Beta 实时编译记录](../tests/unity-live-bridge/README.md)
+
+## 0.9.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| 图形 API 与着色阶段 | 隔离 VS Code 使用同一 Shader 验证 Metal、Vulkan 和顶点、片元切换触发对应定义跳转及宏补全，自动选项保留未知分支。共享 include 继承选中 Pass 的目标。Unity 6.7.1f1 Metal 实际读取 `(255, 255, 255)`，三个通道分别来自顶点、片元和 Metal 分支。运行环境仍待覆盖其他图形 API、目标平台、着色阶段与 Compute。 |
+
+[图形 API 与阶段的渲染复现步骤](../tests/unity-platform-stage-import/README.md)

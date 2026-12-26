@@ -24,6 +24,14 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.9.0 图形 API 和着色阶段预览
+
+在 Shader 程序内运行 **UnityShaderAda: Select Variant Graphics API or Stage**，或在 **Select Shader Variant** 菜单中打开相同选项。每个 Pass 可独立选择 Direct3D 11、OpenGL Core、OpenGL ES 3、Metal 或 Vulkan，以及顶点或片元阶段。选择作用于灰显、宏补全和定义跳转，共享 include 跟随当前选定的 Pass。每一项都可单独切回 **Automatic**，在没有足够信息时保留可能的分支。
+
+该命令设置的是 VS Code 的源码预览上下文。实时编译由 Unity 使用其当前图形后端执行。
+
+[Unity Metal 阶段实测](tests/unity-platform-stage-import/README.md)
+
 ### 0.8.0 ShaderLab 颜色选择器
 
 VS Code 在 `Properties` 块中的 `Color` 默认值旁显示色块。使用颜色选择器编辑 RGBA 值时，原有注释和换行会保留。每个通道都在 0 到 1 范围内时可使用选择器，超出范围的 HDR 值可直接在源码中编辑。
