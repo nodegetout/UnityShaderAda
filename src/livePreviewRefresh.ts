@@ -1,0 +1,46 @@
+import * as path from 'node:path';
+
+export interface LivePreviewSource {
+    shaderPath: string;
+    projectRoot: string;
+}
+
+export interface SavedShaderSource {
+    filePath: string;
+    /** Nearest Unity root to the saved file, when resolved by the caller. */
+    projectRoot?: string;
+}
+
+const includeExtensions = new Set(['.cginc', '.hlsl', '.hlsli', '.hlslinc']);
+
+/** Decide whether a save affects an existing preview. The caller schedules the refresh. */
+export function shouldRefreshLivePreview(preview: LivePreviewSource, saved: SavedShaderSource,
+    platform: NodeJS.Platform = process.platform): boolean {
+    const windows = platform === 'win32';
+    const paths = windows ? path.win32 : path.posix;
+
+    function absolute(value: string): string | undefined {
+        if (!paths.isAbsolute(value) || value.includes('\0')) return;
+        // On Windows a single initial separator is relative to the current drive.
+        if (windows && !/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(value)) return;
+        const normalized = paths.resolve(value);
+        return windows ? normalized.toLowerCase() : normalized;
+    }
+
+    function inside(root: string, filename: string): boolean {
+        const relative = paths.relative(root, filename);
+        return relative !== '' && relative !== '..' && !relative.startsWith('..' + paths.sep)
+            && !paths.isAbsolute(relative);
+    }
+
+    const root = absolute(preview.projectRoot);
+    const shader = absolute(preview.shaderPath);
+    const file = absolute(saved.filePath);
+    const owner = saved.projectRoot === undefined ? undefined : absolute(saved.projectRoot);
+    if (!root || !shader || !file || paths.extname(shader).toLowerCase() !== '.shader'
+        || !inside(root, shader)) return false;
+    if (saved.projectRoot !== undefined && owner !== root) return false;
+
+    if (file === shader) return true;
+    return owner === root && includeExtensions.has(paths.extname(file).toLowerCase()) && inside(root, file);
+}
