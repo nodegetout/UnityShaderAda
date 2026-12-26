@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.20.0 HLSL 内置函数与语义
+
+常用 HLSL 内置函数提供悬停文档、签名与参数片段，语义标注位置提供 `SV_Target`、`TEXCOORD0` 等候选。无需展开 include、宏或条件分支的 HLSL 程序和 Compute 内核可显示确定的内置函数参数数量错误。
+
+[VS Code 与 Unity 编译验证](tests/unity-hlsl-builtins/README.md) · [Windows RenderDoc 原生验收夹具](tests/renderdoc-native/README.md)
+
 ### 0.19.0 RenderDoc 顶点与片元调试预览
 
 在 **VSOut positions** 的一行上选择 **Debug**，或在当前事件的输出附件中选定像素后选择 **Debug pixel**。VS Code 会在捕获的只读源码上打开调试会话，可查看 Shader 输入、每步变量变化和调用栈，并在已记录的源码行设置断点或单步。

@@ -155,3 +155,12 @@
 | RenderDoc 顶点与片元调试预览 | macOS 隔离 VS Code 与模拟回放模块验证了选择顶点和输出像素、打开捕获源码、编辑器断点、单步、调用栈、输入和每步变量变化。测试覆盖原始顶点索引解析、无效像素和重放资源清理。Windows 原生 Unity 捕获、工作区源码关联、全部变量和原始 GPU 像素仍待验收。 |
 
 [调试联测步骤](../tools/renderdoc/README.md) · [Rider 帧调试范围](https://www.jetbrains.com/help/rider/Frame_Viewer.html)
+
+## 0.20.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 快速参考与内置参数校验 | 24 个内置函数、18 类语义的快速文档及其补全。隔离 VS Code 验证签名、索引语义、现有括号保留、参数片段及宏遮蔽。Unity 6.7.1f1 导入后拒绝同一错误调用，成功编译由 VS Code 补全并保存的修正版、正常版和同名宏版。 |
+| RenderDoc Windows 验收夹具 | 增加临时 Unity 项目可用的 D3D11 红蓝索引绘制和验收步骤。Windows 原生捕获与回放待实测。 |
+
+[HLSL 实机验证](../tests/unity-hlsl-builtins/README.md) · [Windows 验收夹具](../tests/renderdoc-native/README.md)
