@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.29.0 平台宏、着色阶段与预处理格式化
+
+变体目标可分别选择图形 API、桌面或移动平台，以及 Vertex、Fragment、Geometry、Hull 或 Domain 阶段。Compute Kernel 使用 Compute 阶段。各选项独立影响当前 Pass 的宏补全、分支和跳转。
+
+`unityShaderAda.formatting.preprocessorStyle` 支持层级缩进、随代码缩进、指令顶格和保留指令原样。默认继续使用层级缩进。[平台宏的 Unity 实测](tests/unity-variant-platform/README.md)
+
 ### 0.28.0 括号检查与 Unity 拼写修复
 
 ShaderLab 和 HLSL 会在 Problems 中定位不匹配的括号。对可以确定来源的 Unity 和 URP 符号，扩展提供拼写提示和快速修复。修复仅替换当前标识符。

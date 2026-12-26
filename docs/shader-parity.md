@@ -231,3 +231,12 @@
 | 分隔符诊断与拼写修复 | 隔离 VS Code 验证错误括号的精确范围、URP 拼写提示及单标识符修复，覆盖局部同名函数、其他管线和注释对照。Unity 6.7.1f1 和 2022.3.62f3 均编译了正确版本，并拒绝了括号错误与内置转换函数拼写错误的用例。 |
 
 [实际编译诊断](../tests/unity-shader-diagnostics/README.md)
+
+## 0.29.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| 平台类别与更多着色阶段 | 隔离 VS Code 验证 Desktop、Mobile、Metal、Geometry、Hull、Domain 及独立重置平台类别。Unity 6.7.1f1 和 2022.3.62f3 Metal 实际读回桌面、片元和 Metal 宏为 1，移动宏为 0。移动设备和新增图形着色阶段的原生编译待验收。 |
+| 预处理格式化样式 | 隔离 VS Code 验证四种样式的精确缩进、续行保留、幂等性和选区边界。单元测试覆盖 CBUFFER 及条件分支作用域。 |
+
+[平台宏实机验证](../tests/unity-variant-platform/README.md)
