@@ -1,0 +1,11 @@
+{
+  "name": "Unity ShaderLab",
+  "scopeName": "source.shaderlab",
+  "patterns": [
+    {"name":"comment.line.double-slash","match":"//.*$"},
+    {"name":"comment.block","begin":"/\\*","end":"\\*/"},
+    {"name":"string.quoted.double","begin":"\"","end":"\"","patterns":[{"match":"\\\\.","name":"constant.character.escape"}]},
+    {"name":"keyword.control.shaderlab","match":"\\b(Shader|Properties|SubShader|Pass|Tags|Name|Fallback|UsePass|Blend|Cull|ZWrite|ZTest|HLSLPROGRAM|CGPROGRAM|ENDHLSL|ENDCG|CGINCLUDE|HLSLINCLUDE)\\b"},
+    {"name":"keyword.control.directive","match":"^\\s*#\\s*\\w+"}
+  ]
+}
