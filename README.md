@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.43.0 HLSL 冗余赋值
+
+当局部数值变量后来有读取，但某次初始化或赋值在所有可达路径上都未被读取时，VS Code 会标出该次写入。分析覆盖 `if`/`else`、循环和提前返回。简单字面量初始化可清除初值并保留声明，独立的字面量赋值语句可删除。带函数调用等潜在副作用的写入只显示提示。
+
+[VS Code 与 Unity 渲染及 Compute 验证](tests/unity-hlsl-unused-assignments/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.42.0 HLSL 未读取的局部变量
 
 VS Code 会在 Shader、共享 include 和 Compute 中标出从未读取的局部变量，包括声明后只被赋值的情况。对于独占一行、无后续写入的简单声明，如果没有初始化表达式或只使用字面量，可用快速修复删除。带函数调用、注释或其他复杂语句的声明只显示提示。

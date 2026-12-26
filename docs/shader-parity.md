@@ -355,3 +355,13 @@
 当前检查函数和内联结构体方法内的局部变量，会跳过宏或条件编译可能改变绑定的函数。跨函数未使用声明、赋值流和其他复杂表达式修复仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-unused-locals/README.md) · [Rider HLSL 编辑期检查](https://www.jetbrains.com/help/rider/Unreal_Engine__HLSL_Shaders.html)
+
+## 0.43.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 冗余赋值与初始化 | VS Code 验证两条分支均覆盖初值时的提示、独立赋值的删除、刷新后的诊断范围，以及带 `inout` 副作用的表达式保留。单侧分支、提前返回、循环携带值、复合赋值和 swizzle 有各自的反例。Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 运行原始和修复后的夹具，`AssignmentA` 中心像素均为 `[0, 255, 0, 255]`，`CSMain` 两条分支的读回值均为 `[1.0, 0.5]`。 |
+
+覆盖单个函数内可完整追踪的数值局部变量写入。跨函数副作用推导、`switch`、条件编译内的赋值流和 Windows 原生 RenderDoc 调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-unused-assignments/README.md) · [Rider 冗余赋值检查](https://www.jetbrains.com/help/rider/RedundantAssignment.html)
