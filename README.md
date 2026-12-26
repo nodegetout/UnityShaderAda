@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.25.0 变体声明组合数
+
+在 Shader 程序或已选 Pass 的共享 include 中运行 **UnityShaderAda: Show Declared Variant Combinations**。选择器显示剥离后的声明组合数。关键字在多组间重复时显示上界，pragma 来源不完整时显示已知组的乘积。
+
+[六种组合的 Unity 实测](tests/variant-combinations-unity/README.md)
+
 ### 0.24.0 RenderDoc GPU 像素数值
 
 在二维颜色纹理预览中选定像素，点击 **Read GPU pixel** 可查看当前 mip、切片和采样点的浮点或整数通道值。界面同时保留 PNG 显示值，便于检查 HDR 数值和负值。

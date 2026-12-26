@@ -198,3 +198,11 @@
 | RenderDoc GPU 像素取值 | 隔离 VS Code 和模拟回放验证不同 mip、切片的浮点通道值，含负值和高于 1 的分量，并拒绝过期事件与无效坐标。Python 测试覆盖有符号、无符号整数、MSAA 样本和不支持的格式。Windows 原生回放仍待验收。 |
 
 [像素取值联测步骤](../tools/renderdoc/README.md)
+
+## 0.25.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| 变体声明组合数 | 隔离 VS Code 验证两组声明的精确组合数、跨组同名关键字的上界、必选组完全剥离时的零值，以及 include 缺失时的已知组乘积。Unity 6.7.1f1 Metal 逐次编译并渲染 2 × 3 组合，得到六种不同的 RGB。 |
+
+[组合数实机验证](../tests/variant-combinations-unity/README.md)
