@@ -19,6 +19,8 @@ exports.run = async () => {
     const doc = await open('Fields.shader');
     const include = await open('VertexFields.hlsl');
     const rejected = await open('Rejected.hlsl');
+    await vscode.workspace.getConfiguration('editor').update(
+        'wordBasedSuggestions', 'off', vscode.ConfigurationTarget.Workspace);
     await vscode.window.showTextDocument(doc);
     await vscode.extensions.getExtension('nodegetout.unity-shader-ada').activate();
 
