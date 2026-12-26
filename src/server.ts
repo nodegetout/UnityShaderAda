@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
-    Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity,
+    Location, Range, TextEdit, FormattingOptions, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity,
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
@@ -20,6 +20,7 @@ import { programCompletion } from './programCompletion';
 import { inCommentOrString, shaderKeywords } from './shaderCompletion';
 import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
 import { shaderOutline } from './outline';
+import { formatShader } from './shaderFormat';
 import { macEditorIncludes, windowsEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
 import { shaderEntries } from './entries';
@@ -52,6 +53,7 @@ connection.onInitialize(params => {
         capabilities: {
             textDocumentSync: TextDocumentSyncKind.Incremental,
             definitionProvider: true, documentSymbolProvider: true, workspaceSymbolProvider: true, foldingRangeProvider: true,
+            documentFormattingProvider: true, documentRangeFormattingProvider: true,
             signatureHelpProvider: {triggerCharacters: ['(', ','], retriggerCharacters: [',']},
             completionProvider: { triggerCharacters: ['"', '/', '\\'] }, hoverProvider: true,
             diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
@@ -375,6 +377,27 @@ connection.onFoldingRanges(request => {
         startLine: doc.positionAt(block.start).line, endLine: doc.positionAt(block.end).line
     })).filter(range => range.endLine > range.startLine);
 });
+function formattingEdits(uri: string, options: FormattingOptions, startLine?: number, endLine?: number): TextEdit[] {
+    const doc = documents.get(uri);
+    if (!doc || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return [];
+    const current = doc.getText();
+    const formatted = formatShader(current, {...options, shaderlab: isShaderLab(doc), startLine, endLine});
+    if (current === formatted) return [];
+    const lines = current.split(/\r\n|\n|\r/);
+    const edits: TextEdit[] = [];
+    for (const [line, result] of formatted.split(/\r\n|\n|\r/).entries()) {
+        if (lines[line] === result) continue;
+        const before = /^[ \t]*/.exec(lines[line])![0];
+        const after = /^[ \t]*/.exec(result)![0];
+        edits.push(TextEdit.replace(Range.create(line, 0, line, before.length), after));
+    }
+    return edits;
+}
+
+connection.onDocumentFormatting(({textDocument, options}) => formattingEdits(textDocument.uri, options));
+connection.onDocumentRangeFormatting(({textDocument, options, range}) => formattingEdits(
+    textDocument.uri, options, range.start.line, range.end.line - Number(range.end.character === 0)
+));
 connection.onCompletion(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return [];
