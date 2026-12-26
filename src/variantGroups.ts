@@ -16,6 +16,25 @@ const keywordName = /^[A-Za-z_]\w*$/;
 const emptyKeyword = /^_+$/;
 const variantPragma = /^(?:shader_feature|multi_compile)(?:_local)?(?:_(?:vertex|fragment|hull|domain|geometry|raytracing))?$/;
 
+// Unity's built-in shortcut keywords can vary even when no explicit keyword is selected.
+// https://docs.unity3d.com/2021.3/Documentation/Manual/SL-MultipleProgramVariants.html
+const lightTypes = ['DIRECTIONAL', 'DIRECTIONAL_COOKIE', 'POINT', 'POINT_COOKIE', 'SPOT'];
+const lightmaps = ['DIRLIGHTMAP_COMBINED', 'DYNAMICLIGHTMAP_ON', 'LIGHTMAP_ON', 'LIGHTPROBE_SH'];
+const forwardShadows = ['LIGHTMAP_SHADOW_MIXING', 'SHADOWS_CUBE', 'SHADOWS_DEPTH', 'SHADOWS_SCREEN', 'SHADOWS_SHADOWMASK', 'SHADOWS_SOFT'];
+const implicitVariantKeywords = new Map<string, readonly string[]>([
+    ['multi_compile_fog', ['FOG_EXP', 'FOG_EXP2', 'FOG_LINEAR']],
+    ['multi_compile_instancing', ['INSTANCING_ON', 'PROCEDURAL_ON']],
+    ['multi_compile_particles', ['SOFTPARTICLES_ON']],
+    ['multi_compile_fwdbase', [...lightmaps, 'DIRECTIONAL', 'LIGHTMAP_SHADOW_MIXING', 'SHADOWS_SCREEN', 'SHADOWS_SHADOWMASK']],
+    ['multi_compile_fwdbasealpha', [...lightmaps, 'DIRECTIONAL', 'LIGHTMAP_SHADOW_MIXING', 'VERTEXLIGHT_ON']],
+    ['multi_compile_fwdadd', lightTypes],
+    ['multi_compile_fwdadd_fullshadows', [...lightTypes, ...forwardShadows]],
+    ['multi_compile_lightpass', [...lightTypes, ...forwardShadows]],
+    ['multi_compile_shadowcaster', ['SHADOWS_CUBE', 'SHADOWS_DEPTH']],
+    ['multi_compile_shadowcollector', ['SHADOWS_SINGLE_CASCADE', 'SHADOWS_SPLIT_SPHERES']],
+    ['multi_compile_prepassfinal', [...lightmaps, 'SHADOWS_SHADOWMASK', 'UNITY_HDR_ON']],
+]);
+
 export function variantSkipKeywords(pragma: string, tokens: readonly string[]): readonly string[] {
     return pragma === 'skip_variants' && tokens.every(token => keywordName.test(token))
         ? tokens.filter(token => !emptyKeyword.test(token))
@@ -26,8 +45,9 @@ export function readVariantGroups(sources: readonly string[]): VariantGroup[] {
     return readVariantPragmas(sources).groups;
 }
 
-export function readVariantPragmas(sources: readonly string[]): {groups: VariantGroup[]; skippedKeywords: string[]} {
+export function readVariantPragmas(sources: readonly string[]) {
     const skippedKeywords = new Set<string>();
+    const implicitKeywords = new Set<string>();
     const groups = new Map<string, VariantGroup>();
     let conditionalDepth = 0;
     for (const source of sources) {
@@ -40,14 +60,14 @@ export function readVariantPragmas(sources: readonly string[]): {groups: Variant
                 conditionalDepth++;
             } else if (name === 'endif') {
                 conditionalDepth = Math.max(conditionalDepth - 1, 0);
-            } else if (!conditionalDepth && name === 'pragma') {
+            } else if (name === 'pragma') {
                 const [pragma, ...tokens] = argumentsText.trim().split(/\s+/);
+                for (const keyword of implicitVariantKeywords.get(pragma) ?? []) implicitKeywords.add(keyword);
+                if (conditionalDepth) continue;
                 if (pragma === 'skip_variants') {
                     for (const keyword of variantSkipKeywords(pragma, tokens)) skippedKeywords.add(keyword);
                     continue;
                 }
-                // Unity-defined shorthand pragmas such as multi_compile_fog
-                // have implicit keywords and are outside this explicit catalog.
                 if (!variantPragma.test(pragma) || !tokens.every(token => keywordName.test(token))) continue;
                 const keywords = [...new Set(tokens.filter(token => !emptyKeyword.test(token)))];
                 if (!keywords.length) continue;
@@ -58,7 +78,8 @@ export function readVariantPragmas(sources: readonly string[]): {groups: Variant
             }
         }
     }
-    return {groups: [...groups.values()], skippedKeywords: [...skippedKeywords]};
+    return {groups: [...groups.values()], skippedKeywords: [...skippedKeywords],
+        implicitKeywords: [...implicitKeywords].filter(keyword => !skippedKeywords.has(keyword))};
 }
 
 /** Apply one program's skip list to all its explicit keyword sets, including stage-qualified sets. */

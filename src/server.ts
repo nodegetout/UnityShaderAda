@@ -215,8 +215,8 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
         offset: segment.offset, text: source.slice(segment.offset, segment.offset + segment.text.length)
     }));
     if (env.version && /^2019\./.test(env.version)) {
-        const {groups, skippedKeywords} = readVariantPragmas(segments.map(segment => segment.text));
-        return {env, resolve, groups: applyVariantSkips(groups, skippedKeywords), origins: {}, incomplete: false};
+        const {groups, skippedKeywords, implicitKeywords} = readVariantPragmas(segments.map(segment => segment.text));
+        return {env, resolve, groups: applyVariantSkips(groups, skippedKeywords), implicitKeywords, origins: {}, incomplete: false};
     }
     // Unity 2022.3.62f3 accepts variant pragmas from ordinary project includes on Metal.
     const legacyOrdinaryInclude = env.version?.startsWith('2022.3.') ? (file: string) =>
@@ -225,8 +225,8 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
         () => token.isCancellationRequested, {legacyOrdinaryInclude});
     const origins = Object.fromEntries(catalog.locations.filter(location => location.file !== pass.file)
         .map(location => [location.groupId, {uri: pathToFileURL(location.file).href, line: location.line}]));
-    const {skippedKeywords} = readVariantPragmas(catalog.pragmaSources);
-    return {env, resolve, groups: applyVariantSkips(catalog.groups, skippedKeywords), origins, incomplete: catalog.incomplete};
+    const {skippedKeywords, implicitKeywords} = readVariantPragmas(catalog.pragmaSources);
+    return {env, resolve, groups: applyVariantSkips(catalog.groups, skippedKeywords), implicitKeywords, origins, incomplete: catalog.incomplete};
 }
 
 async function preview(doc: TextDocument, offset: number, token: CancellationToken, forDiagnostics = false) {
@@ -237,9 +237,10 @@ async function preview(doc: TextDocument, offset: number, token: CancellationTok
 }
 
 async function previewInPass(doc: TextDocument, offset: number, token: CancellationToken, pass: ShaderPassContext,
-    {groups, env, resolve, incomplete}: Awaited<ReturnType<typeof variantCatalog>>, forDiagnostics = false) {
+    {groups, implicitKeywords, env, resolve, incomplete}: Awaited<ReturnType<typeof variantCatalog>>, forDiagnostics = false) {
     if (incomplete || token.isCancellationRequested) return;
     const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {});
+    for (const name of implicitKeywords) if (!macros.has(name)) macros.set(name, unknownMacro);
     for (const [name, value] of pass.kernelMacros ?? []) {
         if (value !== unknownMacro || !macros.has(name)) macros.set(name, value);
     }
