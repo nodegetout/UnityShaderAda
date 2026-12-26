@@ -12,7 +12,7 @@ export async function activate(context: vscode.ExtensionContext) {
         module: context.asAbsolutePath('out/server.js'),
         transport: TransportKind.ipc
     }, {
-        documentSelector: ['shaderlab', 'UnityShader', 'hlsl'].map(language => ({ scheme: 'file', language }))
+        documentSelector: ['shaderlab', 'UnityShader', 'hlsl', 'csharp'].map(language => ({ scheme: 'file', language }))
     });
     const notified = new Set<string>();
     context.subscriptions.push(client.onNotification(hdrpDeprecatedNotification, ({ projectRoot }: { projectRoot: string }) => {

@@ -7,6 +7,7 @@ import {
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName } from './csharpShaderNames';
 import { activeHlslCall, hlslSignatures } from './hlslSignatures';
 import { invalidateShaderCatalog, LocatedShader, shaderCatalog } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
@@ -39,6 +40,9 @@ function isShaderLab(doc: TextDocument): boolean {
 }
 function isCompute(doc: TextDocument) {
     return doc.languageId === 'hlsl' && /\.compute$/i.test(doc.uri);
+}
+function isCsharp(doc: TextDocument) {
+    return doc.languageId === 'csharp';
 }
 const includes = /^\s*#\s*include(?:_with_pragmas)?\s*["<]([^">\r\n]+)[">]/gm;
 
@@ -243,6 +247,16 @@ connection.onWorkspaceSymbol(async ({query}, token) => {
 
 async function target(doc: TextDocument, offset: number, token: CancellationToken) {
     const source = doc.getText();
+    if (isCsharp(doc)) {
+        const reference = csharpShaderNames(source).find(use => use.start <= offset && offset <= use.end);
+        if (!reference) return;
+        const env = await environment(doc);
+        if (!env.version) return;
+        const declarations = await projectShaders(env.root, env.editorIncludes);
+        if (token.isCancellationRequested) return;
+        const matches = declarations.filter(item => item.kind === 'shader' && item.name === reference.name);
+        return (await Promise.all(matches.map(shaderDeclarationLocation))).filter(location => location !== undefined);
+    }
     const isShader = isShaderLab(doc);
     if (isShader) {
         const reference = shaderReferences(source).references.find(reference => offset >= reference.start && offset <= reference.end);
@@ -380,6 +394,19 @@ connection.onCompletion(async (request, token) => {
     if (!doc) return [];
     const offset = doc.offsetAt(request.position);
     const source = doc.getText();
+    if (isCsharp(doc)) {
+        const use = csharpShaderNameCompletion(source, offset);
+        if (!use) return [];
+        const env = await environment(doc);
+        if (!env.version) return [];
+        const declarations = await projectShaders(env.root, env.editorIncludes);
+        if (token.isCancellationRequested) return [];
+        const names = new Set(declarations.filter(item => item.kind === 'shader' && item.name.startsWith(use.prefix))
+            .map(item => item.name));
+        const range = Range.create(doc.positionAt(use.start), doc.positionAt(use.end));
+        return [...names].map(name => ({label: name, kind: CompletionItemKind.Reference,
+            textEdit: {range, newText: encodeCsharpShaderName(name, use.style)}}));
+    }
     const reference = isShaderLab(doc) ? shaderReferenceCompletion(source, offset) : undefined;
     if (reference) {
         const env = await environment(doc);
@@ -456,7 +483,7 @@ connection.onCompletion(async (request, token) => {
 });
 connection.onSignatureHelp(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
-    if (!doc) return;
+    if (!doc || isCsharp(doc)) return;
     const offset = doc.offsetAt(request.position);
     const source = doc.getText();
     if (inCommentOrString(source.slice(0, offset))) return;
@@ -509,7 +536,7 @@ connection.onSignatureHelp(async (request, token) => {
 connection.languages.diagnostics.on(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     const items = [];
-    if (doc) {
+    if (doc && !isCsharp(doc)) {
         const env = await environment(doc);
         const source = withoutComments(doc.getText());
         if (isShaderLab(doc)) {
@@ -567,7 +594,7 @@ connection.languages.diagnostics.on(async (request, token) => {
     return {kind: DocumentDiagnosticReportKind.Full, items};
 });
 documents.onDidOpen(async ({document}) => {
-    if (!document.uri.startsWith('file:')) return;
+    if (!document.uri.startsWith('file:') || isCsharp(document)) return;
     try {
         const env = await environment(document);
         await warnAboutHdrp(env.root, env.version, env.editorIncludes);

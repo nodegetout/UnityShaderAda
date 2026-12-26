@@ -16,7 +16,8 @@
   "activationEvents": [
     "onLanguage:shaderlab",
     "onLanguage:UnityShader",
-    "onLanguage:hlsl"
+    "onLanguage:hlsl",
+    "onLanguage:csharp"
   ],
   "contributes": {
     "languages": [
