@@ -64,6 +64,15 @@ namespace Nodegetout.UnityShaderAda
             public bool compiled;
             public string[] keywords;
             public Diagnostic[] diagnostics;
+            public SelectedMaterial[] materials;
+        }
+
+        [Serializable]
+        private sealed class SelectedMaterial
+        {
+            public string name;
+            public string assetPath;
+            public string[] keywords;
         }
 
         [Serializable]
@@ -182,6 +191,12 @@ namespace Nodegetout.UnityShaderAda
                 return;
             }
 
+            if (request.operation == "materials")
+            {
+                ReadMaterials(request, response, source);
+                return;
+            }
+
             AssetDatabase.ImportAsset(request.assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             var shader = AssetDatabase.LoadAssetAtPath<Shader>(request.assetPath);
             if (shader == null)
@@ -240,11 +255,102 @@ namespace Nodegetout.UnityShaderAda
             }
         }
 
+        private static void ReadMaterials(Request request, Response response, string source)
+        {
+            const int selectionLimit = 256;
+            const int materialLimit = 32;
+            const int keywordLimit = 64;
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(request.assetPath);
+            if (shader == null)
+            {
+                response.error = "Unity has not imported the requested Shader asset.";
+                return;
+            }
+
+            var selected = Selection.objects;
+            if (selected.Length > selectionLimit)
+            {
+                response.error = "The Unity selection contains too many objects.";
+                return;
+            }
+
+            var seen = new HashSet<Material>();
+            var matches = new List<SelectedMaterial>();
+            foreach (var material in EnumerateSelectedMaterials(selected))
+            {
+                if (material == null || material.shader != shader || !seen.Add(material))
+                    continue;
+
+                if (matches.Count >= materialLimit)
+                {
+                    response.error = "The Unity selection contains too many matching Materials.";
+                    return;
+                }
+
+                var keywords = new SortedSet<string>(StringComparer.Ordinal);
+                foreach (var keyword in material.enabledKeywords)
+                {
+                    if (!keyword.isValid || !KeywordPattern.IsMatch(keyword.name) || keywords.Count >= keywordLimit)
+                    {
+                        response.error = "The selected Material has too many or unsupported enabled local keywords.";
+                        return;
+                    }
+                    keywords.Add(keyword.name);
+                }
+
+                var assetPath = AssetDatabase.GetAssetPath(material);
+                if (!IsPublicAssetPath(assetPath))
+                    assetPath = "";
+                var name = material.name ?? "";
+                matches.Add(new SelectedMaterial
+                {
+                    name = name.Length > 256 ? name.Substring(0, 256) : name,
+                    assetPath = assetPath,
+                    keywords = new List<string>(keywords).ToArray()
+                });
+            }
+
+            if (!IsSafePath(source) || response.sourceSha256 != Hash(source))
+            {
+                response.error = "The Shader source changed during the request.";
+                return;
+            }
+
+            response.materials = matches.ToArray();
+            response.ok = true;
+        }
+
+        private static IEnumerable<Material> EnumerateSelectedMaterials(UnityEngine.Object[] selected)
+        {
+            foreach (var item in selected)
+            {
+                if (item is Material direct)
+                    yield return direct;
+                else if (item is GameObject gameObject)
+                    foreach (var renderer in gameObject.GetComponents<Renderer>())
+                        foreach (var material in renderer.sharedMaterials)
+                            yield return material;
+            }
+        }
+
+        private static bool IsPublicAssetPath(string asset)
+        {
+            if (string.IsNullOrEmpty(asset) || asset.Length > 1024 ||
+                (!asset.StartsWith("Assets/", StringComparison.Ordinal) && !asset.StartsWith("Packages/", StringComparison.Ordinal)) ||
+                asset.IndexOfAny(new[] { '\\', ':', '\0', '\r', '\n' }) >= 0)
+                return false;
+
+            foreach (var part in asset.Split('/'))
+                if (part.Length == 0 || part == "." || part == "..")
+                    return false;
+            return true;
+        }
+
         private static bool Validate(Request request, out string source)
         {
             source = null;
             var asset = request.assetPath;
-            if ((request.operation != "inspect" && request.operation != "compile") ||
+            if ((request.operation != "inspect" && request.operation != "compile" && request.operation != "materials") ||
                 request.passIndex < 0 || request.passIndex >= MaxPasses ||
                 asset == null || asset.Length > 1024 || !asset.StartsWith("Assets/", StringComparison.Ordinal) ||
                 !asset.EndsWith(".shader", StringComparison.OrdinalIgnoreCase) ||
