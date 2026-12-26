@@ -208,6 +208,7 @@ export async function indexHlslField(selection: HlslFieldSelection, file: string
             for (const site of implicit.sites) {
                 const unresolved = incomplete || unsafeMacro || ambiguousOwner || site.unresolved ||
                     Boolean(uncertain(field.start) || uncertain(site.start));
+                if (unresolved) unsafe.add(id);
                 record(source, site.start, site.end, unresolved ? undefined : id, false, unresolved);
             }
         }

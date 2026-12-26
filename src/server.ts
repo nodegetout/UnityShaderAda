@@ -1268,7 +1268,7 @@ connection.onCompletion(async (request, token) => {
     const fields = implicit && await hlslMemberBinding(doc, embedded, evaluated,
         {receiver: 'this', receiverOffset: offset, ...implicit}, token);
     const fieldItems = fields && implicit ? fields.fields.filter(field => field.name.startsWith(implicit.prefix) &&
-        !locals.some(local => local.name === field.name)).map(field => ({label: field.name,
+        !(implicit.shadowed && field.name === implicit.name) && !locals.some(local => local.name === field.name)).map(field => ({label: field.name,
             kind: CompletionItemKind.Field, detail: field.type,
             textEdit: TextEdit.replace(sourceRange(doc, implicit), field.name)})) : [];
     for (const {label} of fieldItems) merged.delete(label);

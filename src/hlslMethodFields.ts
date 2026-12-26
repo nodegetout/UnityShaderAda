@@ -14,6 +14,11 @@ function unqualified(tokens: Tokens, index: number) {
     return !['.', '->', '::'].includes(tokens[index - 1]?.[0]) && tokens[index + 1]?.[0] !== '::';
 }
 
+function declarationLike(tokens: Tokens, index: number) {
+    const previous = tokens[index - 1]?.[0] ?? '';
+    return /^[A-Za-z_]\w*$/.test(previous) && !/^(?:return|case)$/.test(previous);
+}
+
 function uncertainScope(source: Segment, tokens: Tokens, macros: ReadonlySet<string>) {
     return /^[ \t]*#/m.test(withoutComments(source.text)) || tokens.some(token =>
         /^(?:switch|typedef|struct|class|goto)$/.test(token[0]) || macros.has(token[0]));
@@ -36,7 +41,7 @@ export function hlslImplicitAccess(context: MethodContext, offset: number) {
     if (name) {
         if (tokens[after]?.index !== start || !unqualified(tokens, after) || tokens[after + 1]?.[0] === '(') return;
         const probe = hlslLocalProbe(context.segment)(name, startOfMethod + start);
-        if (probe.nonValue) return;
+        if (probe.nonValue || (!probe.declaration && declarationLike(tokens, after))) return;
         return {name, prefix: text.slice(start, cursor), start: startOfMethod + start, end: startOfMethod + end,
             shadowed: Boolean(probe.declaration)};
     }
@@ -50,10 +55,10 @@ export function hlslImplicitSites(source: Segment, owner: HlslStruct, name: stri
     let unsafe = false;
     let conflict = false;
     for (const method of owner.methods ?? []) {
-        if (method.static) continue;
         const segment = methodSource(source, method);
         const tokens = hlslTokens(cleanHlsl(segment.text));
         if (newName && tokens.some((token, index) => token[0] === newName && unqualified(tokens, index))) conflict = true;
+        if (method.static) continue;
         const unresolved = uncertainScope(segment, tokens, macros);
         unsafe ||= unresolved;
         const probeAt = hlslLocalProbe(segment);
@@ -62,7 +67,8 @@ export function hlslImplicitSites(source: Segment, owner: HlslStruct, name: stri
             if (start <= method.body || token[0] !== name || !unqualified(tokens, index) || tokens[index + 1]?.[0] === '(')
                 continue;
             const probe = probeAt(name, start);
-            if (unresolved || (!probe.declaration && !probe.nonValue)) sites.push({start, end: start + name.length, unresolved});
+            const uncertain = unresolved || (!probe.declaration && !probe.nonValue && declarationLike(tokens, index));
+            if (uncertain || (!probe.declaration && !probe.nonValue)) sites.push({start, end: start + name.length, unresolved: uncertain});
         }
     }
     return {sites, unsafe, conflict};
