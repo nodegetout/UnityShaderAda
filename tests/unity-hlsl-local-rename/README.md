@@ -11,3 +11,11 @@ tests/unity-hlsl-local-rename/run.sh \
 ```
 
 省略第二个参数时只验证原版。原版实测 RGBA 为 `255,0,255,255`。
+
+隔离的 VS Code 扩展宿主将参数改为 `primaryShade`、内层局部改为 `shadowShade`、循环变量改为 `sampleIndex`，并将 include 内的局部变量改为 `includeShadeValue`。结构体成员 `shade` 保持其原名。使用 VS Code 实际保存的两份文件进行 Metal A/B，两个 Unity 批处理均退出 0。
+
+```text
+ORIGINAL 255,0,255,255
+RENAMED 255,0,255,255
+PASS original and renamed pixels match
+```
