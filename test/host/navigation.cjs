@@ -27,7 +27,10 @@ exports.run = async function () {
     const name = /^\s*Shader\s+"([^"]+)"/.exec(doc.getText())?.[1];
     assert.ok(name);
     assert.equal(symbols[0]?.name, 'Shader ' + name);
-    assert.equal(symbols[0]?.children[0]?.children[0]?.name, 'Pass');
+    const subShader = symbols[0]?.children.find(symbol => symbol.name === 'SubShader');
+    const pass = subShader?.children.find(symbol => /^Pass(?: |$)/.test(symbol.name));
+    assert.ok(pass);
+    assert.ok(pass.children.some(symbol => symbol.name === 'HLSLPROGRAM'));
     const pragma = doc.positionAt(doc.getText().indexOf('#pragma vertex') + '#pragma '.length);
     const completions = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, pragma);
     assert.ok(completions.items.some(item => item.label === 'fragment'));
