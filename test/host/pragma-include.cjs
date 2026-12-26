@@ -51,7 +51,12 @@ exports.run = async () => {
 
     assert.equal(await selectPass(1), true);
     assert.match(await definition('SelectedPassColor'), /0, 1, 0/);
-    assert.equal(await selectFeature(), false);
+    const legacyOrdinary = process.env.UNITY_EDITOR_VERSION?.startsWith('2022.3.') ?? false;
+    assert.equal(await selectFeature(), legacyOrdinary);
+    if (legacyOrdinary) {
+        assert.match(await definition('SelectedVariantColor'), /0, 0, 1/);
+        assert.ok((await macroNames()).includes('FEATURE_ON'));
+    }
     assert.ok(await vscode.commands.executeCommand('unityShaderAda.selectVariant', {mode: 'default'}));
     assert.match(await definition('SelectedVariantColor'), /0, 0, 0/);
     assert.ok(!(await macroNames()).includes('FEATURE_ON'));
@@ -68,5 +73,5 @@ exports.run = async () => {
     assert.ok(await shaderEditor.edit(edit => edit.insert(position, '#include_with_pragmas "Missing.hlsl"\n')));
     await vscode.window.showTextDocument(include);
     assert.ok(!(await macroNames()).includes('FEATURE_ON'), 'An incomplete pragma graph should keep source branches visible');
-    console.log('ADA_CHECK pragma include contributes variant group, normal include exposes shared source only');
+    console.log('ADA_CHECK pragma include contributes a group, regular include follows the Unity version profile');
 };

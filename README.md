@@ -26,7 +26,7 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 ### 0.22.0 共享 include 的变体声明
 
-命名关键字选择器读取当前 Pass 通过 `#include_with_pragmas` 引用的无条件变体声明，并显示声明文件和行号。切换共享 include 的 Pass 时，保留各 Pass 的选择。遇到无法评估的 pragma 来源时，编辑器保留全部源码分支。
+命名关键字选择器读取当前 Pass 引用的无条件变体声明，并显示声明文件和行号。Unity 6.7 从 `#include_with_pragmas` 读取，Unity 2022.3 配置也会检查项目内普通 include。切换共享 include 的 Pass 时，保留各 Pass 的选择。遇到无法评估的 pragma 来源时，编辑器保留全部源码分支。
 
 [共享变体验收步骤](tests/unity-pragma-include/README.md)
 

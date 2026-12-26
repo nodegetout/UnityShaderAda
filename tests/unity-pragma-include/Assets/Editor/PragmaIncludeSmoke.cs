@@ -26,6 +26,7 @@ public static class PragmaIncludeSmoke
                 if (passA != 0 || passB != 1)
                     throw new InvalidOperationException("Expected named passes A and B in source order.");
 
+                bool ordinaryPragma = Application.unityVersion.StartsWith("2022.3.", StringComparison.Ordinal);
                 foreach (bool feature in new[] { false, true })
                 {
                     if (feature)
@@ -44,7 +45,7 @@ public static class PragmaIncludeSmoke
                         pixel.ReadPixels(new Rect(2, 2, 1, 1), 0, 0);
                         Color32 actual = pixel.GetPixel(0, 0);
                         var expected = new Color32(pass == passA ? (byte)255 : (byte)0,
-                            pass == passB ? (byte)255 : (byte)0, feature && pass == passA ? (byte)255 : (byte)0, 255);
+                            pass == passB ? (byte)255 : (byte)0, feature && (pass == passA || ordinaryPragma) ? (byte)255 : (byte)0, 255);
                         if (!actual.Equals(expected))
                             throw new InvalidOperationException("Unexpected GPU pixel: " + actual + ", expected " + expected);
                         Debug.Log("UNITY_PRAGMA_INCLUDE_CASE " + (pass == passA ? "A" : "B") +

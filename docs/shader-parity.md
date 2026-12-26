@@ -179,6 +179,6 @@
 
 | 能力 | 复现方式和覆盖范围 |
 | --- | --- |
-| `#include_with_pragmas` 共享变体 | 隔离 VS Code 验证同一 include 在两个 Pass 的变体选择、F12 和宏补全。Unity 6.7.1f1 渲染中，Pass A 启用 `FEATURE_ON` 后由红变品红，普通 include 的 Pass B 保持绿色。测试覆盖缺失来源时保留分支、循环引用和 Unity 2019 项目的选择器边界。 |
+| 共享 include 变体 | 隔离 VS Code 验证同一 include 在两个 Pass 的变体选择、F12 和宏补全。Unity 6.7.1f1、7.0.0b2 和 2022.3.62f3 Metal 中，Pass A 启用 `FEATURE_ON` 后由红变品红。普通 include 的 Pass B 在 6.7 和 7 Beta 保持绿色，在 2022.3 由绿变青。独立 Shader、物理文件、顺序和两种嵌套路径复现了 2022.3 行为。测试还覆盖缺失来源时保留分支、循环引用和 Unity 2019 项目的选择器边界。 |
 
-[共享变体实测](../tests/unity-pragma-include/README.md) · [Unity pragma 规则](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-PragmaDirectives.html)
+[共享变体实测](../tests/unity-pragma-include/README.md) · [Unity 版本对照](../tests/unity-pragma-include-version-controls/README.md) · [Unity pragma 规则](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-PragmaDirectives.html)
