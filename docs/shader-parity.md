@@ -438,3 +438,14 @@
 覆盖能够验证绑定与求值顺序的相邻输入参数重排。新增或移除参数、改变参数或返回类型、默认值和输出参数，以及 Windows 原生 RenderDoc 调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-change-signature/README.md) · [Rider 修改签名](https://www.jetbrains.com/help/rider/Refactorings__Change_Signature.html)
+
+## 0.51.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 移除未使用的输入参数 | 隔离 VS Code 从原型、定义和显式实参发起同一次跨文件编辑。仅在原型声明的默认值参与调用绑定，省略该实参的 Compute 调用与相邻重载逐字节保持原样。另验证移除唯一参数、参数引用识别、副作用拒绝、出口保护及重载冲突拒绝。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上运行原始及 VS Code 保存的夹具。Shader 中心像素均为 `[0, 255, 0, 255]`，Compute 读回均为 `1.0`。 |
+
+覆盖可证明未引用且对应实参无副作用的输入参数。新增参数、改变参数或返回类型、需要保留副作用的移除，以及 Windows 原生 RenderDoc 帧分析与源码调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-remove-parameter/README.md) · [Rider 修改签名](https://www.jetbrains.com/help/rider/Refactorings__Change_Signature.html)
