@@ -10,7 +10,7 @@ import { TextDocument } from 'vscode-languageserver-textdocument';
 import { shaderKeywords } from './shaderCompletion';
 import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
 import { shaderOutline } from './outline';
-import { macEditorIncludes } from './hub';
+import { macEditorIncludes, windowsEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
 import { shaderEntries } from './entries';
 import { compatibilityIssues } from './compatibility';
@@ -64,10 +64,9 @@ async function environment(doc: TextDocument) {
         scopeUri: doc.uri, section: 'unityShaderAda.editorIncludes'
     });
     let editorIncludes: string | undefined = configured || undefined;
-    if (!editorIncludes && version && /^[\w.-]+$/.test(version)) {
+    if (!editorIncludes && version) {
         if (process.platform === 'darwin') editorIncludes = await macEditorIncludes(version);
-        if (process.platform === 'win32')
-            editorIncludes = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Unity/Hub/Editor', version, 'Editor/Data/CGIncludes');
+        if (process.platform === 'win32') editorIncludes = await windowsEditorIncludes(version);
     }
     return {root: version ? root : directory, version, editorIncludes};
 }

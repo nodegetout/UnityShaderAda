@@ -1,7 +1,7 @@
 import { readFile, readdir } from 'node:fs/promises';
 import * as path from 'node:path';
 import { readEditorVersion } from './editor';
-import { resolveInclude } from './includes';
+import { builtInPackageDirectories, resolveInclude } from './includes';
 
 const PIPELINE_SCRIPTS = [
   ['URP', 'com.unity.render-pipelines.universal/Runtime/Data/UniversalRenderPipelineAsset.cs.meta'],
@@ -99,9 +99,10 @@ async function readPipelineScripts(projectRoot: string, editorIncludes?: string)
   const scripts = new Map<string, string>();
   await Promise.all(PIPELINE_SCRIPTS.map(async ([name, file]) => {
     const projectFile = await resolveInclude('Packages/' + file, projectRoot, projectRoot, editorIncludes);
-    const editorFile = editorIncludes &&
-      path.resolve(editorIncludes, '..', 'PackageManager', 'BuiltInPackages', file);
-    for (const script of new Set([projectFile, editorFile])) {
+    const editorFiles = editorIncludes
+      ? builtInPackageDirectories(editorIncludes).map(root => path.join(root, file))
+      : [];
+    for (const script of new Set(projectFile ? [projectFile] : editorFiles)) {
       const guid = script && metaGuid(await readText(script));
       if (guid) {
         scripts.set(guid, name);
