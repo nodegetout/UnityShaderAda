@@ -395,3 +395,13 @@
 实参大小和宏状态可确定时才报告分量错误。完整表达式类型推导、不同图形后端的转换规则和 Windows 原生 RenderDoc 调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-constructor-components/README.md) · [HLSL 编译器错误参考](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/hlsl-errors-and-warnings)
+
+## 0.47.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 向量与矩阵分量访问 | VS Code 精确标记超出维数、混用命名、超过四个分量和不可写的重复选择。共享 include 内同一处 `.z` 在两个 Pass 和可切换关键字之间刷新。Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal 后端拒绝七个无效夹具。七项边界探针覆盖标量复制、单行矩阵、链式和带括号的写入。合法 Shader 中心像素均为 `[0, 255, 0, 255]`，Compute 读回均为 `1.0`。 |
+
+检查按可确定的接收器类型和宏状态发出诊断。任意表达式的完整类型推导、其他图形后端和 Windows 原生 RenderDoc 调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-swizzles/README.md) · [Microsoft HLSL 分量运算](https://learn.microsoft.com/windows/win32/direct3dhlsl/dx-graphics-hlsl-per-component-math)

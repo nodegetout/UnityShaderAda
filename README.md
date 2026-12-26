@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.47.0 HLSL 分量访问检查
+
+VS Code 会标记越界、命名规则混用、超过四个分量以及重复写入的 swizzle。合法的重复读取仍可用于复制分量。共享 include 按所选 Pass 和关键字重新检查。
+
+[VS Code 与 Unity 验证](tests/unity-hlsl-swizzles/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.46.0 HLSL 构造器分量检查
 
 向量和矩阵构造器提供的分量数有误时，VS Code 会标出构造器类型，并显示所需与实际分量数。检查会计算已知大小的变量、数组元素、swizzle 和嵌套构造器，并随所选变体更新。显式转换如 `(float4)0.25` 按转换语义处理。
