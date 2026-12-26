@@ -3,10 +3,12 @@ import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
-    Location, Range, CompletionItemKind, DiagnosticSeverity,
+    Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity,
     DocumentDiagnosticReportKind, CancellationToken
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { computeKernels, isKernelCompletion } from './computeKernels';
+import { visibleSourceSymbols } from './sourceSymbols';
 import { analyzeVariant } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
 import { readVariantGroups, selectedVariantMacros } from './variantGroups';
@@ -31,6 +33,9 @@ const warnAboutHdrp = createHdrpDeprecationNotifier(projectRoot => {
 });
 function isShaderLab(doc: TextDocument): boolean {
     return doc.languageId === 'shaderlab' || doc.languageId === 'UnityShader';
+}
+function isCompute(doc: TextDocument) {
+    return doc.languageId === 'hlsl' && /\.compute$/i.test(doc.uri);
 }
 const includes = /^\s*#\s*include(?:_with_pragmas)?\s*["<]([^">\r\n]+)[">]/gm;
 
@@ -297,8 +302,13 @@ connection.onHover(async (request, token) => {
 });
 connection.onDocumentSymbol(request => {
     const doc = documents.get(request.textDocument.uri);
-    if (!doc || !isShaderLab(doc)) return [];
-    return shaderOutline(doc);
+    if (!doc) return [];
+    if (isShaderLab(doc)) return shaderOutline(doc);
+    if (!isCompute(doc)) return [];
+    return computeKernels(doc.getText()).map(kernel => {
+        const range = at(doc, kernel.offset, kernel.name.length).range;
+        return DocumentSymbol.create(kernel.name, 'Compute kernel', SymbolKind.Function, range, range);
+    });
 });
 connection.onFoldingRanges(request => {
     const doc = documents.get(request.textDocument.uri);
@@ -343,6 +353,18 @@ connection.onCompletion(async (request, token) => {
     }
     if (inCommentOrString(source.slice(0, offset))) return [];
     const variant = view && evaluated ? {macros: view.cursorMacros, keywords: evaluated.keywords} : undefined;
+    if (isCompute(doc)) {
+        if (isKernelCompletion(source, offset)) {
+            return visibleSourceSymbols(embedded, offset, true).map(item => ({
+                label: item.name, kind: CompletionItemKind.Function, detail: item.detail
+            }));
+        }
+        const prefix = source.slice(doc.offsetAt({line: request.position.line, character: 0}), offset);
+        if (/^[ \t]*#[ \t]*pragma[ \t]+\w*$/.test(prefix)) {
+            return ['kernel', 'target', 'require', 'multi_compile', 'shader_feature', 'only_renderers', 'exclude_renderers']
+                .map(label => ({label, kind: CompletionItemKind.Keyword}));
+        }
+    }
     const {items, useLanguageKeywords} = programCompletion(source, embedded, offset, variant);
     const kinds = {
         variable: CompletionItemKind.Variable,
@@ -385,6 +407,20 @@ connection.languages.diagnostics.on(async (request, token) => {
                     range: at(doc, offset, name.length).range,
                     severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
                     message: 'Entry function not found in this program: ' + name
+                });
+            }
+        }
+        if (isCompute(doc) && !/^[ \t]*#[ \t]*(?:if|ifdef|ifndef|define)\b/m.test(source)) {
+            const resolve = (file: TextDocument, spec: string) =>
+                resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes);
+            for (const kernel of computeKernels(source)) {
+                if (token.isCancellationRequested) break;
+                if (source.slice(kernel.offset, kernel.offset + kernel.name.length) !== kernel.name) continue;
+                const definition = await findFunction(doc, [{text: source, offset: 0}], kernel.name, resolve, token);
+                if (!definition.location && !definition.incomplete && !token.isCancellationRequested) items.push({
+                    range: at(doc, kernel.offset, kernel.name.length).range,
+                    severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
+                    message: 'Compute kernel function not found: ' + kernel.name
                 });
             }
         }

@@ -33,6 +33,10 @@ function write(name, content) {
 
 try {
     write('Assets/Math.hlsl', 'float4 ApplyTransform(float4 p) { return p; }\n');
+    if (env.ADA_COMPUTE_TEST) {
+        write('Assets/KernelSmoke.compute', fs.readFileSync(path.join(root, 'tests/unity-compute-import/Assets/KernelSmoke.compute'), 'utf8'));
+        write('Assets/Missing.compute', '  #pragma kernel Misspelled\n');
+    }
     if (env.ADA_VARIANT_TEST) {
         const fixture = path.join(root, 'tests/unity-variant-import/Assets');
         for (const name of ['VariantSmoke.shader', 'Shared.hlsl'])
@@ -134,7 +138,8 @@ try {
         [env.ADA_HOVER_TEST, 'hover.cjs'],
         [env.ADA_SURFACE_TEST, 'surface.cjs'],
         [env.ADA_PREPROCESSOR_TEST, 'preprocessor-completion.cjs'],
-        [env.ADA_VARIANT_TEST, 'variant-context.cjs']
+        [env.ADA_VARIANT_TEST, 'variant-context.cjs'],
+        [env.ADA_COMPUTE_TEST, 'compute.cjs']
     ];
     const testFile = testFiles.find(([enabled]) => enabled)?.[1] ?? 'navigation.cjs';
     const result = spawnSync(code, [
