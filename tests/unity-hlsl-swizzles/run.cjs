@@ -11,8 +11,16 @@ if (!executable || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version ?? '') ||
 
 const rejectedFixtures = [
     'BadVectorBounds', 'BadVectorMixed', 'BadVectorLong', 'BadMatrixBounds', 'BadMatrixMixed', 'BadRepeatedWrite',
+    'BadMatrixRepeatedWrite',
 ];
-const probes = ['ProbeScalarReplicate', 'ProbeScalarY', 'ProbeMatrixSingleRow', 'ProbeMatrixSingleRowBounds'];
+const probeExpectations = {
+    ProbeScalarReplicate: 'ACCEPT',
+    ProbeScalarY: 'REJECT',
+    ProbeMatrixSingleRow: 'ACCEPT',
+    ProbeMatrixSingleRowBounds: 'REJECT',
+};
+const probes = [...Object.keys(probeExpectations), 'ProbeChainWriteRepeated', 'ProbeChainWriteSingle',
+    'ProbeParenthesizedWriteRepeated'];
 const fixtures = ['SwizzleSmoke.shader', 'SwizzleSmoke.compute', 'SwizzleSmoke.hlsl',
     ...[...rejectedFixtures, ...probes].map(name => name + '.shader')];
 const fixtureDirectory = join(__dirname, 'Assets');
@@ -50,6 +58,9 @@ try {
         const prefix = 'UNITY_HLSL_SWIZZLES_PROBE ' + probe + ' ';
         const result = lines.filter(line => line === prefix + 'ACCEPT' || line === prefix + 'REJECT');
         if (result.length !== 1) throw new Error('Missing or ambiguous Unity result: ' + probe);
+        const expectation = probeExpectations[probe];
+        if (expectation && result[0] !== prefix + expectation)
+            throw new Error('Unexpected Unity result: ' + result[0] + ' (expected ' + expectation + ')');
         console.log(result[0]);
     }
     for (const marker of expected) {
