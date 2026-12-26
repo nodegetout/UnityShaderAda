@@ -17,6 +17,7 @@ public static class ScenePreviewSmoke
     {
         try
         {
+            EditorSettings.serializationMode = SerializationMode.ForceText;
             var shader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/PreviewScene.shader");
             if (shader == null)
                 throw new InvalidOperationException("The scene preview Shader did not import.");

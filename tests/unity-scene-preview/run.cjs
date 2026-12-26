@@ -23,6 +23,9 @@ const active = 'Assets/ActiveScene.unity';
 const shader = 'Assets/PreviewScene.shader';
 const log = path.join(project, 'Editor.log');
 const queue = path.join(project, 'Temp', 'UnityShaderAda', 'v1');
+const previewHost = process.env.ADA_LIVE_SCENE_HOST === '1';
+const refreshHost = process.env.ADA_LIVE_SCENE_REFRESH_HOST === '1';
+const audit = 'scene-preview-audit.json';
 const write = (relative, content) => {
     const destination = path.join(project, relative);
     fs.mkdirSync(path.dirname(destination), {recursive: true});
@@ -46,6 +49,16 @@ if (urp) {
 }
 fs.cpSync(path.join(extensionRoot, 'unity', 'com.nodegetout.unityshaderada'),
     path.join(project, 'Packages', 'com.nodegetout.unityshaderada'), {recursive: true});
+
+if (refreshHost) {
+    const bridge = 'Packages/com.nodegetout.unityshaderada/Editor/ShaderLiveBridge.cs';
+    const implementation = text(path.join(project, bridge));
+    const publish = 'Publish(Path.Combine(Responses, id + ".json"), response);';
+    assert.ok(implementation.includes(publish));
+    const auditRender = 'if (request.operation == "renderScene" && response.ok) ' +
+        'Publish(Path.Combine(Queue, "' + audit + '"), response);';
+    write(bridge, implementation.replace(publish, auditRender + '\n            ' + publish));
+}
 
 console.log('Project:', project);
 console.log('Log:', log);
@@ -144,10 +157,14 @@ async function main() {
         assert.ok(!rejected.preview?.pngBase64);
         assert.ok(rejected.error, JSON.stringify(overrides));
     }
-    if (process.env.ADA_LIVE_SCENE_HOST === '1') {
+    if (previewHost || refreshHost) {
         process.env.ADA_UNITY_SCENE_RED_CAMERA_ID = red.id;
         process.env.ADA_UNITY_SCENE_BLUE_CAMERA_ID = blue.id;
-        await runLiveHost(project, 'unity-scene-preview.cjs', extensionRoot);
+    }
+    if (previewHost) await runLiveHost(project, 'unity-scene-preview.cjs', extensionRoot);
+    if (refreshHost) {
+        fs.rmSync(path.join(queue, audit), {force: true});
+        await runLiveHost(project, 'unity-scene-preview-refresh.cjs', extensionRoot);
     }
     await expectUnchangedActiveScene();
     for (const [file, original] of before) assert.equal(hash(file), original, file);
