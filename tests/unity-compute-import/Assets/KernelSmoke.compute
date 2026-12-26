@@ -1,0 +1,16 @@
+#pragma kernel FirstKernel OUTPUT_VALUE=17
+#pragma kernel SecondKernel OUTPUT_VALUE=29
+
+RWStructuredBuffer<uint> Output;
+
+[numthreads(1, 1, 1)]
+void FirstKernel(uint3 thread : SV_DispatchThreadID)
+{
+    Output[thread.x] = OUTPUT_VALUE;
+}
+
+[numthreads(2, 1, 1)]
+void SecondKernel(uint3 thread : SV_DispatchThreadID)
+{
+    Output[thread.x] = OUTPUT_VALUE;
+}
