@@ -7,13 +7,39 @@ import { isPreviewPng } from './previewPng';
 
 export interface UnityLiveRequest {
     assetPath: string;
-    operation: 'inspect' | 'compile' | 'materials' | 'render';
+    operation: 'inspect' | 'compile' | 'materials' | 'render' | 'meshes' | 'renderMesh';
     passIndex?: number;
     keywords?: string[];
     sourceSha256?: string;
     materialAssetPath?: string;
     materialSha256?: string;
+    mesh?: UnityLiveMeshAsset | UnityLiveMeshSelection;
+    camera?: UnityLiveCamera;
 }
+
+export interface UnityLiveMeshAsset {
+    assetPath: string;
+    sha256: string;
+}
+
+export type UnityLiveMeshSelection =
+    (UnityLiveMeshAsset & {localId?: string; subMeshIndex: number}) |
+    {primitive: 'sphere' | 'cube' | 'quad'; subMeshIndex: 0};
+
+export interface UnityLiveMeshInfo {
+    name: string;
+    localId: string;
+    subMeshCount: number;
+}
+
+export interface UnityLiveCamera {
+    azimuth: number;
+    elevation: number;
+    fieldOfView: number;
+}
+
+export const defaultUnityLiveCamera: Readonly<UnityLiveCamera> =
+    Object.freeze({azimuth: 25, elevation: 20, fieldOfView: 32});
 
 export interface UnityLiveMaterial {
     name: string;
@@ -39,6 +65,9 @@ export interface UnityLiveResponse {
     preview?: UnityLivePreview;
     materialAssetPath?: string;
     materialSha256?: string;
+    mesh?: UnityLiveMeshAsset | UnityLiveMeshSelection;
+    meshes?: UnityLiveMeshInfo[];
+    camera?: UnityLiveCamera;
     diagnostics?: {file: string; line: number; message: string; severity: 'warning' | 'error'}[];
 }
 
@@ -48,6 +77,9 @@ export interface UnityLiveOptions {
 }
 
 const maxBytes = 1024 * 1024;
+const maxMeshBytes = 64 * maxBytes;
+const maxMeshes = 64;
+const maxSubMeshes = 256;
 const heartbeatLimitMs = 8000;
 const hashPattern = /^[a-f0-9]{64}$/;
 const sessionPattern = /^[a-f0-9]{32}$/;
@@ -73,6 +105,108 @@ export function isUnityLiveMaterialPath(value: unknown): value is string {
     if (typeof value !== 'string' || value.length > 1024 || !/\.mat$/i.test(value)) return false;
     const parts = value.split('/');
     return parts[0] === 'Assets' && assetParts(parts) && parts.every(part => !/[. ]$/.test(part));
+}
+
+export function isUnityLiveMeshPath(value: unknown): value is string {
+    if (typeof value !== 'string' || value.length > 1024 || !/\.(?:asset|fbx|obj|dae)$/i.test(value)) return false;
+    const parts = value.split('/');
+    return parts[0] === 'Assets' && assetParts(parts) && parts.every(part =>
+        !/[. ]$|[<>"|?*\u007f-\u009f]/.test(part) &&
+        !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³])(?:\.|$)/i.test(part));
+}
+
+function localId(value: unknown): value is string {
+    if (typeof value !== 'string' || !/^(?:0|-?[1-9][0-9]{0,18})$/.test(value)) return false;
+    const integer = BigInt(value);
+    return integer >= -(1n << 63n) && integer < (1n << 63n);
+}
+
+function camera(value: unknown): UnityLiveCamera | undefined {
+    const inRange = (number: unknown, min: number, max: number): number is number =>
+        typeof number === 'number' && Number.isInteger(number) && number >= min && number <= max;
+    if (!record(value) || !inRange(value.azimuth, -180, 180) || !inRange(value.elevation, -85, 85) ||
+        !inRange(value.fieldOfView, 15, 90)) return;
+    return {azimuth: value.azimuth, elevation: value.elevation, fieldOfView: value.fieldOfView};
+}
+
+function meshAsset(value: unknown): UnityLiveMeshAsset | undefined {
+    if (!record(value) || !isUnityLiveMeshPath(value.assetPath) ||
+        typeof value.sha256 !== 'string' || !hashPattern.test(value.sha256)) return;
+    return {assetPath: value.assetPath, sha256: value.sha256};
+}
+
+function meshSelection(value: unknown, incoming: boolean): UnityLiveMeshSelection | undefined {
+    if (!record(value) || !index(value.subMeshIndex) || value.subMeshIndex >= maxSubMeshes) return;
+    if (value.primitive === 'sphere' || value.primitive === 'cube' || value.primitive === 'quad') {
+        if (value.subMeshIndex !== 0 || [value.assetPath, value.sha256, value.localId].some(field =>
+            field !== undefined && (!incoming || field !== ''))) return;
+        return {primitive: value.primitive, subMeshIndex: 0};
+    }
+    if (value.primitive !== undefined && (!incoming || value.primitive !== '')) return;
+    const asset = meshAsset(value);
+    const id = value.localId;
+    if (!asset || ((incoming || id !== undefined) && !localId(id))) return;
+    return {...asset, subMeshIndex: value.subMeshIndex, ...(typeof id === 'string' ? {localId: id} : {})};
+}
+
+function meshList(value: unknown): UnityLiveMeshInfo[] {
+    if (!Array.isArray(value) || value.length > maxMeshes) throw new Error('Invalid Unity bridge mesh list.');
+    const seen = new Set<string>();
+    return value.map(entry => {
+        if (!record(entry) || typeof entry.name !== 'string' || !entry.name.length || entry.name.length > 1024 ||
+            !localId(entry.localId) || !index(entry.subMeshCount) || entry.subMeshCount > maxSubMeshes ||
+            seen.has(entry.localId)) throw new Error('Invalid Unity bridge mesh list.');
+        seen.add(entry.localId);
+        return {name: entry.name, localId: entry.localId, subMeshCount: entry.subMeshCount};
+    });
+}
+
+function validatedMeshRequest(request: UnityLiveRequest): Pick<UnityLiveRequest, 'mesh' | 'camera'> {
+    const isList = request.operation === 'meshes';
+    const isRender = request.operation === 'renderMesh';
+    if (!isList && !isRender) {
+        if (request.mesh !== undefined || request.camera !== undefined) throw new Error('Invalid Unity bridge mesh request.');
+        return {};
+    }
+    if (request.sourceSha256 === undefined || request.passIndex !== undefined || !record(request.mesh))
+        throw new Error('Invalid Unity bridge mesh request.');
+    const allowed = isList ? ['assetPath', 'sha256'] : ['primitive', 'assetPath', 'sha256', 'localId', 'subMeshIndex'];
+    if (Object.keys(request.mesh).some(field => !allowed.includes(field)))
+        throw new Error('Invalid Unity bridge mesh request.');
+    const mesh = isList ? meshAsset(request.mesh) : meshSelection(request.mesh, false);
+    if (!mesh || (isList && request.camera !== undefined)) throw new Error('Invalid Unity bridge mesh request.');
+    if (isList) return {mesh};
+    if (request.camera === undefined) return {mesh, camera: {...defaultUnityLiveCamera}};
+    const view = camera(request.camera);
+    if (!view || Object.keys(request.camera).some(field => !['azimuth', 'elevation', 'fieldOfView'].includes(field)))
+        throw new Error('Invalid Unity bridge mesh camera.');
+    return {mesh, camera: view};
+}
+
+function validatedMeshResult(data: Record<string, unknown>, request: UnityLiveRequest):
+    Pick<UnityLiveResponse, 'mesh' | 'meshes' | 'camera'> {
+    if (request.operation !== 'meshes' && request.operation !== 'renderMesh') return {};
+    const requested = request.mesh!;
+    if (request.operation === 'meshes') {
+        const asset = meshAsset(data.mesh);
+        if (!asset || !('assetPath' in requested) || asset.assetPath !== requested.assetPath ||
+            asset.sha256 !== requested.sha256) throw new Error('Invalid Unity bridge mesh result.');
+        return {mesh: asset, meshes: meshList(data.meshes)};
+    }
+    const selected = meshSelection(data.mesh, true);
+    const view = camera(data.camera);
+    const expectedCamera = request.camera!;
+    if (!selected || !('subMeshIndex' in requested) || selected.subMeshIndex !== requested.subMeshIndex ||
+        !view || view.azimuth !== expectedCamera.azimuth || view.elevation !== expectedCamera.elevation ||
+        view.fieldOfView !== expectedCamera.fieldOfView) throw new Error('Invalid Unity bridge mesh preview result.');
+    if ('primitive' in requested) {
+        if (!('primitive' in selected) || selected.primitive !== requested.primitive)
+            throw new Error('Invalid Unity bridge mesh preview result.');
+    } else if (!('assetPath' in selected) || selected.assetPath !== requested.assetPath ||
+        selected.sha256 !== requested.sha256 || (requested.localId !== undefined && selected.localId !== requested.localId)) {
+        throw new Error('Invalid Unity bridge mesh preview result.');
+    }
+    return {mesh: selected, camera: view};
 }
 
 function names(value: unknown): value is string[] {
@@ -145,6 +279,22 @@ export async function unityLiveMaterialHash(root: string, assetPath: string) {
     return createHash('sha256').update(await readRegularFile(file, 4 * maxBytes)).digest('hex');
 }
 
+async function localMesh(root: string, assetPath: string) {
+    if (!isUnityLiveMeshPath(assetPath)) throw new Error('Invalid Unity mesh path.');
+    const parts = assetPath.split('/');
+    const parent = await childDirectory(root, ...parts.slice(0, -1));
+    const filename = path.join(parent, parts.at(-1)!);
+    const info = await lstat(filename);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > maxMeshBytes ||
+        path.relative(filename, await realpath(filename)) !== '') throw new Error('Unsafe Unity mesh asset.');
+    return filename;
+}
+
+export async function unityLiveMeshHash(root: string, assetPath: string): Promise<string> {
+    const file = await localMesh(await realpath(root), assetPath);
+    return createHash('sha256').update(await readRegularFile(file, maxMeshBytes)).digest('hex');
+}
+
 async function status(directory: string): Promise<string> {
     const data = await readRegularJson(path.join(directory, 'status.json'));
     if (!record(data) || data.protocol !== 1 || typeof data.session !== 'string' ||
@@ -181,13 +331,15 @@ function response(data: unknown, id: string, session: string, request: UnityLive
         typeof item.message === 'string' && (item.severity === 'warning' || item.severity === 'error')))) {
         throw new Error('Invalid Unity bridge diagnostic list.');
     }
-    if (request.operation === 'render' && data.ok && data.compiled !== true) throw new Error('Invalid Unity bridge render result.');
+    const isRender = request.operation === 'render' || request.operation === 'renderMesh';
+    if (isRender && data.ok && data.compiled !== true) throw new Error('Invalid Unity bridge render result.');
     if (data.ok && request.materialAssetPath !== undefined &&
         (data.materialAssetPath !== request.materialAssetPath || data.materialSha256 !== request.materialSha256))
         throw new Error('Invalid Unity bridge material result. Check that the UnityShaderAda Live Testing package supports material previews.');
     if (data.ok && request.materialAssetPath === undefined &&
         (data.materialAssetPath || data.materialSha256)) throw new Error('Unexpected material in Unity bridge result.');
-    const preview = request.operation === 'render' && data.ok ? renderPreview(data.preview) : undefined;
+    const meshResult = data.ok ? validatedMeshResult(data, request) : {};
+    const preview = isRender && data.ok ? renderPreview(data.preview) : undefined;
     return {
         ok: data.ok, error: data.error as string | undefined, assetPath: request.assetPath,
         sourceSha256: data.sourceSha256,
@@ -198,6 +350,7 @@ function response(data: unknown, id: string, session: string, request: UnityLive
             ({name, assetPath, keywords})),
         ...(data.ok && request.materialAssetPath !== undefined
             ? {materialAssetPath: request.materialAssetPath, materialSha256: request.materialSha256} : {}),
+        ...meshResult,
         preview,
         diagnostics: (diagnostics as UnityLiveResponse['diagnostics'])?.map(({file, line, message, severity}) =>
             ({file, line, message, severity}))
@@ -211,19 +364,21 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
     const assets = request.assetPath.split('/');
     const hasMaterial = request.materialAssetPath !== undefined || request.materialSha256 !== undefined;
     if (assets[0] !== 'Assets' || !assetParts(assets) || !/\.shader$/i.test(request.assetPath) ||
-        !['inspect', 'compile', 'materials', 'render'].includes(request.operation) ||
+        !['inspect', 'compile', 'materials', 'render', 'meshes', 'renderMesh'].includes(request.operation) ||
         (request.operation === 'render' && (request.passIndex === undefined || request.sourceSha256 === undefined)) ||
-        (hasMaterial && (request.operation !== 'render' || !isUnityLiveMaterialPath(request.materialAssetPath) ||
+        (hasMaterial && ((request.operation !== 'render' && request.operation !== 'renderMesh') || !isUnityLiveMaterialPath(request.materialAssetPath) ||
             typeof request.materialSha256 !== 'string' || !hashPattern.test(request.materialSha256))) ||
         (request.passIndex !== undefined && !index(request.passIndex)) ||
         (request.keywords !== undefined && !names(request.keywords)) ||
         (request.sourceSha256 !== undefined && !hashPattern.test(request.sourceSha256))) {
         throw new Error('Invalid Unity bridge request.');
     }
+    const meshRequest = validatedMeshRequest(request);
     const root = await realpath(project);
     const parent = await childDirectory(root, ...assets.slice(0, -1));
     if (!(await lstat(path.join(parent, assets.at(-1)!))).isFile()) throw new Error('Unsafe shader asset.');
     if (request.materialAssetPath) await localMaterial(root, request.materialAssetPath);
+    if (meshRequest.mesh && 'assetPath' in meshRequest.mesh) await localMesh(root, meshRequest.mesh.assetPath);
     const parts = ['Temp', 'UnityShaderAda', 'v1'];
     const directory = await childDirectory(root, ...parts);
     const incoming = await childDirectory(root, ...parts, 'requests');
@@ -240,7 +395,8 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
     try {
         const {assetPath, operation, passIndex, keywords, sourceSha256, materialAssetPath, materialSha256} = request;
         await writeFile(staged, JSON.stringify({
-            protocol: 1, id, session, assetPath, operation, passIndex, keywords, sourceSha256, materialAssetPath, materialSha256
+            protocol: 1, id, session, assetPath, operation, passIndex, keywords, sourceSha256, materialAssetPath, materialSha256,
+            ...meshRequest
         }), {flag: 'wx', mode: 0o600});
         await childDirectory(root, ...parts, 'requests');
         signal?.throwIfAborted();
@@ -254,7 +410,7 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
             if (result !== undefined) {
                 await childDirectory(root, ...parts);
                 if (await status(directory) !== session) throw new Error('Unity bridge session changed.');
-                return response(result, id, session, request);
+                return response(result, id, session, {...request, ...meshRequest});
             }
             await sleep(Math.min(50, Math.max(0, deadline - performance.now())), undefined, {signal});
         }
