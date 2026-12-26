@@ -11,15 +11,26 @@ export interface HlslMemberAccess {
     end: number;
 }
 
-interface HlslStructField {
+export interface HlslStructField {
     name: string;
     type: string;
     start: number;
     end: number;
 }
 
-interface HlslStruct {
+export interface HlslStruct {
+    type: string;
+    start: number;
+    end: number;
     fields: HlslStructField[];
+    /** Potential methods may access fields without a receiver. */
+    hasMethods?: true;
+}
+
+export interface HlslMemberSite {
+    start: number;
+    end: number;
+    access?: HlslMemberAccess;
 }
 
 type Tokens = ReturnType<typeof hlslTokens>;
@@ -86,28 +97,34 @@ function receiverPath(source: string, clean: string, tokens: Tokens, dot: number
     }
 }
 
-function withinIncompleteIndex(tokens: Tokens, dot: number): boolean {
-    let closing = 0;
-    let unmatched = 0;
-    // A member access can be inside a complete index expression, but not
-    // inside unfinished brackets in the same statement.
-    for (let index = dot - 1; index >= 0; index--) {
-        const token = tokens[index][0];
-        if (/^[{};]$/.test(token)) break;
-        if (token === ']') closing++;
-        else if (token === '[') {
-            if (closing) closing--;
-            else unmatched++;
+function incompleteIndices(tokens: Tokens): {start: number; end: number}[] {
+    const unmatched: number[] = [];
+    const ranges: {start: number; end: number}[] = [];
+    for (const [index, match] of tokens.entries()) {
+        const word = match[0];
+        if (word === '[') unmatched.push(index);
+        else if (word === ']') unmatched.pop();
+        else if (/^[{};]$/.test(word)) {
+            if (unmatched.length) ranges.push({start: unmatched[0], end: index});
+            unmatched.length = 0;
         }
     }
-    for (let index = dot + 1; unmatched && index < tokens.length; index++) {
-        const token = tokens[index][0];
-        if (/^[{};]$/.test(token)) break;
-        if (token === '[') unmatched++;
-        else if (token === ']') unmatched--;
-    }
-    return unmatched > 0;
+    if (unmatched.length) ranges.push({start: unmatched[0], end: tokens.length});
+    return ranges;
 }
+
+function memberAtDot(segment: Segment, clean: string, tokens: Tokens, dot: number,
+    cursor: number, start: number, end: number): HlslMemberAccess | undefined {
+    if (!horizontalSpace.test(segment.text.slice(tokens[dot].index + 1, start))) return;
+    const path = receiverPath(segment.text, clean, tokens, dot);
+    if (!path) return;
+    const [root, ...parents] = path;
+    return {receiver: root.name, receiverOffset: segment.offset + root.offset,
+        prefix: segment.text.slice(start, cursor), start: segment.offset + start, end: segment.offset + end,
+        ...(root.indices ? {receiverIndices: root.indices} : {}),
+        ...(parents.length ? {parents: parents.map(({name, indices}) => ({name, indices}))} : {})};
+}
+
 
 export function hlslMemberAccess(segment: Segment, offset: number): HlslMemberAccess | undefined {
     const cursor = offset - segment.offset;
@@ -134,14 +151,35 @@ export function hlslMemberAccess(segment: Segment, offset: number): HlslMemberAc
     if (dot?.[0] !== '.' || (field && !identifier.test(field[0]))) return;
     const start = field?.index ?? cursor;
     const end = field ? start + field[0].length : start;
-    if (!horizontalSpace.test(segment.text.slice(dot.index + 1, start))) return;
-    const path = receiverPath(segment.text, clean, tokens, dotIndex);
-    if (!path || withinIncompleteIndex(tokens, dotIndex)) return;
-    const [root, ...parents] = path;
-    return {receiver: root.name, receiverOffset: segment.offset + root.offset,
-        prefix: segment.text.slice(start, cursor), start: segment.offset + start, end: segment.offset + end,
-        ...(root.indices ? {receiverIndices: root.indices} : {}),
-        ...(parents.length ? {parents: parents.map(({name, indices}) => ({name, indices}))} : {})};
+    if (incompleteIndices(tokens).some(range => range.start < dotIndex && dotIndex < range.end)) return;
+    return memberAtDot(segment, clean, tokens, dotIndex, cursor, start, end);
+}
+
+/** Explicit member-name sites, including unresolved sites that should block unsafe edits. */
+export function hlslMemberSites(segment: Segment, name: string): HlslMemberSite[] {
+    if (!identifier.test(name)) return [];
+    const clean = cleanHlsl(segment.text);
+    const tokens = hlslTokens(clean);
+    const incomplete = incompleteIndices(tokens);
+    const sites: HlslMemberSite[] = [];
+    let range = 0;
+    for (const [index, field] of tokens.entries()) {
+        if (field[0] !== name) continue;
+        const dot = index - 1;
+        const operator = tokens[dot]?.[0];
+        const preceding = tokens[dot - 1]?.[0] ?? '';
+        if ((operator !== '.' && operator !== '->') ||
+            (!identifier.test(preceding) && preceding !== ')' && preceding !== ']' && preceding !== '.')) continue;
+        const start = field.index;
+        const end = start + name.length;
+        while (incomplete[range] && incomplete[range].end <= dot) range++;
+        const access = operator === '.' && tokens[index + 1]?.[0] !== '(' &&
+            (!incomplete[range] || dot <= incomplete[range].start)
+            ? memberAtDot(segment, clean, tokens, dot, end, start, end)
+            : undefined;
+        sites.push({start: segment.offset + start, end: segment.offset + end, ...(access ? {access} : {})});
+    }
+    return sites;
 }
 
 function bracketPairs(tokens: Tokens): Map<number, number> {
@@ -207,8 +245,9 @@ function parseFieldStatement(tokens: Tokens, pairs: ReadonlyMap<number, number>,
 }
 
 function fieldsIn(tokens: Tokens, pairs: ReadonlyMap<number, number>, from: number,
-    end: number, segmentOffset: number): HlslStructField[] {
+    end: number, segmentOffset: number): Pick<HlslStruct, 'fields' | 'hasMethods'> {
     const fields: HlslStructField[] = [];
+    let hasMethods = false;
     let start = from;
     let method = false;
     for (let index = from; index < end; index++) {
@@ -219,7 +258,10 @@ function fieldsIn(tokens: Tokens, pairs: ReadonlyMap<number, number>, from: numb
             method = false;
         } else if (pairs.has(index)) {
             const close = pairs.get(index)!;
-            if (token === '(') method = true;
+            if (token === '(') {
+                method = true;
+                hasMethods = true;
+            }
             index = close;
             if (token === '{' && method) {
                 start = close + 1;
@@ -227,24 +269,28 @@ function fieldsIn(tokens: Tokens, pairs: ReadonlyMap<number, number>, from: numb
             }
         }
     }
-    return fields;
+    return {fields, ...(hasMethods ? {hasMethods: true} : {})};
 }
 
 /** Index complete top-level struct definitions. The caller resolves scope and ambiguity. */
-export function hlslStructs(segment: Segment, type: string): HlslStruct[] {
-    if (!identifier.test(type)) return [];
+export function hlslStructs(segment: Segment, type?: string): HlslStruct[] {
+    if (type !== undefined && !identifier.test(type)) return [];
     const tokens = hlslTokens(cleanHlsl(segment.text));
     const pairs = bracketPairs(tokens);
     const result: HlslStruct[] = [];
     for (let index = 0; index < tokens.length; index++) {
         const word = tokens[index][0];
-        if (word === 'struct' && tokens[index + 1]?.[0] === type && tokens[index + 2]?.[0] === '{') {
+        const name = tokens[index + 1]?.[0] ?? '';
+        if (word === 'struct' && identifier.test(name) && (type === undefined || name === type) &&
+            tokens[index + 2]?.[0] === '{') {
             const close = pairs.get(index + 2);
             if (close !== undefined && tokens[close + 1]?.[0] === ';') {
-                result.push({fields: fieldsIn(tokens, pairs, index + 3, close, segment.offset)});
+                result.push({type: name, start: segment.offset + tokens[index].index,
+                    end: segment.offset + tokens[close + 1].index + 1,
+                    ...fieldsIn(tokens, pairs, index + 3, close, segment.offset)});
                 index = close + 1;
             }
-        } else if (word === '{') {
+        } else if (word === '{' || word === '(' || word === '[') {
             const close = pairs.get(index);
             if (close === undefined) break;
             index = close;
