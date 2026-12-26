@@ -46,6 +46,14 @@
       {
         "command": "unityShaderAda.selectVariant",
         "title": "UnityShaderAda: Select Shader Variant"
+      },
+      {
+        "command": "unityShaderAda.importUnityCompilerLog",
+        "title": "UnityShaderAda: Import Unity Compiler Log"
+      },
+      {
+        "command": "unityShaderAda.clearUnityCompilerDiagnostics",
+        "title": "UnityShaderAda: Clear Unity Compiler Diagnostics"
       }
     ]
   },
