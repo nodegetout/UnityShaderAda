@@ -11,7 +11,7 @@ const keywords: Record<string, string[]> = {
         'CompFront', 'PassFront', 'FailFront', 'ZFailFront', 'CompBack', 'PassBack', 'FailBack', 'ZFailBack'],
 };
 
-function inCommentOrString(prefix: string): boolean {
+export function inCommentOrString(prefix: string): boolean {
     const tokens = prefix.matchAll(/"(?:\\.|[^"\\\r\n])*(?:"|\\?$)|\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)/g);
     for (const token of tokens) {
         const text = token[0];
