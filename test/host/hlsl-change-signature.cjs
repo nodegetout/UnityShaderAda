@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const {readFileSync, realpathSync} = require('node:fs');
+const {setTimeout: delay} = require('node:timers/promises');
 const vscode = require('vscode');
 
 const kind = 'refactor.rewrite.signature';
@@ -18,7 +19,33 @@ async function actions(doc, anchor, selection) {
     assert.ok(offset >= 0 && inner >= 0, anchor);
     const caret = doc.positionAt(offset + inner + 1);
     const range = new vscode.Range(caret, caret);
-    return (await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, range, kind)) ?? [];
+    const maxAttempts = 4;
+    const deadline = Date.now() + 8000;
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return (await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, range, kind)) ?? [];
+        } catch (error) {
+            const cancelled = error instanceof vscode.CancellationError ||
+                (error?.name === 'Canceled' && error?.message === 'Canceled') ||
+                error?.message === 'Canceled: Canceled';
+            if (!cancelled) throw error;
+            if (attempt >= maxAttempts || Date.now() >= deadline) {
+                throw new Error('Change Signature code-action request repeatedly canceled at ' +
+                    doc.fileName + ' [' + anchor + '] after ' + attempt + ' attempts', {cause: error});
+            }
+            await delay(125 * attempt);
+        }
+    }
+}
+
+async function apply(edit, phase) {
+    let result;
+    try {
+        result = await vscode.workspace.applyEdit(edit);
+    } catch (error) {
+        throw new Error('CombineSignature WorkspaceEdit failed during ' + phase, {cause: error});
+    }
+    assert.ok(result, 'CombineSignature WorkspaceEdit was rejected during ' + phase);
 }
 
 exports.run = async () => {
@@ -41,6 +68,7 @@ exports.run = async () => {
     moved.forEach((text, index) => assert.notEqual(text, originals[index], documents[index].fileName));
 
     async function move(doc, anchor, selected, expectedTitle) {
+        await vscode.window.showTextDocument(doc);
         const action = (await actions(doc, anchor, selected)).find(item => item.title === expectedTitle);
         assert.ok(action?.edit, expectedTitle + ' at ' + anchor);
         assert.equal(action.kind.value, kind);
@@ -53,15 +81,15 @@ exports.run = async () => {
     await move(definition, originalSignature, 'amount', rightTitle);
     await vscode.window.showTextDocument(shader);
     const fromUse = await move(shader, shaderCall, 'float(0.25f)', rightTitle);
-    assert.ok(await vscode.workspace.applyEdit(fromUse));
+    await apply(fromUse, 'initial rightward move from the shader call');
     assert.deepEqual(documents.map(doc => doc.getText()), moved);
 
     const back = await move(prototype, movedSignature, 'amount', leftTitle);
-    assert.ok(await vscode.workspace.applyEdit(back));
+    await apply(back, 'inverse leftward move from the prototype');
     assert.deepEqual(documents.map(doc => doc.getText()), originals, 'Moving back should restore exact source bytes');
 
     const finalMove = await move(definition, originalSignature, 'amount', rightTitle);
-    assert.ok(await vscode.workspace.applyEdit(finalMove));
+    await apply(finalMove, 'final rightward move from the definition');
     for (const [index, doc] of documents.entries()) {
         assert.equal(doc.getText(), moved[index], doc.fileName);
         assert.ok(await doc.save());
