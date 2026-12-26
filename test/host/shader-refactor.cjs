@@ -30,6 +30,14 @@ exports.run = async () => {
         assert.ok(await vscode.workspace.applyEdit(changes));
     }
 
+    let collision;
+    try {
+        collision = await vscode.commands.executeCommand('vscode.executeDocumentRenameProvider', lookup.uri, at(lookup, name), other);
+    } catch (error) {
+        assert.match(String(error), /already exists|rename|Rename/);
+    }
+    assert.ok(!collision, 'An existing Shader name must not produce edits');
+    assert.ok(!lookup.isDirty && !consumer.isDirty && !shader.isDirty);
     const newName = 'Hidden/UnityShaderAda/NameSourceRenamed';
     await rename(lookup, at(lookup, name), newName);
     assert.ok(shader.getText().includes('Shader "' + newName + '"'));
