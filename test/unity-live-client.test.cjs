@@ -154,3 +154,105 @@ test('publishes confined Unity requests, validates responses and cleans up on er
     assert.equal(await fs.readFile(path.join(project, assetPath), 'utf8'), 'shader fixture');
     await assertClean();
 });
+
+test('validates render material asset requests and exact success echoes with legacy bridge compatibility', async t => {
+    const project = await fs.mkdtemp(path.join(os.tmpdir(), 'unity-live-material-client-'));
+    t.after(() => fs.rm(project, {recursive: true, force: true}));
+    const bridge = path.join(project, 'Temp', 'UnityShaderAda', 'v1');
+    const requests = path.join(bridge, 'requests');
+    const responses = path.join(bridge, 'responses');
+    const assetPath = 'Assets/Sample.shader';
+    const materialAssetPath = 'Assets/Materials/Preview Fixture.mat';
+    const materialSha256 = 'd'.repeat(64);
+    const sourceSha256 = 'a'.repeat(64);
+    const session = 'b'.repeat(32);
+    await fs.mkdir(path.join(project, 'Assets', 'Materials'), {recursive: true});
+    await fs.mkdir(path.join(project, 'Assets', 'Directory.mat'));
+    await fs.mkdir(path.join(project, 'Packages'));
+    await fs.mkdir(requests, {recursive: true});
+    await fs.mkdir(responses);
+    await fs.writeFile(path.join(project, assetPath), 'shader fixture');
+    await fs.writeFile(path.join(project, materialAssetPath), 'material fixture');
+    await fs.writeFile(path.join(project, 'Packages', 'External.mat'), 'outside Assets');
+    await fs.symlink(path.join(project, materialAssetPath), path.join(project, 'Assets', 'Link.mat'), 'file');
+    await fs.symlink(path.join(project, 'Assets', 'Materials'), path.join(project, 'Assets', 'Linked'), 'junction');
+    await fs.symlink(path.join(project, 'Packages'), path.join(project, 'Assets', 'Escaped'), 'junction');
+
+    const framed = Buffer.from('89504e470d0a1a0a0000000d494844520000008000000080080600000000000000'
+        + '00000001494441547800000000' + '0000000049454e44ae426082', 'hex');
+    const preview = {width: 128, height: 128, pngBase64: framed.toString('base64')};
+    const render = {assetPath, operation: 'render', passIndex: 1, keywords: ['FEATURE_ON'], sourceSha256};
+    const withMaterial = {...render, materialAssetPath, materialSha256};
+    const assertClean = async () => {
+        assert.deepEqual(await fs.readdir(requests), []);
+        assert.deepEqual(await fs.readdir(responses), []);
+    };
+    const heartbeat = () => fs.writeFile(path.join(bridge, 'status.json'),
+        JSON.stringify({protocol: 1, session, time: Date.now()}));
+
+    await heartbeat();
+    for (const override of [
+        {operation: 'compile'}, {operation: 'inspect'}, {operation: 'materials'},
+        {materialAssetPath: undefined}, {materialSha256: undefined},
+        {materialSha256: 'D'.repeat(64)}, {materialSha256: 'd'.repeat(63)}, {materialSha256: 'g'.repeat(64)},
+        {materialAssetPath: 'Packages/External.mat'}, {materialAssetPath: 'Assets/../Packages/External.mat'},
+        {materialAssetPath: 'Assets/Materials/./Preview Fixture.mat'}, {materialAssetPath: 'Assets//Preview Fixture.mat'},
+        {materialAssetPath: 'Assets/Materials\\Preview Fixture.mat'}, {materialAssetPath: 'Assets/Materials/bad\u0000.mat'},
+        {materialAssetPath: assetPath}, {materialAssetPath: 'Assets/Directory.mat'},
+        {materialAssetPath: 'Assets/Missing.mat'}, {materialAssetPath: 'Assets/Link.mat'},
+        {materialAssetPath: 'Assets/Linked/Preview Fixture.mat'}, {materialAssetPath: 'Assets/Escaped/External.mat'},
+        {materialAssetPath: path.join(project, materialAssetPath)},
+    ]) {
+        await assert.rejects(requestUnityLive(project, {...withMaterial, ...override}, {timeoutMs: 100}),
+            /invalid.*request|material|unsafe|ENOENT/i, JSON.stringify(override));
+        await assertClean();
+    }
+
+    async function publishResponse(expectedMaterial, data = {}) {
+        for (let attempt = 0; attempt < 120; attempt++) {
+            const name = (await fs.readdir(requests)).find(file => file.endsWith('.json'));
+            if (name) {
+                const payload = JSON.parse(await fs.readFile(path.join(requests, name), 'utf8'));
+                assert.equal(payload.operation, 'render');
+                assert.equal(payload.materialAssetPath, expectedMaterial?.materialAssetPath);
+                assert.equal(payload.materialSha256, expectedMaterial?.materialSha256);
+                const staged = path.join(responses, name + '.tmp');
+                await fs.writeFile(staged, JSON.stringify({protocol: 1, id: payload.id, session, assetPath, sourceSha256,
+                    ok: true, compiled: true, preview, ...data}));
+                await fs.rename(staged, path.join(responses, name));
+                return;
+            }
+            await sleep(5);
+        }
+        assert.fail('Unity material request not published');
+    }
+
+    const echoed = {materialAssetPath, materialSha256};
+    const success = requestUnityLive(project, withMaterial, {timeoutMs: 2000});
+    await publishResponse(echoed, echoed);
+    const result = await success;
+    assert.equal(result.materialAssetPath, materialAssetPath);
+    assert.equal(result.materialSha256, materialSha256);
+    assert.deepEqual(result.preview, preview);
+    await assertClean();
+
+    for (const data of [
+        {}, {materialAssetPath}, {materialSha256},
+        {materialAssetPath: '', materialSha256: ''},
+        {...echoed, materialAssetPath: 'Assets/Materials/Other.mat'},
+        {...echoed, materialSha256: 'c'.repeat(64)},
+    ]) {
+        const rejected = assert.rejects(requestUnityLive(project, withMaterial, {timeoutMs: 2000}), /material/i);
+        await publishResponse(echoed, data);
+        await rejected;
+        await assertClean();
+    }
+
+    for (const data of [{}, {materialAssetPath: '', materialSha256: ''}]) {
+        const legacy = requestUnityLive(project, render, {timeoutMs: 2000});
+        await publishResponse(undefined, data);
+        assert.deepEqual((await legacy).preview, preview);
+        await assertClean();
+    }
+    assert.equal(await fs.readFile(path.join(project, materialAssetPath), 'utf8'), 'material fixture');
+});
