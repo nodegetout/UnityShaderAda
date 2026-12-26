@@ -7,7 +7,7 @@ import { isPreviewPng } from './previewPng';
 
 export interface UnityLiveRequest {
     assetPath: string;
-    operation: 'inspect' | 'compile' | 'materials' | 'render' | 'meshes' | 'renderMesh';
+    operation: 'inspect' | 'compile' | 'materials' | 'render' | 'meshes' | 'renderMesh' | 'sceneCameras' | 'renderScene';
     passIndex?: number;
     keywords?: string[];
     sourceSha256?: string;
@@ -15,6 +15,7 @@ export interface UnityLiveRequest {
     materialSha256?: string;
     mesh?: UnityLiveMeshAsset | UnityLiveMeshSelection;
     camera?: UnityLiveCamera;
+    cameraId?: string;
 }
 
 export interface UnityLiveMeshAsset {
@@ -41,6 +42,12 @@ export interface UnityLiveCamera {
 
 export const defaultUnityLiveCamera: Readonly<UnityLiveCamera> =
     Object.freeze({azimuth: 25, elevation: 20, fieldOfView: 32});
+
+export interface UnityLiveSceneCamera {
+    id: string;
+    name: string;
+    hierarchyPath: string;
+}
 
 export interface UnityLiveMaterial {
     name: string;
@@ -69,6 +76,8 @@ export interface UnityLiveResponse {
     mesh?: UnityLiveMeshAsset | UnityLiveMeshSelection;
     meshes?: UnityLiveMeshInfo[];
     camera?: UnityLiveCamera;
+    cameraId?: string;
+    cameras?: UnityLiveSceneCamera[];
     diagnostics?: {file: string; line: number; message: string; severity: 'warning' | 'error'}[];
 }
 
@@ -79,6 +88,8 @@ export interface UnityLiveOptions {
 
 const maxBytes = 1024 * 1024;
 const maxMeshBytes = 64 * maxBytes;
+const maxSceneBytes = 64 * maxBytes;
+const maxSceneCameras = 64;
 const maxMeshes = 64;
 const maxSubMeshes = 256;
 const heartbeatLimitMs = 8000;
@@ -108,12 +119,62 @@ export function isUnityLiveMaterialPath(value: unknown): value is string {
     return parts[0] === 'Assets' && assetParts(parts) && parts.every(part => !/[. ]$/.test(part));
 }
 
-export function isUnityLiveMeshPath(value: unknown): value is string {
-    if (typeof value !== 'string' || value.length > 1024 || !/\.(?:asset|fbx|obj|dae)$/i.test(value)) return false;
+function isLargeAssetPath(value: unknown, extension: RegExp): value is string {
+    if (typeof value !== 'string' || value.length > 1024 || !extension.test(value)) return false;
     const parts = value.split('/');
     return parts[0] === 'Assets' && assetParts(parts) && parts.every(part =>
         !/[. ]$|[<>"|?*\u007f-\u009f]/.test(part) &&
         !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³])(?:\.|$)/i.test(part));
+}
+
+export function isUnityLiveMeshPath(value: unknown): value is string {
+    return isLargeAssetPath(value, /\.(?:asset|fbx|obj|dae)$/i);
+}
+
+export function isUnityLiveScenePath(value: unknown): value is string {
+    return isLargeAssetPath(value, /\.unity$/i);
+}
+
+function sceneOperation(operation: UnityLiveRequest['operation']): boolean {
+    return operation === 'sceneCameras' || operation === 'renderScene';
+}
+
+function sceneCameraId(value: unknown): value is string {
+    return typeof value === 'string' &&
+        /^(?:0|[1-9][0-9]{0,5})(?:\/(?:0|[1-9][0-9]{0,5})){0,31}:(?:0|[1-9][0-9]{0,5})$/.test(value);
+}
+
+function sceneLabel(value: unknown): value is string {
+    return typeof value === 'string' && value.length >= 1 && value.length <= 1024 &&
+        !/[\u0000-\u001f\u007f-\u009f]/.test(value);
+}
+
+function sceneCameraList(value: unknown): UnityLiveSceneCamera[] {
+    if (!Array.isArray(value) || value.length > maxSceneCameras) throw new Error('Invalid Unity bridge scene camera list.');
+    const seen = new Set<string>();
+    return value.map(entry => {
+        if (!record(entry) || !sceneCameraId(entry.id) || !sceneLabel(entry.name) ||
+            !sceneLabel(entry.hierarchyPath) || seen.has(entry.id)) throw new Error('Invalid Unity bridge scene camera list.');
+        seen.add(entry.id);
+        return {id: entry.id, name: entry.name, hierarchyPath: entry.hierarchyPath};
+    });
+}
+
+function validatedSceneResult(data: Record<string, unknown>, request: UnityLiveRequest):
+    Pick<UnityLiveResponse, 'cameraId' | 'cameras'> {
+    if (!sceneOperation(request.operation)) return {};
+    if (data.cameraId !== undefined && data.cameraId !== '' && !sceneCameraId(data.cameraId))
+        throw new Error('Invalid Unity bridge scene camera ID.');
+    const cameras = data.cameras === undefined ? undefined : sceneCameraList(data.cameras);
+    if (!data.ok) return {};
+    if (request.operation === 'sceneCameras') {
+        if (!cameras || (data.cameraId !== undefined && data.cameraId !== ''))
+            throw new Error('Invalid Unity bridge scene camera list result.');
+        return {cameras};
+    }
+    if (!sceneCameraId(data.cameraId) || data.cameraId !== request.cameraId || cameras?.length)
+        throw new Error('Invalid Unity bridge scene camera render result.');
+    return {cameraId: data.cameraId};
 }
 
 function localId(value: unknown): value is string {
@@ -228,9 +289,9 @@ function material(value: unknown): value is UnityLiveMaterial {
     return (parts[0] === 'Assets' || parts[0] === 'Packages') && assetParts(parts);
 }
 
-function renderPreview(value: unknown, mesh: boolean): UnityLivePreview {
+function renderPreview(value: unknown, allowRgb: boolean): UnityLivePreview {
     if (!record(value) || value.width !== 128 || value.height !== 128 || typeof value.pngBase64 !== 'string' ||
-        !isPreviewPng(value.pngBase64, 128, 128, 128 * 1024, mesh ? [2, 6] : [6]))
+        !isPreviewPng(value.pngBase64, 128, 128, 128 * 1024, allowRgb ? [2, 6] : [6]))
         throw new Error('Invalid Unity bridge preview image.');
     return {width: value.width, height: value.height, pngBase64: value.pngBase64};
 }
@@ -287,20 +348,26 @@ export async function unityLiveMaterialHash(root: string, assetPath: string) {
     return createHash('sha256').update(await readRegularFile(file, 4 * maxBytes)).digest('hex');
 }
 
-async function localMesh(root: string, assetPath: string) {
-    if (!isUnityLiveMeshPath(assetPath)) throw new Error('Invalid Unity mesh path.');
+async function localLargeAsset(root: string, assetPath: string, kind: 'mesh' | 'scene') {
+    const valid = kind === 'mesh' ? isUnityLiveMeshPath(assetPath) : isUnityLiveScenePath(assetPath);
+    if (!valid) throw new Error('Invalid Unity ' + kind + ' path.');
     const parts = assetPath.split('/');
     const parent = await childDirectory(root, ...parts.slice(0, -1));
     const filename = path.join(parent, parts.at(-1)!);
     const info = await lstat(filename);
-    if (!info.isFile() || info.isSymbolicLink() || info.size > maxMeshBytes ||
-        path.relative(filename, await realpath(filename)) !== '') throw new Error('Unsafe Unity mesh asset.');
+    if (!info.isFile() || info.isSymbolicLink() || info.size > (kind === 'mesh' ? maxMeshBytes : maxSceneBytes) ||
+        path.relative(filename, await realpath(filename)) !== '') throw new Error('Unsafe Unity ' + kind + ' asset.');
     return filename;
 }
 
 export async function unityLiveMeshHash(root: string, assetPath: string): Promise<string> {
-    const file = await localMesh(await realpath(root), assetPath);
+    const file = await localLargeAsset(await realpath(root), assetPath, 'mesh');
     return createHash('sha256').update(await readRegularFile(file, maxMeshBytes)).digest('hex');
+}
+
+export async function unityLiveSceneHash(root: string, assetPath: string): Promise<string> {
+    const file = await localLargeAsset(await realpath(root), assetPath, 'scene');
+    return createHash('sha256').update(await readRegularFile(file, maxSceneBytes)).digest('hex');
 }
 
 async function status(directory: string): Promise<string> {
@@ -347,7 +414,9 @@ function response(data: unknown, id: string, session: string, request: UnityLive
     if (data.ok && request.materialAssetPath === undefined &&
         (data.materialAssetPath || data.materialSha256)) throw new Error('Unexpected material in Unity bridge result.');
     const meshResult = data.ok ? validatedMeshResult(data, request) : {};
-    const preview = isRender && data.ok ? renderPreview(data.preview, request.operation === 'renderMesh') : undefined;
+    const sceneResult = validatedSceneResult(data, request);
+    const preview = (isRender || request.operation === 'renderScene') && data.ok
+        ? renderPreview(data.preview, request.operation !== 'render') : undefined;
     return {
         ok: data.ok, error: data.error as string | undefined, assetPath: request.assetPath,
         sourceSha256: data.sourceSha256,
@@ -359,6 +428,7 @@ function response(data: unknown, id: string, session: string, request: UnityLive
         ...(data.ok && request.materialAssetPath !== undefined
             ? {materialAssetPath: request.materialAssetPath, materialSha256: request.materialSha256} : {}),
         ...meshResult,
+        ...sceneResult,
         preview,
         diagnostics: (diagnostics as UnityLiveResponse['diagnostics'])?.map(({file, line, message, severity}) =>
             ({file, line, message, severity}))
@@ -369,10 +439,13 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
     {signal, timeoutMs = 15000}: UnityLiveOptions = {}): Promise<UnityLiveResponse> {
     signal?.throwIfAborted();
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('Invalid Unity bridge timeout.');
-    const assets = request.assetPath.split('/');
+    const isScene = sceneOperation(request.operation);
+    const sceneCamera = request.cameraId;
+    const assets = typeof request.assetPath === 'string' ? request.assetPath.split('/') : [];
     const hasMaterial = request.materialAssetPath !== undefined || request.materialSha256 !== undefined;
-    if (assets[0] !== 'Assets' || !assetParts(assets) || !/\.shader$/i.test(request.assetPath) ||
-        !['inspect', 'compile', 'materials', 'render', 'meshes', 'renderMesh'].includes(request.operation) ||
+    if ((isScene ? !isUnityLiveScenePath(request.assetPath) :
+        assets[0] !== 'Assets' || !assetParts(assets) || !/\.shader$/i.test(request.assetPath)) ||
+        !['inspect', 'compile', 'materials', 'render', 'meshes', 'renderMesh', 'sceneCameras', 'renderScene'].includes(request.operation) ||
         (request.operation === 'render' && (request.passIndex === undefined || request.sourceSha256 === undefined)) ||
         (hasMaterial && ((request.operation !== 'render' && request.operation !== 'renderMesh') || !isUnityLiveMaterialPath(request.materialAssetPath) ||
             typeof request.materialSha256 !== 'string' || !hashPattern.test(request.materialSha256))) ||
@@ -381,12 +454,19 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
         (request.sourceSha256 !== undefined && !hashPattern.test(request.sourceSha256))) {
         throw new Error('Invalid Unity bridge request.');
     }
+    if ((isScene && (request.sourceSha256 === undefined || request.passIndex !== undefined ||
+        request.keywords !== undefined || hasMaterial || request.mesh !== undefined || request.camera !== undefined)) ||
+        (request.operation === 'renderScene' ? !sceneCameraId(sceneCamera) : sceneCamera !== undefined))
+        throw new Error('Invalid Unity bridge scene request.');
     const meshRequest = validatedMeshRequest(request);
     const root = await realpath(project);
-    const parent = await childDirectory(root, ...assets.slice(0, -1));
-    if (!(await lstat(path.join(parent, assets.at(-1)!))).isFile()) throw new Error('Unsafe shader asset.');
+    if (isScene) await localLargeAsset(root, request.assetPath, 'scene');
+    else {
+        const parent = await childDirectory(root, ...assets.slice(0, -1));
+        if (!(await lstat(path.join(parent, assets.at(-1)!))).isFile()) throw new Error('Unsafe shader asset.');
+    }
     if (request.materialAssetPath) await localMaterial(root, request.materialAssetPath);
-    if (meshRequest.mesh && 'assetPath' in meshRequest.mesh) await localMesh(root, meshRequest.mesh.assetPath);
+    if (meshRequest.mesh && 'assetPath' in meshRequest.mesh) await localLargeAsset(root, meshRequest.mesh.assetPath, 'mesh');
     const parts = ['Temp', 'UnityShaderAda', 'v1'];
     const directory = await childDirectory(root, ...parts);
     const incoming = await childDirectory(root, ...parts, 'requests');
@@ -404,7 +484,7 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
         const {assetPath, operation, passIndex, keywords, sourceSha256, materialAssetPath, materialSha256} = request;
         await writeFile(staged, JSON.stringify({
             protocol: 1, id, session, assetPath, operation, passIndex, keywords, sourceSha256, materialAssetPath, materialSha256,
-            ...meshRequest
+            ...meshRequest, cameraId: sceneCamera
         }), {flag: 'wx', mode: 0o600});
         await childDirectory(root, ...parts, 'requests');
         signal?.throwIfAborted();
@@ -418,7 +498,7 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
             if (result !== undefined) {
                 await childDirectory(root, ...parts);
                 if (await status(directory) !== session) throw new Error('Unity bridge session changed.');
-                return response(result, id, session, {...request, ...meshRequest});
+                return response(result, id, session, {...request, ...meshRequest, cameraId: sceneCamera});
             }
             await sleep(Math.min(50, Math.max(0, deadline - performance.now())), undefined, {signal});
         }
