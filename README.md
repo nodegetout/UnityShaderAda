@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.42.0 HLSL 未读取的局部变量
+
+VS Code 会在 Shader、共享 include 和 Compute 中标出从未读取的局部变量，包括声明后只被赋值的情况。对于独占一行、无后续写入的简单声明，如果没有初始化表达式或只使用字面量，可用快速修复删除。带函数调用、注释或其他复杂语句的声明只显示提示。
+
+[编辑器与 Unity 像素、Compute 验证](tests/unity-hlsl-unused-locals/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.41.0 HLSL 结构体方法内的字段
 
 在结构体的内联实例方法里直接使用字段名时，VS Code 支持补全、悬停、F12、查找引用和重命名。参数和块级局部变量优先绑定到自己的声明。字段改名会更新共享 include 中的隐式引用及各 Pass 中的显式引用。遇到条件编译造成的绑定歧义，或新名称会改变方法内其他名称的绑定时，扩展会拒绝该次重命名。

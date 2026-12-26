@@ -345,3 +345,13 @@
 覆盖解析得到的内联实例方法。结构体外定义的方法、继承成员与宏生成的成员仍待验收。
 
 [VS Code 与 Unity 编译复现](../tests/unity-hlsl-method-fields/README.md) · [HLSL 成员访问规范](https://hlsl-tc57.github.io/tc57/spec/8-Expr.html)
+
+## 0.42.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 未读取局部变量与快速修复 | 隔离 VS Code 在 Shader、共享 include 和 Compute 中验证未读取提示、精确标记与安全删除。后续写入及含 `inout` 副作用的调用保留。Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 分别运行原始和修复后的夹具，Shader 中心像素均为 `[0, 255, 0, 255]`，Compute 读回均为 `1.0`。单元测试覆盖遮蔽、写入和读取、向量与矩阵维数常量以及 CRLF 区间。 |
+
+当前检查函数和内联结构体方法内的局部变量，会跳过宏或条件编译可能改变绑定的函数。跨函数未使用声明、赋值流和其他复杂表达式修复仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-unused-locals/README.md) · [Rider HLSL 编辑期检查](https://www.jetbrains.com/help/rider/Unreal_Engine__HLSL_Shaders.html)
