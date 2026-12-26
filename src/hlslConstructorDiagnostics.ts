@@ -167,17 +167,12 @@ export function hlslConstructorIssues(program: readonly Segment[], active: HlslM
         const shape = hlslNumericShape(call.type);
         if (!shape || call.conditional || overlaps(current!.uncertain, call.start, call.close) ||
             overlaps(macroArguments, call.start, call.end) || hlslTokens(call.type).some(token => macros.has(token[0]))) return;
-        if (shape.kind === 'scalar') {
-            if (call.arguments.length !== 1) return;
-            known.set(call.start, shape);
-            return shape;
-        }
         const arguments_ = call.arguments.map(argument => valueAt(argument.start, argument.end, depth + 1));
         if (!arguments_.every((argument): argument is NumericValue => Boolean(argument && !argument.rank))) return;
         const count = arguments_.reduce((sum, argument) => sum + components(argument.shape), 0);
         const expected = components(shape);
         if (count !== expected) {
-            issues.push({start: call.start, end: call.end,
+            if (shape.kind !== 'scalar') issues.push({start: call.start, end: call.end,
                 message: `${call.type} needs ${expected} components but received ${count}.`});
             return;
         }
