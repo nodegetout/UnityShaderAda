@@ -1,0 +1,77 @@
+const assert = require('node:assert/strict');
+const {realpathSync} = require('node:fs');
+const vscode = require('vscode');
+
+function fieldPosition(doc, expression, field, inside = 0) {
+    const offset = doc.getText().indexOf(expression);
+    assert.ok(offset >= 0, expression);
+    const fieldOffset = expression.indexOf('.' + field) + 1;
+    assert.ok(fieldOffset > 0, field);
+    return doc.positionAt(offset + fieldOffset + inside);
+}
+
+const label = item => typeof item.label === 'string' ? item.label : item.label.label;
+
+exports.run = async () => {
+    const root = vscode.workspace.workspaceFolders[0].uri;
+    const assets = vscode.Uri.joinPath(root, 'Assets');
+    const open = name => vscode.workspace.openTextDocument(vscode.Uri.joinPath(assets, name));
+    const doc = await open('Fields.shader');
+    const include = await open('VertexFields.hlsl');
+    const rejected = await open('Rejected.hlsl');
+    await vscode.window.showTextDocument(doc);
+    await vscode.extensions.getExtension('nodegetout.unity-shader-ada').activate();
+
+    async function items(source, expression, field, inside = 0) {
+        const results = await vscode.commands.executeCommand(
+            'vscode.executeCompletionItemProvider', source.uri, fieldPosition(source, expression, field, inside));
+        return results?.items ?? [];
+    }
+    async function locations(source, expression, field) {
+        return (await vscode.commands.executeCommand(
+            'vscode.executeDefinitionProvider', source.uri, fieldPosition(source, expression, field, 1))) ?? [];
+    }
+    async function expectLabels(expression, field, expected) {
+        const results = await items(doc, expression, field);
+        assert.deepEqual(results.map(label).sort(), [...expected].sort(), expression);
+    }
+
+    const parameter = 'item.position.x';
+    await expectLabels(parameter, 'position', ['position', 'texCoord']);
+    const middle = await items(doc, parameter, 'position', 2);
+    const replacement = middle.find(entry => label(entry) === 'position');
+    assert.ok(replacement, 'Expected position completion at item.po|sition');
+    const replaceRange = replacement.range?.replacing ?? replacement.range;
+    assert.ok(replaceRange);
+    assert.equal(doc.getText(replaceRange), 'position');
+    assert.ok(replaceRange.start.isEqual(fieldPosition(doc, parameter, 'position')));
+    assert.ok(replaceRange.end.isEqual(fieldPosition(doc, parameter, 'position', 'position'.length)));
+
+    const target = await locations(doc, parameter, 'position');
+    assert.equal(target.length, 1);
+    assert.equal(realpathSync(target[0].uri.fsPath), realpathSync(include.uri.fsPath));
+    assert.equal(include.getText(target[0].range), 'position');
+    assert.match(include.lineAt(target[0].range.start.line).text, /float3 position;/);
+    const hovers = await vscode.commands.executeCommand(
+        'vscode.executeHoverProvider', doc.uri, fieldPosition(doc, parameter, 'position', 1));
+    assert.match(hovers.flatMap(hover => hover.contents.map(content =>
+        typeof content === 'string' ? content : content.value)).join('\n'), /\bfloat3\s+position\b/);
+
+    await expectLabels('receiver.texCoord.x', 'texCoord', ['position', 'texCoord']);
+    await expectLabels('receiver.sharedValue =', 'sharedValue', ['sharedValue', 'sharedWeight']);
+    await expectLabels('receiver.position.x', 'position', ['position', 'texCoord']);
+    await expectLabels('state.onlyFirst =', 'onlyFirst', ['onlyFirst']);
+    await expectLabels('state.onlySecond =', 'onlySecond', ['onlySecond']);
+
+    for (const [source, expression, field] of [
+        [doc, 'container.inner.position =', 'position'],
+        [rejected, 'arrayValues.onlyFirst', 'onlyFirst'],
+        [rejected, 'duplicate.onlyFirst', 'onlyFirst']
+    ]) {
+        assert.deepEqual(await items(source, expression, field), [], expression);
+        assert.deepEqual(await locations(source, expression, field), [], expression);
+    }
+
+    assert.equal(doc.isDirty, false);
+    console.log('ADA_CHECK HLSL member completion, field range, include definition/hover, shadowing and Pass isolation');
+};
