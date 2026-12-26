@@ -11,4 +11,6 @@ node tests/unity-live-render/run.cjs \
 
 加上 `ADA_LIVE_HOST=1` 可从隔离 VS Code 发起同样的渲染请求，验证两张图的像素、复用的侧边预览标签页与 Problems 定位。先运行 `npm run compile`，或用 `ADA_EXTENSION_ROOT` 指向已安装的 VSIX 目录。
 
+加上 `ADA_AUTO_PREVIEW_HOST=1` 可验证保存后的自动刷新。此模式只在临时 Unity 工程复制一份已发布的预览响应供宿主读取。测试确认未保存编辑、无关 Shader 和关闭预览后的保存不触发渲染，且保存 include 或 Shader 分别获得预期的实际新像素。
+
 预览使用临时 Material、Unity 的白色输入纹理和离屏目标，覆盖单个屏幕空间 Pass。场景照明、材质资产的自定义属性、渲染管线和其他图形后端未参与本次测试。实测 API 的渲染目标恢复要求见 [Unity Graphics.Blit](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Graphics.Blit.html)。

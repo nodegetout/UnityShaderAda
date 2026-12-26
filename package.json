@@ -42,6 +42,12 @@
           "default": "",
           "scope": "machine",
           "description": "Absolute path to the local Python executable that can load the RenderDoc replay module."
+        },
+        "unityShaderAda.livePreview.autoRefresh": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "description": "Refresh an open Unity Shader preview when its shader or an include in the same Unity project is saved."
         }
       }
     },

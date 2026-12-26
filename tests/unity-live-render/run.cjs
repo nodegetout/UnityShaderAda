@@ -18,6 +18,7 @@ const asset = 'Assets/Preview.shader';
 const broken = 'Assets/Broken.shader';
 const log = path.join(project, 'Editor.log');
 const queue = path.join(project, 'Temp', 'UnityShaderAda', 'v1');
+const autoRefresh = process.env.ADA_AUTO_PREVIEW_HOST === '1';
 const write = (relative, content) => {
     const destination = path.join(project, relative);
     fs.mkdirSync(path.dirname(destination), {recursive:true});
@@ -32,6 +33,21 @@ write('ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: ' + version + '\n'
 write('Packages/manifest.json', '{"dependencies":{}}\n');
 fs.cpSync(path.join(extensionRoot, 'unity', 'com.nodegetout.unityshaderada'),
     path.join(project, 'Packages', 'com.nodegetout.unityshaderada'), {recursive:true});
+if (autoRefresh) {
+    const shader = fs.readFileSync(path.join(project, asset), 'utf8');
+    write(asset, shader.replace('#include "UnityCG.cginc"', '#include "UnityCG.cginc"\n            #include "PreviewColor.hlsl"')
+        .replace('return float4(0, 0, 1, 1);', 'return SavedPreviewColor();'));
+    write('Assets/PreviewColor.hlsl', 'float4 SavedPreviewColor() { return float4(0, 0, 1, 1); }\n');
+    write('Assets/Unrelated.shader', shader.replace('/LiveRenderSmoke', '/LiveRenderUnrelated'));
+
+    // Mirror the exact published Unity response inside this disposable test project.
+    const bridge = 'Packages/com.nodegetout.unityshaderada/Editor/ShaderLiveBridge.cs';
+    const implementation = fs.readFileSync(path.join(project, bridge), 'utf8');
+    const publish = 'Publish(Path.Combine(Responses, id + ".json"), response);';
+    assert.ok(implementation.includes(publish));
+    write(bridge, implementation.replace(publish,
+        'if (request.operation == "render" && response.ok) Publish(Path.Combine(Queue, "auto-refresh-audit.json"), response);\n            ' + publish));
+}
 
 console.log('Project:', project);
 console.log('Log:', log);
@@ -98,6 +114,7 @@ async function main() {
     assert.equal(hash(asset), source);
     assert.equal(hash(broken), badSource);
     console.log('ADA_CHECK Unity render preview 128x128: blue RGBA(0,0,255,255), local-keyword red RGBA(255,0,0,255); error/Pass/hash guards passed, source unchanged');
+    if (autoRefresh) await runLiveHost(project, 'unity-render-auto-refresh.cjs', extensionRoot);
 }
 
 main().catch(error => {

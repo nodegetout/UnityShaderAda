@@ -1,4 +1,3 @@
-import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type {UnityLivePreview} from './unityLiveClient';
 
@@ -6,7 +5,8 @@ function escapeHtml(value: string) {
     return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function previewHtml(asset: string, pass: string, image?: UnityLivePreview, keywords: readonly string[] = []) {
+function previewHtml(asset: string, pass: string, image?: UnityLivePreview, keywords: readonly string[] = [],
+    status = 'Shader source changed. Run Preview Shader Pass in Unity to refresh.') {
     return `<!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -26,26 +26,25 @@ function previewHtml(asset: string, pass: string, image?: UnityLivePreview, keyw
 <p>${escapeHtml([pass, ...keywords].join(' · '))}</p>
 ${image ? `<figure><img src="data:image/png;base64,${image.pngBase64}" width="${image.width}" height="${image.height}" alt="Rendered shader pass">
 <figcaption>${image.width} × ${image.height} pixels · White texture input</figcaption></figure>` :
-    '<p>Shader source changed. Run Preview Shader Pass in Unity to refresh.</p>'}
+    `<p>${escapeHtml(status)}</p>`}
 </main></body></html>`;
 }
 
-export function unityShaderPreview() {
-    let state: {panel: vscode.WebviewPanel; project: string; asset: string; pass: string} | undefined;
+export function unityShaderPreview(onClose: () => void) {
+    let state: {panel: vscode.WebviewPanel; asset: string; pass: string} | undefined;
     return {
-        show(project: string, asset: string, pass: string, image: UnityLivePreview, keywords: readonly string[] = []) {
+        get open() { return state !== undefined; },
+        show(asset: string, pass: string, image: UnityLivePreview, keywords: readonly string[] = [], reveal = true) {
+            if (!reveal && !state) return;
             const panel = state?.panel ?? vscode.window.createWebviewPanel('unityShaderAda.shaderPreview',
                 'Unity Shader Preview', {viewColumn: vscode.ViewColumn.Beside, preserveFocus: true});
-            if (!state) panel.onDidDispose(() => { state = undefined; });
-            state = {panel, project, asset, pass};
+            if (!state) panel.onDidDispose(() => { state = undefined; onClose(); });
+            state = {panel, asset, pass};
             panel.webview.html = previewHtml(asset, pass, image, keywords);
-            panel.reveal(undefined, true);
+            if (reveal) panel.reveal(undefined, true);
         },
-        invalidate(file: string) {
-            if (!state) return;
-            const relative = path.relative(state.project, file);
-            if (!path.isAbsolute(relative) && !relative.startsWith('..' + path.sep))
-                state.panel.webview.html = previewHtml(state.asset, state.pass);
+        invalidate(status?: string) {
+            if (state) state.panel.webview.html = previewHtml(state.asset, state.pass, undefined, [], status);
         },
         dispose() { state?.panel.dispose(); }
     };
