@@ -197,6 +197,7 @@ export function inlineHlslLocal(segment: Segment, binding: LocalBinding, sources
     const usesLineNumber = [segment, ...sources].some(source => /\b__LINE__\b/.test(withoutComments(source.text)));
     const newText = usesLineNumber ? (text.slice(from, to).match(/\r\n|\r|\n/g) ?? []).join('') : '';
     const removal = {start: offset + from, end: offset + to, newText};
+    const expression = usesLineNumber ? initializer.replace(/\r\n|\r|\n/g, ' ') : initializer;
     // Preserve assignment-time conversion, overload selection and precedence.
-    return {removal, replacements: binding.references, text: `((${type})(${initializer}))`};
+    return {removal, replacements: binding.references, text: `((${type})(${expression}))`};
 }
