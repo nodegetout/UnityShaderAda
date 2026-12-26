@@ -55,6 +55,7 @@ namespace Nodegetout.UnityShaderAda
             public string materialSha256;
             public MeshPreviewSelection mesh;
             public MeshPreviewCamera camera;
+            public string cameraId;
         }
 
         [Serializable]
@@ -78,6 +79,8 @@ namespace Nodegetout.UnityShaderAda
             public MeshPreviewSelection mesh;
             public MeshPreviewInfo[] meshes;
             public MeshPreviewCamera camera;
+            public string cameraId;
+            public ScenePreviewCamera[] cameras;
         }
 
         [Serializable]
@@ -187,6 +190,7 @@ namespace Nodegetout.UnityShaderAda
                         request.mesh.subMeshIndex = 0;
                 }
                 if (request.operation != "render" && request.operation != "renderMesh" && request.operation != "meshes" &&
+                    !IsSceneOperation(request.operation) &&
                     request.passIndex == int.MinValue)
                     request.passIndex = 0;
             }
@@ -207,7 +211,8 @@ namespace Nodegetout.UnityShaderAda
             }
             catch (Exception error)
             {
-                response.error = "Unity could not process the Shader request: " + error.Message;
+                response.error = "Unity could not process the " + (IsSceneOperation(request.operation) ? "Scene" : "Shader") +
+                    " request: " + error.Message;
             }
             PublishHeartbeat();
             Publish(Path.Combine(Responses, id + ".json"), response);
@@ -221,6 +226,11 @@ namespace Nodegetout.UnityShaderAda
 
         private static void Execute(Request request, Response response)
         {
+            if (IsSceneOperation(request.operation))
+            {
+                ExecuteScene(request, response);
+                return;
+            }
             if (!Validate(request, out var source, out var materialSource, out var meshSource))
             {
                 response.error = "Invalid operation, pass, keywords, SHA-256, or project-local Shader or Material path.";
@@ -370,6 +380,54 @@ namespace Nodegetout.UnityShaderAda
                     response.preview = null;
                 }
             }
+        }
+
+        private static bool IsSceneOperation(string operation) => operation == "sceneCameras" || operation == "renderScene";
+
+        private static void ExecuteScene(Request request, Response response)
+        {
+            var render = request.operation == "renderScene";
+            if (!IsProjectAssetPath(request.assetPath, ".unity") || !HashPattern.IsMatch(request.sourceSha256 ?? "") ||
+                request.passIndex != int.MinValue || request.keywords != null || request.materialAssetPath != null ||
+                request.materialSha256 != null || request.mesh != null || request.camera != null ||
+                (render ? !ScenePreviewRenderer.IsCameraId(request.cameraId) : request.cameraId != null))
+            {
+                response.error = "Invalid Scene path, SHA-256, or Camera ID.";
+                return;
+            }
+
+            var source = Path.Combine(Project, request.assetPath);
+            if (!MatchesSource(source, request.sourceSha256, ScenePreviewRenderer.MaxSceneBytes))
+            {
+                response.error = "The saved Scene is unavailable, changed, or exceeds the 64 MiB preview limit.";
+                return;
+            }
+            response.sourceSha256 = request.sourceSha256;
+            if (render)
+            {
+                Texture2D pixels = null;
+                try
+                {
+                    pixels = ScenePreviewRenderer.Render(request.assetPath, request.cameraId, PreviewSize);
+                    response.preview = EncodePreview(pixels);
+                    response.cameraId = request.cameraId;
+                }
+                finally
+                {
+                    if (pixels != null)
+                        UnityEngine.Object.DestroyImmediate(pixels);
+                }
+            }
+            else response.cameras = ScenePreviewRenderer.List(request.assetPath);
+
+            if (!MatchesSource(source, request.sourceSha256, ScenePreviewRenderer.MaxSceneBytes))
+            {
+                response.error = "The saved Scene changed during the request.";
+                response.preview = null;
+                response.cameras = null;
+                return;
+            }
+            response.ok = true;
         }
 
         private static void RenderMesh(Request request, Response response, Material material)
@@ -582,7 +640,7 @@ namespace Nodegetout.UnityShaderAda
             if ((request.operation != "inspect" && request.operation != "compile" &&
                  request.operation != "materials" && request.operation != "render" && !meshOperation) ||
                 (meshOperation ? request.passIndex != int.MinValue : request.passIndex < 0 || request.passIndex >= MaxPasses) ||
-                !IsProjectAssetPath(asset, ".shader"))
+                !IsProjectAssetPath(asset, ".shader") || request.cameraId != null)
                 return false;
 
             if (request.materialAssetPath != null || request.materialSha256 != null)
