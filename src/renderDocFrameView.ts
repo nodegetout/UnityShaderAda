@@ -304,7 +304,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         if (!selection || typeof selection !== 'object' || !('query' in selection) || !('drawsOnly' in selection) ||
             typeof selection.query !== 'string' || typeof selection.drawsOnly !== 'boolean') return;
         let filter: ReturnType<typeof renderDocActionFilter>;
-        const shaderQuery = 'shaderQuery' in selection ? selection.shaderQuery : '';
+        const shaderQuery = 'shaderQuery' in selection && selection.shaderQuery !== undefined ? selection.shaderQuery : '';
         if (typeof shaderQuery !== 'string') return;
         try { filter = renderDocActionFilter({query: selection.query, drawsOnly: selection.drawsOnly, shaderQuery}); }
         catch { return; }

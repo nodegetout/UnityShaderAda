@@ -229,10 +229,10 @@ class Replay:
             stage_names = self.executed_stages(native.flags, flags) if native is not None else ()
             if stage_names:
                 self.controller.SetFrameEvent(event_id, False)
-                state = self.controller.GetPipelineState()
                 fatal_status = self.controller.GetFatalErrorStatus()
                 if fatal_status != self.backend.ResultCode.Succeeded:
                     raise ReplayError('replay_device_lost', 'RenderDoc could not replay an event: ' + label(fatal_status))
+                state = self.controller.GetPipelineState()
                 self.action_shaders[event_id] = tuple(
                     (shader['resourceId'].casefold(), shader['name'].casefold(), shader['entryPoint'].casefold())
                     for shader in self.bound_shaders(state, stage_names))
