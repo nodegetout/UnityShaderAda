@@ -1,0 +1,7 @@
+# Unity Shader Ada mesh preview fixture.
+o Single
+v -1.00 -0.75 0.00
+v 1.00 -0.75 0.00
+v 0.00 1.00 0.00
+vn 0.00 0.00 1.00
+f 1//1 2//1 3//1
