@@ -36,6 +36,7 @@ export interface RenderDocActionPage {
 export interface RenderDocActionFilter {
     readonly query: string;
     readonly drawsOnly: boolean;
+    readonly shaderQuery: string;
 }
 
 export interface RenderDocFilteredActionPage extends RenderDocActionPage, RenderDocActionFilter {
@@ -45,6 +46,7 @@ export interface RenderDocFilteredActionPage extends RenderDocActionPage, Render
 interface PipelineStage {
     stage: ShaderStage;
     resourceId: string;
+    name: string;
     entryPoint: string;
 }
 
@@ -195,14 +197,22 @@ export class RenderDocActionPages {
     }
 }
 
-const filteredPageFields = ['query', 'drawsOnly', 'actions', 'total', 'matchCount', 'nextOffset'] as const;
+const filteredPageFields = ['query', 'drawsOnly', 'shaderQuery', 'actions', 'total', 'matchCount', 'nextOffset'] as const;
 
 export function renderDocActionFilter(filter: RenderDocActionFilter): RenderDocActionFilter {
     const query = string(filter.query, 'filter.query', 256, true);
+    const shaderQuery = string(filter.shaderQuery, 'filter.shaderQuery', 256, true);
     if (typeof filter.drawsOnly !== 'boolean') return invalid('filter.drawsOnly');
     // After control characters are excluded, Unicode White_Space matches Python's strip().
-    const trimmed = query.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
-    return Object.freeze({query: trimmed, drawsOnly: filter.drawsOnly});
+    const surround = /^\p{White_Space}+|\p{White_Space}+$/gu;
+    return Object.freeze({query: query.replace(surround, ''), shaderQuery: shaderQuery.replace(surround, ''),
+        drawsOnly: filter.drawsOnly});
+}
+
+export function readShaderIndexProgress(value: unknown, total: number, previous: number): number {
+    const data = object(value, 'shader index progress');
+    if (data.total !== total) return invalid('shader index total');
+    return integer(data.indexed, 'shader index cursor', Math.min(previous + 1, total), total);
 }
 
 export class RenderDocFilterPages {
@@ -224,7 +234,8 @@ export class RenderDocFilterPages {
         if (Object.getPrototypeOf(data) !== Object.prototype ||
             Object.keys(data).length !== filteredPageFields.length ||
             !filteredPageFields.every(field => Object.hasOwn(data, field))) return invalid('filtered action page');
-        if (data.query !== this.filter.query || data.drawsOnly !== this.filter.drawsOnly) return invalid('page filter');
+        if (data.query !== this.filter.query || data.drawsOnly !== this.filter.drawsOnly ||
+            data.shaderQuery !== this.filter.shaderQuery) return invalid('page filter');
         const total = integer(data.total, 'filtered page.total', 0, this.captureActionCount);
         const matchCount = integer(data.matchCount, 'filtered page.matchCount', total ? 1 : 0, total);
         if (this.accepted && (this.accepted.total !== total || this.accepted.matchCount !== matchCount))
@@ -273,6 +284,7 @@ export function readEventDetails(value: unknown, eventId: number): RenderDocEven
         if (activeStages.has(stage)) return invalid('duplicate pipeline stage');
         activeStages.add(stage);
         return {stage, resourceId: string(entry.resourceId, 'pipeline stage.resourceId', 256),
+            name: string(entry.name, 'pipeline stage.name', 256, true),
             entryPoint: string(entry.entryPoint, 'pipeline stage.entryPoint', 256, true)};
     });
     const textures = Array.from(array(data.textures, 'textures', maximumTextureCount), item => texture(item, activeStages));

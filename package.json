@@ -122,6 +122,10 @@
           "when": "view == unityShaderAda.renderDocEvents"
         },
         {
+          "command": "unityShaderAda.filterRenderDocShaders",
+          "when": "view == unityShaderAda.renderDocEvents"
+        },
+        {
           "command": "unityShaderAda.clearRenderDocEventFilter",
           "when": "view == unityShaderAda.renderDocEvents && unityShaderAda.renderDocEventFilterActive"
         },
@@ -158,6 +162,11 @@
       {
         "command": "unityShaderAda.toggleRenderDocDrawFilter",
         "title": "UnityShaderAda: Toggle RenderDoc Draw Calls Only",
+        "enablement": "unityShaderAda.renderDocCaptureOpen"
+      },
+      {
+        "command": "unityShaderAda.filterRenderDocShaders",
+        "title": "UnityShaderAda: Filter RenderDoc by Bound Shader",
         "enablement": "unityShaderAda.renderDocCaptureOpen"
       },
       {

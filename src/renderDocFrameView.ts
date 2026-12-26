@@ -3,7 +3,7 @@ import {access, realpath, stat} from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {RenderDocClient, RenderDocRemoteError} from './renderDocClient';
-import {readCapture, readEventDetails, readTexturePreview, renderDocPreviewMip, renderDocActionFilter, RenderDocAction,
+import {readCapture, readEventDetails, readShaderIndexProgress, readTexturePreview, renderDocPreviewMip, renderDocActionFilter, RenderDocAction,
     RenderDocActionPages, RenderDocCapture, RenderDocEventDetails, RenderDocFilterPages, RenderDocTexturePreview,
     RenderDocTextureSelection} from './renderDocFrame';
 import {renderDocTextureView} from './renderDocTextureView';
@@ -18,6 +18,7 @@ const detailViewId = 'unityShaderAda.renderDocEventDetails';
 const contextKey = 'unityShaderAda.renderDocCaptureOpen';
 const filterContextKey = 'unityShaderAda.renderDocEventFilterActive';
 const filterCommand = 'unityShaderAda.filterRenderDocEvents';
+const shaderFilterCommand = 'unityShaderAda.filterRenderDocShaders';
 const clearFilterCommand = 'unityShaderAda.clearRenderDocEventFilter';
 const drawsFilterCommand = 'unityShaderAda.toggleRenderDocDrawFilter';
 const inspectCommand = 'unityShaderAda.inspectRenderDocEvent';
@@ -68,6 +69,7 @@ interface CaptureSession {
     pages?: RenderDocActionPages;
     filter?: RenderDocFilterPages;
     filterRequest: number;
+    shaderIndexOffset: number;
     queue: Promise<unknown>;
     busy: boolean;
     selectedEvent?: number;
@@ -112,7 +114,8 @@ function actionNodes(pages: Pick<RenderDocActionPages, 'rows' | 'nextOffset'>) {
 
 function detailNodes(details: RenderDocEventDetails): FrameNode[] {
     const shaderStages = details.pipeline.stages.map(stage => ({id: 'stage:' + stage.stage,
-        label: stage.stage, description: stage.entryPoint, tooltip: stage.resourceId}));
+        label: stage.stage, description: [stage.name, stage.entryPoint].filter(Boolean).join(' · '),
+        tooltip: [stage.name, stage.entryPoint, stage.resourceId].filter(Boolean).join('\n')}));
     const textures = details.textures.map((texture, ordinal) => {
         const dimensions = `${texture.width} × ${texture.height}` + (texture.depth > 1 ? ` × ${texture.depth}` : '');
         const slot = texture.stage ? `${texture.stage} slot ${texture.slot}[${texture.arrayElement}]` : `Attachment ${texture.slot}`;
@@ -189,7 +192,8 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
 
     function failed(session: CaptureSession | undefined, error: unknown) {
         if (session && current !== session) return;
-        if (session && (!session.capture || !(error instanceof RenderDocRemoteError))) reset()?.client.dispose();
+        if (session && (!session.capture || !(error instanceof RenderDocRemoteError) || error.code === 'replay_device_lost'))
+            reset()?.client.dispose();
         const message = error instanceof Error ? error.message : String(error);
         void vscode.window.showWarningMessage('RenderDoc: ' + message);
     }
@@ -239,6 +243,46 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         return true;
     }
 
+    async function indexShaders(session: CaptureSession, total: number, requested: number) {
+        if (session.shaderIndexOffset === total) return true;
+        return vscode.window.withProgress({location: vscode.ProgressLocation.Notification,
+            title: 'Indexing bound RenderDoc shaders', cancellable: true}, async (progress, token) => {
+            const active = () => current === session && session.filterRequest === requested && !token.isCancellationRequested;
+            while (active() && session.shaderIndexOffset < total) {
+                const indexed = await queue(session, async () => {
+                    if (!active()) return;
+                    const previous = session.shaderIndexOffset;
+                    if (previous === total) return {indexed: total, increment: 0};
+                    const data = await session.client.request('indexActionShaders', {});
+                    const offset = readShaderIndexProgress(data, total, previous);
+                    session.shaderIndexOffset = offset;
+                    return {indexed: offset, increment: 100 * (offset - previous) / total};
+                });
+                if (!indexed) break;
+                progress.report({increment: indexed.increment, message: `${indexed.indexed} / ${total} events`});
+            }
+            return active() && session.shaderIndexOffset === total;
+        });
+    }
+
+    async function filterShaders(selection?: unknown) {
+        const session = current;
+        if (!session?.capture) return;
+        const shaderQuery = selection === undefined ? await vscode.window.showInputBox({
+            title: 'Filter RenderDoc by Bound Shader',
+            prompt: 'Enter a captured shader name, entry point, or exact resource ID',
+            value: session.filter?.filter.shaderQuery ?? '',
+            validateInput(value) {
+                try { renderDocActionFilter({query: '', drawsOnly: false, shaderQuery: value}); }
+                catch { return 'Enter up to 256 characters without control characters.'; }
+                return undefined;
+            }
+        }) : selection;
+        if (typeof shaderQuery !== 'string' || session !== current) return;
+        return filterEvents({query: session.filter?.filter.query ?? '',
+            drawsOnly: session.filter?.filter.drawsOnly ?? false, shaderQuery});
+    }
+
     async function filterEvents(selection?: unknown) {
         const session = current;
         if (!session?.capture) return;
@@ -248,26 +292,31 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
                 prompt: 'Search action names or enter an exact event ID',
                 value: session.filter?.filter.query ?? '',
                 validateInput(value) {
-                    try { renderDocActionFilter({query: value, drawsOnly: false}); }
+                    try { renderDocActionFilter({query: value, drawsOnly: false, shaderQuery: ''}); }
                     catch { return 'Enter up to 256 characters without control characters.'; }
                     return undefined;
                 }
             });
             if (query === undefined || session !== current) return;
-            selection = {query, drawsOnly: session.filter?.filter.drawsOnly ?? false};
+            selection = {query, drawsOnly: session.filter?.filter.drawsOnly ?? false,
+                shaderQuery: session.filter?.filter.shaderQuery ?? ''};
         }
         if (!selection || typeof selection !== 'object' || !('query' in selection) || !('drawsOnly' in selection) ||
             typeof selection.query !== 'string' || typeof selection.drawsOnly !== 'boolean') return;
         let filter: ReturnType<typeof renderDocActionFilter>;
-        try { filter = renderDocActionFilter({query: selection.query, drawsOnly: selection.drawsOnly}); }
+        const shaderQuery = 'shaderQuery' in selection ? selection.shaderQuery : '';
+        if (typeof shaderQuery !== 'string') return;
+        try { filter = renderDocActionFilter({query: selection.query, drawsOnly: selection.drawsOnly, shaderQuery}); }
         catch { return; }
-        if (!filter.query && !filter.drawsOnly) {
+        if (!filter.query && !filter.drawsOnly && !filter.shaderQuery) {
             clearFilter();
             return;
         }
         const requested = ++session.filterRequest;
         try {
-            const pages = new RenderDocFilterPages(session.capture.actionCount, filter);
+            const count = session.capture.actionCount;
+            if (filter.shaderQuery && !await indexShaders(session, count, requested)) return;
+            const pages = new RenderDocFilterPages(count, filter);
             return await queue(session, () => readFilteredPage(session, pages, requested));
         } catch (error) {
             if (session.filterRequest === requested) failed(session, error);
@@ -301,7 +350,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
                 if (token.isCancellationRequested || requested !== openRequest) return;
                 const client = new RenderDocClient(python, ['-B', script], {cwd: path.dirname(script), timeoutMs: 60_000});
                 const next: CaptureSession = {client, captureName: path.basename(file), queue: Promise.resolve(), busy: false,
-                    filterRequest: 0, textureRequest: 0, pixelRequest: 0, vertexRequest: 0};
+                    filterRequest: 0, shaderIndexOffset: 0, textureRequest: 0, pixelRequest: 0, vertexRequest: 0};
                 current = session = next;
                 const cancellation = new AbortController();
                 const listener = token.onCancellationRequested(() => cancellation.abort());
@@ -494,9 +543,11 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         vscode.commands.registerCommand('unityShaderAda.openRenderDocCapture', openCapture),
         vscode.commands.registerCommand('unityShaderAda.closeRenderDocCapture', closeCapture),
         vscode.commands.registerCommand(filterCommand, filterEvents),
+        vscode.commands.registerCommand(shaderFilterCommand, filterShaders),
         vscode.commands.registerCommand(clearFilterCommand, clearFilter),
         vscode.commands.registerCommand(drawsFilterCommand, () => filterEvents({
-            query: current?.filter?.filter.query ?? '', drawsOnly: !current?.filter?.filter.drawsOnly
+            query: current?.filter?.filter.query ?? '', drawsOnly: !current?.filter?.filter.drawsOnly,
+            shaderQuery: current?.filter?.filter.shaderQuery ?? ''
         })),
         vscode.commands.registerCommand(inspectCommand, inspectEvent),
         vscode.commands.registerCommand(textureCommand, previewTexture),

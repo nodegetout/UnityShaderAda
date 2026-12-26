@@ -7,6 +7,7 @@ import os
 import struct
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from pixel_values import read_pixel
@@ -17,6 +18,8 @@ MAX_LINE = 64 * 1024
 MAX_OUTPUT = 1024 * 1024
 MAX_ACTIONS = 100_000
 MAX_ACTION_QUERY = 256
+MAX_SHADER_REPLAYS_PER_BATCH = 8
+MAX_SHADER_ROWS_PER_BATCH = 1024
 MAX_TEXTURES = 512
 MAX_PNG_BYTES = 700 * 1024
 MAX_PREVIEW_DIMENSION = 1024
@@ -24,6 +27,8 @@ MAX_PREVIEW_PIXELS = 512 * 512
 UNSET = object()
 STAGES = ('Vertex', 'Hull', 'Domain', 'Geometry', 'Pixel', 'Compute', 'Task', 'Mesh',
           'RayGen', 'Intersection', 'AnyHit', 'ClosestHit', 'Miss', 'Callable')
+GRAPHICS_STAGES = ('Vertex', 'Hull', 'Domain', 'Geometry', 'Pixel')
+MESH_STAGES = ('Task', 'Mesh', 'Pixel')
 
 
 class ReplayError(Exception):
@@ -38,6 +43,13 @@ def label(value, limit=256):
 
 def enum_label(value):
     return label(getattr(value, 'name', value))
+
+
+def action_query(value):
+    if (not isinstance(value, str) or len(value) > MAX_ACTION_QUERY or
+            any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in value)):
+        raise ReplayError('invalid_request', 'Provide a query of at most 256 characters without controls.')
+    return value.strip()
 
 
 def integer(value, name, minimum, maximum):
@@ -75,6 +87,8 @@ class Replay:
     def clear_capture(self):
         self.actions = []
         self.filtered_actions = None
+        self.shader_index_offset = 0
+        self.action_shaders = {}
         self.native_actions = {}
         self.events = set()
         self.graphics_api = None
@@ -178,29 +192,83 @@ class Replay:
 
     def filter_actions(self, params):
         self.require_capture()
-        if params.keys() - {'query', 'drawsOnly', 'offset', 'limit'}:
+        if params.keys() - {'query', 'drawsOnly', 'shaderQuery', 'offset', 'limit'}:
             raise ReplayError('invalid_request', 'Unknown action filter parameter.')
-        query = params.get('query', '')
-        if (not isinstance(query, str) or len(query) > MAX_ACTION_QUERY or
-                any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in query)):
-            raise ReplayError('invalid_request', 'Provide an action query of at most 256 characters without controls.')
+        query = action_query(params.get('query', ''))
+        shader_query = action_query(params.get('shaderQuery', ''))
         draws_only = params.get('drawsOnly', False)
         if type(draws_only) is not bool:
             raise ReplayError('invalid_request', 'drawsOnly must be a boolean.')
         offset = integer(params.get('offset', 0), 'offset', 0, MAX_ACTIONS)
         limit = integer(params.get('limit', 100), 'limit', 1, 250)
-        query = query.strip()
-        key = (query.casefold(), draws_only)
+        if shader_query and self.shader_index_offset != len(self.actions):
+            raise ReplayError('index_incomplete', 'Finish indexing bound shaders before applying the filter.')
+        key = (query.casefold(), draws_only, shader_query.casefold())
         if self.filtered_actions is None or self.filtered_actions[0] != key:
             rows, count = self.match_actions(*key)
             self.filtered_actions = (key, rows, count)
         _, rows, count = self.filtered_actions
         end = min(offset + limit, len(rows))
-        return {'query': query, 'drawsOnly': draws_only, 'actions': rows[offset:end],
+        return {'query': query, 'drawsOnly': draws_only, 'shaderQuery': shader_query, 'actions': rows[offset:end],
                 'total': len(rows), 'matchCount': count, 'nextOffset': end if end < len(rows) else None}
 
-    def match_actions(self, query, draws_only):
-        if not query and not draws_only:
+    def index_action_shaders(self, params):
+        self.require_capture()
+        if params:
+            raise ReplayError('invalid_request', 'The shader index step takes no parameters.')
+        flags = getattr(self.backend, 'ActionFlags', None)
+        if flags is None or getattr(flags, 'Drawcall', None) is None or getattr(flags, 'Dispatch', None) is None:
+            raise ReplayError('unsupported_backend', 'RenderDoc 1.43 action flags are required to index shaders.')
+        action_count = len(self.actions)
+        end = min(self.shader_index_offset + MAX_SHADER_ROWS_PER_BATCH, action_count)
+        replayed = 0
+        deadline = time.monotonic() + 0.5
+        while self.shader_index_offset < end:
+            event_id = self.actions[self.shader_index_offset]['eventId']
+            native = self.native_actions.get(event_id)
+            stage_names = self.executed_stages(native.flags, flags) if native is not None else ()
+            if stage_names:
+                self.controller.SetFrameEvent(event_id, False)
+                state = self.controller.GetPipelineState()
+                fatal_status = self.controller.GetFatalErrorStatus()
+                if fatal_status != self.backend.ResultCode.Succeeded:
+                    raise ReplayError('replay_device_lost', 'RenderDoc could not replay an event: ' + label(fatal_status))
+                self.action_shaders[event_id] = tuple(
+                    (shader['resourceId'].casefold(), shader['name'].casefold(), shader['entryPoint'].casefold())
+                    for shader in self.bound_shaders(state, stage_names))
+                replayed += 1
+            self.shader_index_offset += 1
+            if replayed >= MAX_SHADER_REPLAYS_PER_BATCH or time.monotonic() >= deadline:
+                break
+        return {'indexed': self.shader_index_offset, 'total': action_count}
+
+    @staticmethod
+    def executed_stages(action_flags, flags):
+        if action_flags & getattr(flags, 'DispatchRay', 0):
+            return ()
+        if action_flags & getattr(flags, 'MeshDispatch', 0):
+            return MESH_STAGES
+        if action_flags & flags.Dispatch:
+            return ('Compute',)
+        if action_flags & flags.Drawcall:
+            return GRAPHICS_STAGES
+        return ()
+
+    def bound_shaders(self, state, stage_names):
+        null_id = self.backend.ResourceId.Null()
+        for stage_name in stage_names:
+            stage = getattr(self.backend.ShaderStage, stage_name, None)
+            if stage is None:
+                continue
+            shader = state.GetShader(stage)
+            if shader == null_id:
+                continue
+            resource = str(shader)
+            yield {'stage': stage_name, 'resourceId': resource, 'name': self.resources.get(resource, ''),
+                   'entryPoint': label(state.GetShaderEntryPoint(stage))}
+
+    def match_actions(self, query, draws_only, shader_query):
+        if not query and not draws_only and not shader_query:
             return self.actions, len(self.actions)
         drawcall = getattr(getattr(self.backend, 'ActionFlags', None), 'Drawcall', None)
         if draws_only and drawcall is None:
@@ -214,7 +282,10 @@ class Replay:
             native = self.native_actions.get(row['eventId'])
             draw_matches = not draws_only or (native is not None and native.flags & drawcall)
             query_matches = row['eventId'] == numeric if numeric is not None else query in row['name'].casefold()
-            if draw_matches and query_matches:
+            shader_matches = not shader_query or any(
+                shader_query == resource or shader_query in name or shader_query in entry_point
+                for resource, name, entry_point in self.action_shaders.get(row['eventId'], ()))
+            if draw_matches and query_matches and shader_matches:
                 count += 1
                 visible.add(index)
                 for ancestor in reversed(ancestors):
@@ -237,8 +308,7 @@ class Replay:
         state = self.controller.GetPipelineState()
         if not hasattr(state, 'GetAllUsedDescriptors'):
             raise ReplayError('unsupported_backend', 'RenderDoc 1.43 descriptor replay API is required.')
-        null_id = self.backend.ResourceId.Null()
-        stages = []
+        stages = list(self.bound_shaders(state, STAGES))
         textures = []
         truncated = False
 
@@ -261,15 +331,9 @@ class Replay:
                 'format': label(texture.format.Name())
             })
 
-        for stage_name in STAGES:
-            stage = getattr(self.backend.ShaderStage, stage_name, None)
-            if stage is None:
-                continue
-            shader = state.GetShader(stage)
-            if shader == null_id:
-                continue
-            stages.append({'stage': stage_name, 'resourceId': str(shader),
-                           'entryPoint': label(state.GetShaderEntryPoint(stage))})
+        for shader in stages:
+            stage_name = shader['stage']
+            stage = getattr(self.backend.ShaderStage, stage_name)
             for usage, descriptors in (('read-only', state.GetReadOnlyResources(stage, True)),
                                        ('read-write', state.GetReadWriteResources(stage, True))):
                 for used in descriptors:
@@ -371,6 +435,7 @@ def serve(stdin, output, replay):
     dispatch = {
         'open': lambda p: replay.open(p.get('path')),
         'actions': lambda p: replay.list_actions(p.get('offset', 0), p.get('limit', 100)),
+        'indexActionShaders': replay.index_action_shaders,
         'filterActions': replay.filter_actions,
         'inspect': lambda p: replay.inspect(p.get('eventId')),
         'texture': replay.texture,
