@@ -9,6 +9,19 @@ if (!executable || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version ?? '') ||
     throw new Error('Usage: node tests/unity-hlsl-return-members/run.cjs /path/to/Unity editorVersion [-noUpm]');
 }
 
+const selected = process.env.ADA_RETURN_MEMBERS_FIXTURE;
+const fixtureDirectory = selected ? resolve(selected) : join(__dirname, 'Assets');
+console.log((selected ? 'VS Code rename fixture: ' : 'Checked-in fixture: ') + fixtureDirectory);
+const fixtures = ['ReturnMembers.shader', 'ReturnPayload.hlsl'].map(file =>
+    readFileSync(join(fixtureDirectory, file)));
+if (selected) {
+    const [shader, include] = fixtures.map(contents => contents.toString('utf8'));
+    if (!/^\s*float4\s+renamedNestedTint\s*;/m.test(include) ||
+        !/BuildPayload\(2\.0\)\.inner\.renamedNestedTint\b/.test(shader)) {
+        throw new Error('Expected the renamedNestedTint declaration and consumer in the VS Code fixture.');
+    }
+}
+
 const temp = mkdtempSync(join(tmpdir(), 'ada-unity-hlsl-return-members-'));
 const project = join(temp, 'project');
 const assets = join(project, 'Assets');
@@ -20,9 +33,9 @@ try {
     mkdirSync(join(assets, 'Editor'), {recursive: true});
     writeFileSync(join(project, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
     writeFileSync(join(project, 'Packages', 'manifest.json'), '{"dependencies":{}}\n');
-    for (const fixture of ['ReturnMembers.shader', 'ReturnPayload.hlsl']) {
-        copyFileSync(join(__dirname, 'Assets', fixture), join(assets, fixture));
-    }
+    const [shader, include] = fixtures;
+    writeFileSync(join(assets, 'ReturnMembers.shader'), shader);
+    writeFileSync(join(assets, 'ReturnPayload.hlsl'), include);
     copyFileSync(join(__dirname, 'ReturnMembersSmoke.cs'), join(assets, 'Editor', 'ReturnMembersSmoke.cs'));
 
     const args = [
