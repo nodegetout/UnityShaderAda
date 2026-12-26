@@ -24,6 +24,27 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.6.0：Shader 重构、C# 调用和格式化
+
+- 在 Shader、命名 Pass、Fallback、UsePass 和可识别的 C# Shader.Find 字面量上，可查找引用和执行跨文件重命名。UsePass 中的 Pass 名保持大写。目标名称冲突或涉及只读依赖时，重命名会拒绝生成编辑。
+- 在 C# Shader.Find 的字符串参数内，可补全当前 Unity 工程的 Shader 名，并用 F12 跳到 Shader 声明。可直接使用 VS Code 内置 C# 语言模式。
+- VS Code 的 **Format Document** 和 **Format Selection** 可整理 ShaderLab/HLSL 的缩进，保留代码标记、行尾格式与多行注释内容。
+
+目前识别 C# 中静态字符串的 UnityEngine.Shader.Find 调用，以及带 UnityEngine 导入且没有检测到同名类型遮蔽的 Shader.Find。完整 C# 绑定、HLSL 符号级重构和更细的格式规则仍在对标计划中。
+
+```sh
+npm test
+node test/host/shader-find-run.cjs
+ADA_REFACTOR_TEST=1 node test/host/shader-find-run.cjs
+node test/host/format-run.cjs
+```
+
+使用本机 Unity 6.7 复现 VS Code 改名后实际导入并编译的结果：
+
+```sh
+ADA_REFACTOR_UNITY=/path/to/Unity node test/host/shader-find-run.cjs
+```
+
 ### 0.5.0：Compute、ShaderLab 名称与 Unity 编译诊断
 
 - 在 `.compute` 中补全 `#pragma kernel` 和函数名，F12 跳到内核函数，大纲显示内核声明，并在可静态确认时提示缺失函数。

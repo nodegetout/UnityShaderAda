@@ -36,3 +36,15 @@
 | Unity 编译日志 | Unity 7 Beta 的 Surface Shader 报错导入 VS Code Problems，定位到第 6 行；验证跨项目日志、路径越界、重复报告与清除功能。当前入口为用户选取日志，Live Testing 与持续同步待实现。 |
 
 其余矩阵条目继续验收，尤其是完整 HLSL 类型与作用域索引、引用和重命名、格式化、模板、Unity 材质和编译联动，以及 Windows 帧分析和源码调试。
+
+
+## 0.6.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| ShaderLab 名称引用与重命名 | 隔离宿主验证 Shader 声明、UsePass 前缀、Fallback 和 C# 字面量的引用合并。重命名保留 Pass 的 UsePass 大写形式。测试覆盖重名拒绝、未保存版本以及只读包缓存和路径边界。 |
+| Shader.Find 路径 | 无其他 Unity/C# 扩展的宿主通过 C# 字面量补全和 F12，涵盖 Shader 名、常规字面量和逐字字面量解析。编译时常量求值、符号绑定与动态字符串留待后续验收。 |
+| Unity 6.7 实机重构 | 由 VS Code 在临时工程生成并保存 Shader/Pass 重命名，Unity 6.7.1f1 随后用 Shader.Find 得到新 Shader，找不到旧名称，并同步编译 UsePass 导入的 DEPTHONLY。 |
+| 格式化 | 隔离 VS Code 测试文档、选区、CRLF、预处理缩进与 HLSL 制表符。用最小行首缩进编辑保持选区外代码。 |
+
+下一阶段继续完善 HLSL 语义作用域、重载与成员分析，并为跨语言重构补真实 C# 符号绑定。Live Testing、平台宏与 Windows 帧分析仍按矩阵验收。
