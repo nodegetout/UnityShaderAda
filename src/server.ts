@@ -4,9 +4,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
     Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity,
-    DocumentDiagnosticReportKind, CancellationToken
+    DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { invalidateShaderCatalog, LocatedShader, shaderCatalog } from './shaderCatalog';
+import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
 import { computeKernels, isKernelCompletion } from './computeKernels';
 import { visibleSourceSymbols } from './sourceSymbols';
 import { analyzeVariant } from './variantAnalysis';
@@ -40,13 +42,15 @@ function isCompute(doc: TextDocument) {
 const includes = /^\s*#\s*include(?:_with_pragmas)?\s*["<]([^">\r\n]+)[">]/gm;
 
 let workspaceRoots: string[] = [];
+let supportsWatchers = false;
 connection.onInitialize(params => {
+    supportsWatchers = params.capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
     const folders = params.workspaceFolders?.map(folder => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
     workspaceRoots = folders.filter(uri => uri.startsWith('file:')).map(uri => fileURLToPath(uri));
     return {
         capabilities: {
             textDocumentSync: TextDocumentSyncKind.Incremental,
-            definitionProvider: true, documentSymbolProvider: true, foldingRangeProvider: true,
+            definitionProvider: true, documentSymbolProvider: true, workspaceSymbolProvider: true, foldingRangeProvider: true,
             completionProvider: { triggerCharacters: ['"', '/', '\\'] }, hoverProvider: true,
             diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
         }
@@ -196,9 +200,60 @@ connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocati
     return true;
 });
 
+async function projectShaders(root: string, editorIncludes?: string) {
+    const open = documents.all().filter(doc => doc.uri.startsWith('file:') && isShaderLab(doc))
+        .map(doc => ({file: fileURLToPath(doc.uri), source: doc.getText()}));
+    return shaderCatalog(root, editorIncludes, open);
+}
+
+async function shaderDeclarationLocation(declaration: LocatedShader) {
+    const file = await loadDocument(declaration.file);
+    return file && at(file, declaration.start, declaration.end - declaration.start);
+}
+
+connection.onDidChangeWatchedFiles(invalidateShaderCatalog);
+connection.onInitialized(async () => {
+    if (supportsWatchers) {
+        await connection.client.register(DidChangeWatchedFilesNotification.type, {
+            watchers: [{globPattern: '**/*.shader'}, {globPattern: '**/Packages/{manifest,packages-lock}.json'}]
+        });
+    }
+});
+connection.onWorkspaceSymbol(async ({query}, token) => {
+    const results = [];
+    const filter = query.toLowerCase();
+    for (const root of workspaceRoots) {
+        if (token.isCancellationRequested) break;
+        const version = await readEditorVersion(root).catch(() => undefined);
+        if (!version) continue;
+        const includesRoot = process.platform === 'darwin' ? await macEditorIncludes(version)
+            : process.platform === 'win32' ? await windowsEditorIncludes(version) : undefined;
+        for (const declaration of await projectShaders(root, includesRoot)) {
+            if (token.isCancellationRequested || results.length >= 400) return results;
+            if (!declaration.name.toLowerCase().includes(filter)) continue;
+            const location = await shaderDeclarationLocation(declaration);
+            if (location) results.push({name: declaration.name,
+                kind: declaration.kind === 'pass' ? SymbolKind.Method : SymbolKind.Namespace, location});
+        }
+    }
+    return results;
+});
+
 async function target(doc: TextDocument, offset: number, token: CancellationToken) {
     const source = doc.getText();
     const isShader = isShaderLab(doc);
+    if (isShader) {
+        const reference = shaderReferences(source).references.find(reference => offset >= reference.start && offset <= reference.end);
+        if (reference) {
+            const env = await environment(doc);
+            const declarations = await projectShaders(env.root, env.editorIncludes);
+            if (token.isCancellationRequested) return;
+            const kind = reference.kind === 'fallback' ? 'shader' : 'pass';
+            const matches = declarations.filter(declaration => declaration.kind === kind && declaration.name === reference.name);
+            const locations = await Promise.all(matches.map(shaderDeclarationLocation));
+            return locations.filter(location => location !== undefined);
+        }
+    }
     const evaluated = await preview(doc, offset, token);
     const view = evaluated?.analysis.active;
     if (view?.inactive.some(range => offset >= range.start && offset < range.end)) return;
@@ -292,7 +347,8 @@ connection.onHover(async (request, token) => {
             return {contents: {kind: 'plaintext', value: 'Unity ' + env.version + '\n' + pipeline}};
         }
     }
-    const result = await target(doc, doc.offsetAt(request.position), token);
+    const targetLocation = await target(doc, doc.offsetAt(request.position), token);
+    const result = Array.isArray(targetLocation) ? targetLocation[0] : targetLocation;
     if (!result) return;
     const file = await loadDocument(fileURLToPath(result.uri));
     if (!file) return;
@@ -322,6 +378,18 @@ connection.onCompletion(async (request, token) => {
     if (!doc) return [];
     const offset = doc.offsetAt(request.position);
     const source = doc.getText();
+    const reference = isShaderLab(doc) ? shaderReferenceCompletion(source, offset) : undefined;
+    if (reference) {
+        const env = await environment(doc);
+        const declarations = await projectShaders(env.root, env.editorIncludes);
+        if (token.isCancellationRequested) return [];
+        const kind = reference.kind === 'fallback' ? 'shader' : 'pass';
+        const prefix = reference.prefix.toLowerCase();
+        const names = new Set(declarations.filter(item => item.kind === kind &&
+            item.name.toLowerCase().startsWith(prefix)).map(item => item.name));
+        const range = Range.create(doc.positionAt(reference.start), doc.positionAt(reference.end));
+        return [...names].map(name => ({label: name, kind: CompletionItemKind.Reference, textEdit: {range, newText: name}}));
+    }
     const evaluated = await preview(doc, offset, token);
     const view = evaluated?.analysis.active;
     if (view?.inactive.some(range => offset >= range.start && offset < range.end)) return [];
