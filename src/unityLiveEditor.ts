@@ -97,8 +97,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         const root = (displayed || inFlight) && await unityProjectForUri(uri);
         const change = {filePath: uri.fsPath, projectRoot: root};
         if (displayed && displayed === recipe && revision === previewRevision && shouldRefreshLivePreview(displayed, change)) {
-            preview.invalidate(autoRefreshEnabled(displayed) && !isShaderSource ? 'The preview material changed.' :
-                autoRefreshEnabled(displayed) ? 'Save the changed shader source to refresh the preview.' : undefined);
+            const status = isShaderSource ? 'Save the changed shader source to refresh the preview.' : 'The preview material changed.';
+            preview.invalidate(autoRefreshEnabled(displayed) ? status : undefined);
         }
         if (inFlight && inFlight === rendering && shouldRefreshLivePreview(inFlight, change)) clear();
         if (isShaderSource && !inFlight && !rendering && request === active && folder && folder === projectFolder) {
@@ -133,11 +133,13 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         materialWatcher = undefined;
         watchedMaterial = filename;
         if (!filename) return;
-        const pattern = new vscode.RelativePattern(vscode.Uri.file(path.dirname(filename)), path.basename(filename));
+        const pattern = new vscode.RelativePattern(vscode.Uri.file(path.dirname(filename)), '*');
         const watcher = materialWatcher = vscode.workspace.createFileSystemWatcher(pattern);
         const update = (uri: vscode.Uri) => {
-            if (watcher !== materialWatcher) return;
-            void changed(uri).then(() => watcher === materialWatcher && saved(uri)).catch(reportEventError);
+            if (watcher !== materialWatcher || path.relative(filename, uri.fsPath) !== '') return;
+            void changed(uri).then(() => {
+                if (watcher === materialWatcher) return saved(uri);
+            }).catch(reportEventError);
         };
         watcher.onDidChange(update);
         watcher.onDidCreate(update);
