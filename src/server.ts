@@ -9,6 +9,7 @@ import {
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { compatibilityIssues } from './compatibility';
 import { readEditorVersion } from './editor';
+import { completeInclude } from './includeCompletion';
 import { resolveInclude } from './includes';
 import { regions, visibleSegments, functionOffset, withoutComments, Segment } from './shader';
 
@@ -20,7 +21,7 @@ connection.onInitialize(() => ({
     capabilities: {
         textDocumentSync: TextDocumentSyncKind.Incremental,
         definitionProvider: true, documentSymbolProvider: true, foldingRangeProvider: true,
-        completionProvider: {}, hoverProvider: true,
+        completionProvider: { triggerCharacters: ['"', '/', '\\'] }, hoverProvider: true,
         diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
     }
 }));
@@ -138,10 +139,37 @@ connection.onFoldingRanges(request => {
         startLine: doc.positionAt(block.start).line, endLine: doc.positionAt(block.end).line
     })).filter(range => range.endLine > range.startLine);
 });
-connection.onCompletion(request => {
+connection.onCompletion(async request => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return [];
-    const embedded = visibleSegments(doc.getText(), doc.offsetAt(request.position), doc.languageId === 'shaderlab');
+    const offset = doc.offsetAt(request.position);
+    const source = doc.getText();
+    const embedded = visibleSegments(source, Math.min(offset, source.length - 1), doc.languageId === 'shaderlab');
+    const active = embedded[0];
+    if (active && doc.uri.startsWith('file:')) {
+        const lineStart = doc.offsetAt({ line: request.position.line, character: 0 });
+        const leading = active.text.slice(Math.max(lineStart - active.offset, 0), offset - active.offset);
+        const include = /^[ \t]*#[ \t]*include(?:_with_pragmas)?[ \t]*"[^"\r\n]*$/.exec(leading);
+        if (include) {
+            const openingQuote = leading.indexOf('"');
+            const prefix = source.slice(Math.max(lineStart, active.offset) + openingQuote + 1, offset);
+            const start = offset - prefix.length + Math.max(prefix.lastIndexOf('/'), prefix.lastIndexOf('\\')) + 1;
+            const remaining = /^[^"\\/\r\n]*/.exec(source.slice(offset))?.[0] ?? '';
+            const end = offset + remaining.length;
+            const env = await environment(doc);
+            const candidates = await completeInclude(prefix, fileURLToPath(doc.uri), env.root, env.editorIncludes);
+            return candidates.map(label => {
+                const directory = label.endsWith('/');
+                const existingSeparator = directory && /[\\/]/.test(source.charAt(end));
+                return {
+                    label, kind: directory ? CompletionItemKind.Folder : CompletionItemKind.File,
+                    textEdit: { range: Range.create(doc.positionAt(start), doc.positionAt(end + Number(existingSeparator))),
+                        newText: label },
+                    ...(directory ? { command: { title: 'Complete include path', command: 'editor.action.triggerSuggest' } } : {})
+                };
+            });
+        }
+    }
     const words = embedded.length ? ['float', 'float2', 'float3', 'float4', 'half', 'SV_POSITION', 'SV_Target']
         : ['Shader', 'SubShader', 'Properties', 'Pass', 'Tags', 'HLSLPROGRAM', 'HLSLINCLUDE'];
     return words.map(label => ({ label, kind: CompletionItemKind.Keyword }));
