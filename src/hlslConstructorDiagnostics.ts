@@ -176,7 +176,7 @@ export function hlslConstructorIssues(program: readonly Segment[], active: HlslM
         if (!arguments_.every((argument): argument is NumericValue => Boolean(argument && !argument.rank))) return;
         const count = arguments_.reduce((sum, argument) => sum + components(argument.shape), 0);
         const expected = components(shape);
-        if (arguments_.length && count !== expected) {
+        if (count !== expected) {
             issues.push({start: call.start, end: call.end,
                 message: `${call.type} needs ${expected} components but received ${count}.`});
             return;
