@@ -65,6 +65,15 @@ namespace Nodegetout.UnityShaderAda
             public string[] keywords;
             public Diagnostic[] diagnostics;
             public SelectedMaterial[] materials;
+            public Preview preview;
+        }
+
+        [Serializable]
+        private sealed class Preview
+        {
+            public int width;
+            public int height;
+            public string pngBase64;
         }
 
         [Serializable]
@@ -145,7 +154,10 @@ namespace Nodegetout.UnityShaderAda
                 if (age.TotalSeconds > 120 || age.TotalSeconds < -5)
                     return;
                 var json = Utf8.GetString(ReadBounded(file, RequestBytes));
-                request = JsonUtility.FromJson<Request>(json);
+                request = new Request { passIndex = int.MinValue };
+                JsonUtility.FromJsonOverwrite(json, request);
+                if (request.operation != "render" && request.passIndex == int.MinValue)
+                    request.passIndex = 0;
             }
             catch (ArgumentException) { return; }
             catch (IOException) { return; }
@@ -238,9 +250,14 @@ namespace Nodegetout.UnityShaderAda
                 ShaderUtil.CompilePass(material, request.passIndex, true);
                 response.diagnostics = Messages(shader, request.assetPath);
                 response.compiled = ShaderUtil.IsPassCompiled(material, request.passIndex) && !ShaderUtil.ShaderHasError(shader);
-                response.ok = response.compiled;
                 if (!response.compiled)
+                {
                     response.error = "Unity did not compile the requested Shader pass.";
+                    return;
+                }
+                if (request.operation == "render")
+                    response.preview = RenderPreview(material, request.passIndex);
+                response.ok = true;
             }
             finally
             {
@@ -251,7 +268,49 @@ namespace Nodegetout.UnityShaderAda
                     response.compiled = false;
                     response.error = "The Shader source changed during the request.";
                     response.diagnostics = null;
+                    response.preview = null;
                 }
+            }
+        }
+
+        private static Preview RenderPreview(Material material, int passIndex)
+        {
+            const int size = 128;
+            const int maxPngBytes = 128 * 1024;
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null ||
+                !SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGB32))
+                throw new InvalidOperationException("Shader previews require a graphics device with an ARGB32 render target.");
+
+            var previousTarget = RenderTexture.active;
+            var previousSrgb = GL.sRGBWrite;
+            RenderTexture target = null;
+            Texture2D pixels = null;
+            try
+            {
+                target = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                if (!target.IsCreated() && !target.Create())
+                    throw new InvalidOperationException("Unity could not create the preview render target.");
+                RenderTexture.active = target;
+                GL.sRGBWrite = QualitySettings.activeColorSpace == ColorSpace.Linear;
+                GL.Clear(false, true, Color.clear);
+                Graphics.Blit(Texture2D.whiteTexture, target, material, passIndex);
+
+                RenderTexture.active = target;
+                pixels = new Texture2D(size, size, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
+                pixels.ReadPixels(new Rect(0, 0, size, size), 0, 0, false);
+                var png = pixels.EncodeToPNG();
+                if (png == null || png.Length == 0 || png.Length > maxPngBytes)
+                    throw new InvalidOperationException("Unity could not encode the preview within its size limit.");
+                return new Preview { width = size, height = size, pngBase64 = Convert.ToBase64String(png) };
+            }
+            finally
+            {
+                GL.sRGBWrite = previousSrgb;
+                RenderTexture.active = previousTarget;
+                if (pixels != null)
+                    UnityEngine.Object.DestroyImmediate(pixels);
+                if (target != null)
+                    RenderTexture.ReleaseTemporary(target);
             }
         }
 
@@ -350,7 +409,8 @@ namespace Nodegetout.UnityShaderAda
         {
             source = null;
             var asset = request.assetPath;
-            if ((request.operation != "inspect" && request.operation != "compile" && request.operation != "materials") ||
+            if ((request.operation != "inspect" && request.operation != "compile" &&
+                 request.operation != "materials" && request.operation != "render") ||
                 request.passIndex < 0 || request.passIndex >= MaxPasses ||
                 asset == null || asset.Length > 1024 || !asset.StartsWith("Assets/", StringComparison.Ordinal) ||
                 !asset.EndsWith(".shader", StringComparison.OrdinalIgnoreCase) ||
@@ -362,7 +422,7 @@ namespace Nodegetout.UnityShaderAda
                     return false;
 
             var hash = request.sourceSha256 ?? "";
-            if ((request.operation == "compile" || hash.Length > 0) && !HashPattern.IsMatch(hash))
+            if ((request.operation == "compile" || request.operation == "render" || hash.Length > 0) && !HashPattern.IsMatch(hash))
                 return false;
             if (request.keywords != null)
             {
