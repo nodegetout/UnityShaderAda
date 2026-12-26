@@ -99,3 +99,11 @@
 | Unity 实时 Pass 预览 | Unity 6.7.1f1、7.0.0b2 的 Metal 后端分别与隔离 VS Code 验证屏幕空间 Pass 的 128 × 128 PNG 回传。同一个预览面板展示蓝色基线和启用 `PREVIEW_RED` 后的红色结果，两个中心像素均由 Unity 真机渲染。测试还覆盖错误定位、无效 Pass、未保存源码和哈希变化。场景光照、网格、材质输入、自动刷新及其他图形后端的预览待验收。 |
 
 [实时渲染联测步骤](../tests/unity-live-render/README.md)
+
+## 0.13.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| ShaderLab 快速文档与参数 | VS Code 验证结构、属性类型和常见渲染状态的 Unity 参考链接，区分 Stencil 内 `Pass` 与 Pass 块。混合、裁剪、深度和模板测试状态随参数位置提供候选。VS Code 接受 `SrcAlpha` 后保留同一行的 `Zero` 和注释，Unity 6.7.1f1 Metal 编译该文件并分别读回蓝、红变体像素。HLSL 内置函数文档、完整 ShaderLab 命令目录和更多管线上下文待验收。 |
+
+[ShaderLab 快速文档与补全复现步骤](../tests/unity-shaderlab-insight/README.md)

@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.13.0 ShaderLab 快速文档与参数补全
+
+在 ShaderLab 的结构命令、渲染状态或属性类型上悬停，可查看语法与 Unity 官方文档。输入 `Blend`、`BlendOp`、`ColorMask`、裁剪、深度或 Stencil 命令的参数时，VS Code 提供当前参数位置的候选值。接受补全只替换当前操作数。
+
+[参数补全实机测试](tests/unity-shaderlab-insight/README.md)
+
 ### 0.12.0 Unity Shader Pass 预览
 
 在已保存的 `.shader` 文件中运行 **UnityShaderAda: Preview Shader Pass in Unity** 并选择 Pass。Unity 用当前图形后端渲染一个 128 × 128 离屏图像，VS Code 在侧边显示结果。预览沿用相同命名 Pass 的显式变体选择，编译错误定位到 Problems。修改该工程的已打开 Shader 或 include 后，可重新运行命令刷新图像。
