@@ -1,4 +1,6 @@
 import {cleanHlsl, hlslTokens, makeHlslSignature, type HlslSignature} from './hlslSignatures';
+import {inCommentOrString} from './shaderCompletion';
+import {withoutComments} from './shader';
 
 const learn = 'https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-';
 type IntrinsicSignature = readonly [returnType: string, ...parameters: string[]];
@@ -127,4 +129,62 @@ export function hlslBuiltinAt(source: string, offset: number): (HlslBuiltinRefer
             ? hlslIntrinsic(name)
             : undefined;
     if (reference) return {...reference, start, end: start + name.length};
+}
+
+
+export interface HlslBuiltinCompletion {
+    label: string;
+    kind: HlslBuiltinReference['kind'];
+    summary: string;
+    detail: string;
+    insertText: string;
+    snippet: boolean;
+    start: number;
+    end: number;
+}
+
+const semanticChoices = Object.values(semantics).flatMap(([name, , , indices]) => {
+    const count = indices === 'target' || name === 'TEXCOORD' ? 8 : name === 'COLOR' ? 2 : indices ? 1 : 0;
+    return [name, ...Array.from({length: count}, (_, index) => name + index)];
+});
+
+export function hlslBuiltinCompletions(source: string, offset: number): HlslBuiltinCompletion[] {
+    if (!Number.isInteger(offset) || offset < 0 || offset > source.length) return [];
+    const logicalPrefix = source.slice(0, offset).replace(/\\\r?\n/g, '');
+    if (inCommentOrString(logicalPrefix)) return [];
+    const logicalLine = withoutComments(logicalPrefix).split('\n').at(-1)!;
+    if (/^[ \t]*#/.test(logicalLine)) return [];
+
+    const prefix = /[A-Za-z_0-9]*$/.exec(source.slice(0, offset))![0];
+    const start = offset - prefix.length;
+    const end = offset + /^[A-Za-z_0-9]*/.exec(source.slice(offset))![0].length;
+    const tokens = hlslTokens(cleanHlsl(source));
+    const next = tokens.findIndex(token => token.index >= start);
+    const slot = next < 0 ? tokens.length : next;
+    const preceding = tokens[slot - 1]?.[0];
+    if (preceding && ['.', '::', '->'].includes(preceding)) return [];
+
+    if (semanticSlot(tokens, slot)) {
+        return semanticChoices
+            .filter(name => name.toLowerCase().startsWith(prefix.toLowerCase()))
+            .map(name => {
+                const reference = hlslSemantic(name)!;
+                return {label: reference.name, kind: 'semantic', summary: reference.summary, detail: reference.syntax,
+                    insertText: reference.name, snippet: false, start, end};
+            });
+    }
+
+    const nextToken = tokens[slot]?.index < end ? tokens[slot + 1] : tokens[slot];
+    const hasArguments = nextToken?.[0] === '(';
+    return Object.keys(intrinsics).filter(name => name.startsWith(prefix)).map(name => {
+        const reference = hlslIntrinsic(name)!;
+        const signature = reference.signatures[0];
+        const placeholders = signature.parameters.map(([from, to], index) => {
+            const parameter = /[A-Za-z_]\w*$/.exec(signature.label.slice(from, to))![0];
+            return '$' + '{' + (index + 1) + ':' + parameter + '}';
+        });
+        return {label: name, kind: 'intrinsic', summary: reference.summary, detail: signature.label,
+            insertText: hasArguments ? name : name + '(' + placeholders.join(', ') + ')',
+            snippet: !hasArguments, start, end};
+    });
 }
