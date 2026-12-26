@@ -53,7 +53,8 @@ function includeNames(source: string): string[] {
 export async function findPassContexts(target: string, shaders: readonly string[],
     read: (file: string) => Promise<string | undefined>,
     resolve: (from: string, specifier: string) => Promise<string | undefined>,
-    cancelled: () => boolean = () => false): Promise<ShaderPassContext[]> {
+    cancelled: () => boolean = () => false,
+    programs: (file: string, source: string) => ShaderPassContext[] = shaderPasses): Promise<ShaderPassContext[]> {
     target = path.normalize(target);
     const sources = new Map<string, string | undefined>();
     const resolved = new Map<string, string | undefined>();
@@ -91,7 +92,7 @@ export async function findPassContexts(target: string, shaders: readonly string[
         if (cancelled()) return [];
         const source = await load(file);
         if (source === undefined) continue;
-        for (const context of shaderPasses(file, source)) {
+        for (const context of programs(file, source)) {
             if (cancelled()) return [];
             const names = context.segments.flatMap(segment => includeNames(segment.text));
             if (await reaches(file, names, new Set([file]))) contexts.push(context);

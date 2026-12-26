@@ -33,6 +33,13 @@ function write(name, content) {
 
 try {
     write('Assets/Math.hlsl', 'float4 ApplyTransform(float4 p) { return p; }\n');
+    if (env.ADA_HLSL_LOCAL_TEST) {
+        for (const name of ['HlslLocalRename.shader', 'Shared.hlsl']) {
+            write('Assets/' + name, fs.readFileSync(path.join(root, 'tests/unity-hlsl-local-rename/Assets', name), 'utf8'));
+        }
+        write('Assets/ExtraConsumer.compute', '#pragma kernel Test RENAMED_BY_COMPUTE=1\n#include "Shared.hlsl"\n');
+        write('Assets/Ambiguous.hlsl', 'float Conditional(float value) {\n#if FEATURE\nreturn value;\n#else\nreturn value + 1;\n#endif\n}\n');
+    }
     if (env.ADA_COLOR_TEST) {
         write('Assets/PropertyColors.shader', [
             'Shader "Fixtures/PropertyColors" {',
@@ -180,6 +187,7 @@ try {
         [env.ADA_COMPUTE_TEST, 'compute.cjs'],
         [env.ADA_SHADER_NAMES_TEST, 'shader-names.cjs'],
         [env.ADA_SIGNATURE_TEST, 'signatures.cjs'],
+        [env.ADA_HLSL_LOCAL_TEST, 'hlsl-local-rename.cjs'],
         [env.ADA_COLOR_TEST, 'property-colors.cjs'],
         [env.ADA_TEMPLATE_TEST, 'templates.cjs']
     ];
