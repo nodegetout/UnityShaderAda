@@ -1,0 +1,236 @@
+import { cleanHlsl, hlslTokens } from './hlslSignatures';
+import { Segment, withoutComments } from './shader';
+
+interface OffsetRange { start: number; end: number }
+
+interface Occurrence extends OffsetRange {
+    name: string;
+    conditional: boolean;
+}
+
+export interface HlslParameter {
+    type: string;
+    qualifier?: 'in' | 'out' | 'inout';
+    hasDefault: boolean;
+}
+
+export interface HlslFunctionDeclaration extends Occurrence {
+    parameters: HlslParameter[];
+    prototype: boolean;
+    qualified: boolean;
+}
+
+export interface HlslFunctionCall extends Occurrence {
+    arguments: (OffsetRange & {type?: string})[];
+    qualified: boolean;
+}
+
+export interface HlslEntryReference extends Occurrence {
+    stage: 'vertex' | 'fragment' | 'surface' | 'kernel';
+}
+
+export interface HlslFunctionBindings {
+    declarations: HlslFunctionDeclaration[];
+    calls: HlslFunctionCall[];
+    entries: HlslEntryReference[];
+    macroNames: string[];
+    uncertainNames: string[];
+    balanced: boolean;
+}
+
+const identifier = /^[A-Za-z_]\w*$/;
+const nonFunctions = /^(?:if|for|while|switch|return|sizeof|register|packoffset|defined)$/;
+const controls = /\b(?:return|discard|if|while|for|do|else|case|switch|namespace|struct|class)\b/;
+const qualifiedBy = ['.', '->', '::'];
+const scalar = '(?:bool|int|uint|half|float|double|fixed|min16float|min10float|min16int|min12int|min16uint)';
+const explicitType = new RegExp('^' + scalar + '(?:[1-4](?:x[1-4])?)?$');
+const templateType = /^(?:vector|matrix|\w*Buffer|(?:RW)?Texture\w*|(?:Input|Output)Patch|(?:Point|Line|Triangle)Stream)$/;
+
+function directives(segment: Segment) {
+    const source = withoutComments(segment.text);
+    const entries: HlslEntryReference[] = [];
+    const macroNames = new Set<string>();
+    const uncertainNames = new Set<string>();
+    const ranges: OffsetRange[] = [];
+    const lines = [...source.matchAll(/^[ \t]*#[ \t]*([A-Za-z_]\w*)\b(?:\\\r?\n|[^\r\n])*/gm)];
+    const [first, second] = lines;
+    const last = lines.at(-1);
+    const guardName = /^[ \t]*#[ \t]*ifndef[ \t]+([A-Za-z_]\w*)[ \t]*$/.exec(first?.[0] ?? '')?.[1];
+    const defName = /^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)(?:[ \t]+1)?[ \t]*$/.exec(second?.[0] ?? '')?.[1];
+    let guard = Boolean(guardName && guardName === defName && last?.[1] === 'endif' &&
+        !source.slice(0, first.index!).trim() && !source.slice(first.index! + first[0].length, second.index!).trim() &&
+        !source.slice(last.index! + last[0].length).trim());
+    if (guard) {
+        // Only a true file wrapper is transparent: no alternate branch and no early close.
+        let nesting = 0;
+        for (const directive of lines.slice(0, -1)) {
+            const command = directive[1];
+            if (/^(?:if|ifdef|ifndef)$/.test(command)) nesting++;
+            else if (command === 'endif' && --nesting === 0) guard = false;
+            else if (nesting === 1 && /^(?:elif|else)$/.test(command)) guard = false;
+        }
+    }
+    let depth = 0;
+    let complete = true;
+    for (const line of lines) {
+        if (guard && (line === first || line === last)) continue;
+        const command = line[1];
+        const raw = line[0];
+        const start = segment.offset + line.index!;
+        if (/^(?:if|ifdef|ifndef)$/.test(command)) {
+            if (!depth) ranges.push({start, end: Infinity});
+            depth++;
+        } else if (command === 'endif') {
+            if (!depth) complete = false;
+            else if (--depth === 0) ranges.at(-1)!.end = start;
+        } else if (!depth && /^(?:else|elif)$/.test(command)) {
+            complete = false;
+        }
+        if (command === 'pragma') {
+            const entry = /^[ \t]*#[ \t]*pragma[ \t]+(vertex|fragment|surface|kernel)[ \t]+([A-Za-z_]\w*)\b/.exec(raw);
+            if (entry) {
+                const offset = start + entry[0].length - entry[2].length;
+                entries.push({name: entry[2], start: offset, end: offset + entry[2].length,
+                    stage: entry[1] as HlslEntryReference['stage'], conditional: depth > 0});
+                continue;
+            }
+        }
+        if (command === 'define' || command === 'undef') {
+            const name = /^[ \t]*#[ \t]*(?:define|undef)[ \t]+([A-Za-z_]\w*)/.exec(raw)?.[1];
+            if (name) macroNames.add(name);
+        }
+        if (!/^include(?:_with_pragmas)?$/.test(command)) {
+            for (const name of raw.match(/[A-Za-z_]\w*/g) ?? []) uncertainNames.add(name);
+        }
+    }
+    return {entries, macroNames, uncertainNames, ranges, balanced: complete && depth === 0};
+}
+
+function parameter(text: string): HlslParameter | undefined {
+    const head = text.split('=', 1)[0].split(/(?<!:):(?!:)/, 1)[0].trim();
+    const split = /^(.*?)[ \t\r\n]+([A-Za-z_]\w*)[ \t\r\n]*((?:\[[^\]]*\][ \t\r\n]*)*)$/.exec(head);
+    if (!split) return;
+    const markers = /^(?:(?:inout|in|out|const|uniform|precise|volatile|linear|centroid|nointerpolation|noperspective|sample|row_major|column_major)\s+)*/;
+    const prefix = markers.exec(split[1])![0];
+    const qualifier = /\b(inout|in|out)\b/.exec(prefix)?.[1] as HlslParameter['qualifier'];
+    const type = (split[1].slice(prefix.length) + split[3]).replace(/\s+/g, '');
+    if (!/^[A-Za-z_]\w*(?:::\w+)*(?:<[^;{}()]+>)?(?:\[[^\]]*\])*$/.test(type)) return;
+    return {type, qualifier, hasDefault: text.includes('=')};
+}
+
+function scalarLiteral(text: string): string | undefined {
+    text = text.trim();
+    if (/^(?:true|false)$/.test(text)) return 'bool';
+    if (/^[+-]?(?:(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|\d+[eE][+-]?\d+)[fFhHlL]?$/.test(text)) {
+        return /[hH]$/.test(text) ? 'half' : /[lL]$/.test(text) ? 'double' : 'float';
+    }
+    const integer = /^([+-]?)([1-9]\d*|0)([uU]?)$/.exec(text);
+    if (!integer) return;
+    const value = Number(integer[1] + integer[2]);
+    if (integer[3]) return value >= 0 && value <= 0xffffffff ? 'uint' : undefined;
+    return value >= -0x80000000 && value <= 0x7fffffff ? 'int' : undefined;
+}
+
+export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings {
+    const parsed = directives(segment);
+    const source = cleanHlsl(segment.text, true);
+    const tokens = hlslTokens(source);
+    const word = (index: number) => tokens[index]?.[0] ?? '';
+    const close = new Map<number, number>();
+    const delimiters: {index: number; expected: string}[] = [];
+    let balanced = parsed.balanced;
+
+    for (const [index, token] of tokens.entries()) {
+        const glyph = token[0];
+        const expected = glyph === '(' ? ')' : glyph === '[' ? ']' : glyph === '{' ? '}' :
+            glyph === '<' && templateType.test(word(index - 1)) ? '>' : undefined;
+        if (expected) delimiters.push({index, expected});
+        else if (glyph === delimiters.at(-1)?.expected) close.set(delimiters.pop()!.index, index);
+        else if (')]}'.includes(glyph)) balanced = false;
+    }
+    balanced &&= delimiters.length === 0;
+
+    function args(open: number, end: number): [number, number][] | undefined {
+        const result: [number, number][] = [];
+        let start = open + 1;
+        for (let index = start; index <= end; index++) {
+            if (index === end || word(index) === ',') {
+                if (start < index) result.push([start, index]);
+                else if (index !== end || result.length) return;
+                start = index + 1;
+            } else {
+                index = close.get(index) ?? index;
+            }
+        }
+        return result;
+    }
+
+    const declarations: HlslFunctionDeclaration[] = [];
+    const calls: HlslFunctionCall[] = [];
+    const scopes: boolean[] = [];
+    let statement = 0;
+    for (let i = 0; i < tokens.length; i++) {
+        const name = word(i);
+        if (/^[;{}]$/.test(name) || /^(?:CG|HLSL)(?:PROGRAM|INCLUDE)$|^(?:ENDCG|ENDHLSL)$/.test(name)) {
+            if (name === '{') {
+                const prefix = source.slice(tokens[statement]?.index, tokens[i].index);
+                scopes.push(/^\s*(?:namespace|struct|class|interface)\b/.test(prefix));
+            }
+            if (name === '}') scopes.pop();
+            statement = i + 1;
+            continue;
+        }
+        if (!identifier.test(name) || nonFunctions.test(name)) continue;
+        if (word(i + 1) === '<' && !templateType.test(name)) {
+            const tail = source.slice(tokens[i + 1].index);
+            if (/^<[^;{}\r\n]+>\s*\(/.test(tail)) parsed.uncertainNames.add(name);
+        }
+        if (word(i + 1) !== '(') continue;
+        const end = close.get(i + 1);
+        if (end === undefined) {
+            parsed.uncertainNames.add(name);
+            continue;
+        }
+        const arguments_ = args(i + 1, end);
+        if (!arguments_) {
+            parsed.uncertainNames.add(name);
+            continue;
+        }
+
+        const start = segment.offset + tokens[i].index!;
+        const occurrence = {name, start, end: start + name.length,
+            conditional: parsed.ranges.some(range => range.start <= start && start < range.end),
+            qualified: scopes.some(Boolean) || qualifiedBy.includes(word(i - 1))};
+        let after = end + 1;
+        if (word(after) === ':' && identifier.test(word(after + 1))) after += 2;
+
+        const namePrefix = source.slice(tokens[statement]?.index, tokens[i].index)
+            .replace(/\[[^\]]*\]/g, '').trim();
+        const returnType = /^(?:[A-Za-z_]\w*\s+)*[A-Za-z_]\w*(?:\s*::\s*\w+)*(?:\s*<[^;{}()]+>)?(?:\s+[A-Za-z_]\w*\s*::)?$/;
+        const functionLike = i > statement && returnType.test(namePrefix) && !controls.test(namePrefix);
+        if (functionLike && ['{', ';'].includes(word(after))) {
+            const parameters = arguments_.map(([first, last]) =>
+                parameter(source.slice(tokens[first].index, tokens[last].index)));
+            if (arguments_.length === 1 && word(arguments_[0][0]) === 'void' && arguments_[0][1] - arguments_[0][0] === 1)
+                parameters.length = 0;
+            if (parameters.every(item => item !== undefined)) {
+                declarations.push({...occurrence, qualified: occurrence.qualified || scopes.includes(false), parameters, prototype: word(after) === ';'});
+                continue;
+            }
+            parsed.uncertainNames.add(name);
+            continue;
+        }
+
+        if (explicitType.test(name) && !occurrence.qualified) continue;
+        calls.push({...occurrence, arguments: arguments_.map(([first, last]) => {
+            const left = tokens[first].index!;
+            const right = tokens[last - 1].index! + word(last - 1).length;
+            const constructor = explicitType.test(word(first)) && word(first + 1) === '(' && close.get(first + 1) === last - 1
+                ? word(first) : undefined;
+            return {start: segment.offset + left, end: segment.offset + right,
+                type: constructor ?? scalarLiteral(source.slice(left, right))};
+        })});
+    }
+    return {declarations, calls, entries: parsed.entries, macroNames: [...parsed.macroNames],
+        uncertainNames: [...parsed.uncertainNames], balanced};
+}
