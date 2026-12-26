@@ -154,3 +154,74 @@ test('does not pair delimiters across distinct ShaderLab programs or curly scope
     const options = {shaderlab: true, tabSize: 2, insertSpaces: true};
     assert.equal(formatShader(source, {...options, indentCbuffer: true}), formatShader(source, options));
 });
+
+test('supports hierarchy, follow-code, flush-left and verbatim directive indentation', () => {
+    const source = [
+        'void main() {',
+        '    #if OUTER',
+        'float z;',
+        '\t#if INNER',
+        'float inner;',
+        '#elif OTHER',
+        'float other;',
+        '#else',
+        'float fallback;',
+        '\t  #endif',
+        ' #endif',
+        '}',
+        '',
+    ].join('\n');
+    const options = {shaderlab: false, tabSize: 2, insertSpaces: true};
+    const lines = source.split('\n');
+    const expected = (depths) => lines.map((line, index) =>
+        depths[index] === null ? line : ' '.repeat(depths[index] * 2) + line.trimStart()).join('\n');
+    const hierarchy = expected([0, 1, 2, 2, 3, 2, 3, 2, 3, 2, 1, 0, 0]);
+    assert.equal(formatShader(source, options), hierarchy);
+    assert.equal(formatShader(source, {...options, preprocessorStyle: 'hierarchy'}), hierarchy);
+    assert.equal(formatShader(source, {...options, preprocessorStyle: 'followCode'}),
+        expected([0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]));
+    assert.equal(formatShader(source, {...options, preprocessorStyle: 'flushLeft'}),
+        expected([0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0]));
+    assert.equal(formatShader(source, {...options, preprocessorStyle: 'preservePreprocessor'}),
+        expected([0, null, 1, null, 1, null, 1, null, 1, null, null, 0, 0]));
+});
+
+test('keeps CBUFFER, continuation and range protections across preprocessor styles', () => {
+    const source = [
+        '  Shader "Fixture" {',
+        'SubShader {',
+        'HLSLINCLUDE',
+        'CBUFFER_START(Params)',
+        '  #define WRAP(x) x \\',
+        '\t   + 1 // unchanged continuation',
+        '  #if FEATURE',
+        'float Scalar;',
+        '   #endif',
+        'CBUFFER_END',
+        'ENDHLSL',
+        '}',
+        '}',
+    ];
+    const options = {shaderlab: true, tabSize: 2, insertSpaces: true, indentCbuffer: true,
+        startLine: 4, endLine: 8};
+    const expected = {
+        hierarchy: ['      #define WRAP(x) x \\', '      #if FEATURE', '          float Scalar;', '      #endif'],
+        followCode: ['      #define WRAP(x) x \\', '      #if FEATURE', '        float Scalar;', '      #endif'],
+        flushLeft: ['#define WRAP(x) x \\', '#if FEATURE', '        float Scalar;', '#endif'],
+        preservePreprocessor: ['  #define WRAP(x) x \\', '  #if FEATURE', '        float Scalar;', '   #endif'],
+    };
+    for (const [preprocessorStyle, values] of Object.entries(expected)) {
+        const result = [...source];
+        [result[4], result[6], result[7], result[8]] = values;
+        assert.equal(formatShader(source.join('\r\n'), {...options, preprocessorStyle}), result.join('\r\n'));
+    }
+});
+
+test('retains branch scope convergence even if directive indentation is disabled', () => {
+    const source = 'void f() {\n#if A\nif (a) {\n#else\nif (b) {\n#endif\ncall();\n}\n}\n';
+    const options = {shaderlab: false, tabSize: 2, insertSpaces: true};
+    for (const preprocessorStyle of ['hierarchy', 'followCode', 'flushLeft', 'preservePreprocessor']) {
+        const result = formatShader(source, {...options, preprocessorStyle});
+        assert.match(result, /#endif\n {4}call\(\);\n {2}\}\n\}/);
+    }
+});
