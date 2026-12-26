@@ -24,6 +24,14 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.39.0 Unity 场景相机预览
+
+运行 **UnityShaderAda: Preview Saved Unity Scene Camera**，选择 `Assets/` 下保存的 `.unity` 场景和其中启用的相机。Unity 在独立的预览场景中使用当前渲染管线生成画面，VS Code 显示 128 × 128 PNG。启用 `unityShaderAda.livePreview.autoRefresh` 后，保存当前场景或同工程的 Shader 源文件会触发重新渲染。
+
+此命令需要 **UnityShaderAda Live Testing 0.6.0** Unity 包。已验证 Unity 6.7.1f1 的 Built-in 管线和 Unity 7.0.0b2 的 URP 17.7.0。场景画面使用磁盘上保存的内容，Unity 中打开的场景和未保存编辑继续保留。
+
+[Live Testing 桥接](unity/com.nodegetout.unityshaderada/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.38.0 Unity 网格与相机预览
 
 在 Shader 文件中运行 **UnityShaderAda: Preview Shader on Mesh in Unity**。可使用内置球体、立方体、四边形，也可选择 `Assets/` 下导入的网格、Mesh 子资产与子网格。渲染使用 Unity 当前管线与隔离预览相机，可沿用保存材质的属性和本地关键字。在预览面板点 **Adjust camera** 可以调整方位角、仰角和视野。
