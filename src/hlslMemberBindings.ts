@@ -1,13 +1,15 @@
-import {hlslStructs, HlslMemberAccess} from './hlslMembers';
+import {hlslStructs, HlslMemberAccess, HlslStruct} from './hlslMembers';
 import {Segment} from './shader';
 import {SourceSymbol, visibleSourceSymbols} from './sourceSymbols';
 
 interface Span { start: number; end: number }
 const identifier = /^[A-Za-z_]\w*$/;
+const numeric = /^(?:bool|(?:min10|min16)?float|half|fixed|double|(?:min12|min16)?int|(?:min16)?uint|dword)(?:[1-4](?:x[1-4])?)?$/;
 
 export interface HlslMemberSource extends Segment {
     uri: string;
     uncertain?: readonly Span[];
+    structs?: readonly HlslStruct[];
 }
 
 // A conventional outer include guard does not make declarations optional at its
@@ -56,7 +58,7 @@ function fieldElementType(type: string, indices: number): string | undefined {
 }
 
 export function bindHlslMember(program: readonly Segment[], uri: string, sources: readonly HlslMemberSource[],
-    access: HlslMemberAccess, macros: ReadonlySet<string>) {
+    access: HlslMemberAccess, macros: ReadonlySet<string>, includeNumericReceiver = false) {
     if (macros.has(access.receiver)) return;
     const ranges = new Map<HlslMemberSource, readonly Span[]>();
     const isUncertain = (source: HlslMemberSource, position: number) => {
@@ -86,7 +88,10 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
     const members = new Map<string, ReturnType<typeof membersOf>>();
     function membersOf(type: string) {
         if (!identifier.test(type) || macros.has(type)) return;
-        const matches = sources.flatMap(source => hlslStructs(source, type).map(declaration => ({source, declaration})));
+        if (includeNumericReceiver && numeric.test(type) && /^[xyzwrgba]{1,4}$/.test(access.prefix))
+            return {type, uri: '', fields: []};
+        const matches = sources.flatMap(source => (source.structs?.filter(struct => struct.type === type) ?? hlslStructs(source, type))
+            .map(declaration => ({source, declaration})));
         if (matches.length !== 1) return;
         const {source, declaration} = matches[0];
         const counts = new Map<string, number>();

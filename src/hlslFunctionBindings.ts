@@ -54,7 +54,7 @@ const scalar = '(?:bool|int|uint|half|float|double|fixed|min16float|min10float|m
 const explicitType = new RegExp('^' + scalar + '(?:[1-4](?:x[1-4])?)?$');
 const templateType = /^(?:vector|matrix|\w*Buffer|(?:RW)?Texture\w*|(?:Input|Output)Patch|(?:Point|Line|Triangle)Stream)$/;
 
-function directives(segment: Segment) {
+export function scanHlslDirectives(segment: Segment) {
     const source = withoutComments(segment.text);
     const entries: HlslEntryReference[] = [];
     const includes: HlslInclude[] = [];
@@ -117,7 +117,7 @@ function directives(segment: Segment) {
             for (const name of raw.match(/[A-Za-z_]\w*/g) ?? []) uncertainNames.add(name);
         }
     }
-    return {entries, includes, macroNames, uncertainNames, ranges, balanced: complete && depth === 0};
+    return {entries, includes, macroNames, uncertainNames, ranges, guarded: guard, balanced: complete && depth === 0};
 }
 
 function parameter(text: string): HlslParameter | undefined {
@@ -146,7 +146,7 @@ function scalarLiteral(text: string): string | undefined {
 }
 
 export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings {
-    const parsed = directives(segment);
+    const parsed = scanHlslDirectives(segment);
     const source = cleanHlsl(segment.text, true);
     const tokens = hlslTokens(source);
     const word = (index: number) => tokens[index]?.[0] ?? '';
