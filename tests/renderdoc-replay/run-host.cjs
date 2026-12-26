@@ -22,6 +22,8 @@ runLiveHost(workspace, 'renderdoc-frame.cjs', process.env.ADA_EXTENSION_ROOT || 
         const sequence = JSON.parse(fs.readFileSync(trace, 'utf8'));
         assert.deepEqual(sequence.slice(-3), ['controller-close', 'capture-close', 'shutdown']);
         assert.ok(sequence.some(item => Array.isArray(item) && item[0] === 'event' && item[1] === 157));
+        assert.deepEqual(sequence.filter(item => Array.isArray(item) && item[0] === 'texture'),
+            [['texture', 1, 1], ['texture', 0, 0]]);
         assert.equal(fs.readFileSync(capture, 'utf8'), content);
         console.log('ADA_CHECK Mock RenderDoc child closed replay resources and preserved the capture file.');
         fs.rmSync(workspace, {recursive: true, force: true});

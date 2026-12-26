@@ -1,3 +1,5 @@
+import {isPreviewPng} from './previewPng';
+
 const maximumActionCount = 100_000;
 const maximumDepth = 1024;
 const maximumTextureCount = 512;
@@ -37,7 +39,7 @@ interface PipelineStage {
     entryPoint: string;
 }
 
-interface BoundTexture {
+export interface BoundTexture {
     usage: TextureUsage;
     stage: ShaderStage | null;
     slot: number;
@@ -61,6 +63,21 @@ export interface RenderDocEventDetails {
     };
     textures: BoundTexture[];
     truncated: boolean;
+}
+
+export interface RenderDocTextureSelection {
+    mip?: number;
+    slice?: number;
+}
+
+export interface RenderDocTexturePreview {
+    eventId: number;
+    resourceId: string;
+    mip: number;
+    slice: number;
+    width: number;
+    height: number;
+    pngBase64: string;
 }
 
 function invalid(field: string): never {
@@ -217,4 +234,25 @@ export function readEventDetails(value: unknown, eventId: number): RenderDocEven
         textures,
         truncated: data.truncated
     };
+}
+
+export function renderDocPreviewMip(texture: BoundTexture, mip: number) {
+    const width = Math.max(1, Math.floor(texture.width / 2 ** mip));
+    const height = Math.max(1, Math.floor(texture.height / 2 ** mip));
+    return texture.depth === 1 && width <= 1024 && height <= 1024 && width * height <= 512 * 512;
+}
+
+export function readTexturePreview(value: unknown, eventId: number, texture: BoundTexture,
+    selection: RenderDocTextureSelection = {}): RenderDocTexturePreview {
+    const data = object(value, 'texture preview');
+    if (data.eventId !== eventId || data.resourceId !== texture.resourceId) return invalid('texture preview identity');
+    const mip = integer(data.mip, 'texture preview mip', 0, Math.min(31, texture.mips - 1));
+    const slice = integer(data.slice, 'texture preview slice', 0, texture.arraySize - 1);
+    if (!renderDocPreviewMip(texture, mip) || (selection.mip !== undefined && mip !== selection.mip) ||
+        (selection.slice !== undefined && slice !== selection.slice)) return invalid('texture preview subresource');
+    const width = Math.max(1, Math.floor(texture.width / 2 ** mip));
+    const height = Math.max(1, Math.floor(texture.height / 2 ** mip));
+    if (data.width !== width || data.height !== height || typeof data.pngBase64 !== 'string' ||
+        !isPreviewPng(data.pngBase64, width, height, 700 * 1024)) return invalid('texture preview PNG');
+    return {eventId, resourceId: texture.resourceId, mip, slice, width, height, pngBase64: data.pngBase64};
 }

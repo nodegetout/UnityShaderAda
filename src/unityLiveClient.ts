@@ -3,6 +3,7 @@ import { lstat, open, realpath, rename, unlink, writeFile } from 'node:fs/promis
 import { randomBytes } from 'node:crypto';
 import * as path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { isPreviewPng } from './previewPng';
 
 export interface UnityLiveRequest {
     assetPath: string;
@@ -77,27 +78,8 @@ function material(value: unknown): value is UnityLiveMaterial {
 }
 
 function renderPreview(value: unknown): UnityLivePreview {
-    const invalid = () => new Error('Invalid Unity bridge preview image.');
-    const limit = 128 * 1024;
     if (!record(value) || value.width !== 128 || value.height !== 128 || typeof value.pngBase64 !== 'string' ||
-        value.pngBase64.length > Math.ceil(limit / 3) * 4) throw invalid();
-    const png = Buffer.from(value.pngBase64, 'base64');
-    if (png.length < 45 || png.length > limit || png.toString('base64') !== value.pngBase64 ||
-        png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' || png.readUInt32BE(8) !== 13 ||
-        png.toString('ascii', 12, 16) !== 'IHDR' || png.readUInt32BE(16) !== value.width ||
-        png.readUInt32BE(20) !== value.height || png[24] !== 8 || png[25] !== 6 ||
-        png[26] !== 0 || png[27] !== 0 || png[28] !== 0 ||
-        png.subarray(-12).toString('hex') !== '0000000049454e44ae426082') throw invalid();
-    let data = false;
-    const end = png.length - 12;
-    for (let offset = 33; offset < end;) {
-        if (offset + 12 > end) throw invalid();
-        const size = png.readUInt32BE(offset);
-        if (offset + 12 + size > end) throw invalid();
-        if (size && png.toString('ascii', offset + 4, offset + 8) === 'IDAT') data = true;
-        offset += 12 + size;
-    }
-    if (!data) throw invalid();
+        !isPreviewPng(value.pngBase64, 128, 128, 128 * 1024, true)) throw new Error('Invalid Unity bridge preview image.');
     return {width: value.width, height: value.height, pngBase64: value.pngBase64};
 }
 

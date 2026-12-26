@@ -3,13 +3,16 @@ import {access, realpath, stat} from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import {RenderDocClient, RenderDocRemoteError} from './renderDocClient';
-import {readCapture, readEventDetails, RenderDocActionPages, RenderDocCapture, RenderDocEventDetails} from './renderDocFrame';
+import {readCapture, readEventDetails, readTexturePreview, renderDocPreviewMip, RenderDocActionPages, RenderDocCapture,
+    RenderDocEventDetails, RenderDocTextureSelection} from './renderDocFrame';
+import {renderDocTextureView} from './renderDocTextureView';
 
 const eventsViewId = 'unityShaderAda.renderDocEvents';
 const detailViewId = 'unityShaderAda.renderDocEventDetails';
 const contextKey = 'unityShaderAda.renderDocCaptureOpen';
 const inspectCommand = 'unityShaderAda.inspectRenderDocEvent';
 const loadMoreCommand = 'unityShaderAda.loadRenderDocEvents';
+const textureCommand = 'unityShaderAda.previewRenderDocTexture';
 const pageSize = 150;
 
 interface FrameNode {
@@ -53,6 +56,8 @@ interface CaptureSession {
     queue: Promise<unknown>;
     busy: boolean;
     selectedEvent?: number;
+    eventDetails?: RenderDocEventDetails;
+    textureRequest: number;
 }
 
 async function localFile(file: string, extension?: string) {
@@ -92,7 +97,9 @@ function detailNodes(details: RenderDocEventDetails): FrameNode[] {
         const slot = texture.stage ? `${texture.stage} slot ${texture.slot}[${texture.arrayElement}]` : `Attachment ${texture.slot}`;
         return {id: 'texture:' + ordinal, label: texture.name || texture.resourceId,
             description: `${dimensions} · ${texture.format}`, tooltip: [texture.usage, slot, texture.resourceId,
-                `${texture.mips} mip levels · ${texture.arraySize} array layers`].join('\n')};
+                `${texture.mips} mip levels · ${texture.arraySize} array layers`].join('\n'),
+            command: texture.depth === 1 ? {command: textureCommand, title: 'Preview RenderDoc Texture',
+                arguments: [details.eventId, texture.resourceId]} : undefined};
     });
     return [
         {id: 'pipeline', label: details.pipeline.graphicsApi, description: details.pipeline.topology, children: shaderStages},
@@ -105,6 +112,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
     const details = new FrameTree();
     const eventsView = vscode.window.createTreeView(eventsViewId, {treeDataProvider: events, showCollapseAll: true});
     const detailView = vscode.window.createTreeView(detailViewId, {treeDataProvider: details});
+    const textures = renderDocTextureView();
     let current: CaptureSession | undefined;
     let openRequest = 0;
 
@@ -117,6 +125,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         eventsView.message = undefined;
         detailView.description = undefined;
         detailView.message = undefined;
+        textures.dispose();
         void vscode.commands.executeCommand('setContext', contextKey, false);
         return session;
     }
@@ -192,7 +201,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
                 await stop(reset());
                 if (token.isCancellationRequested || requested !== openRequest) return;
                 const client = new RenderDocClient(python, ['-B', script], {cwd: path.dirname(script), timeoutMs: 60_000});
-                const next: CaptureSession = {client, queue: Promise.resolve(), busy: false};
+                const next: CaptureSession = {client, queue: Promise.resolve(), busy: false, textureRequest: 0};
                 current = session = next;
                 const cancellation = new AbortController();
                 const listener = token.onCancellationRequested(() => cancellation.abort());
@@ -228,6 +237,14 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         const session = current;
         if (!session?.capture || !Number.isSafeInteger(eventId) || eventId < 1 ||
             !session.pages?.rows.some(row => row.eventId === eventId)) return;
+        if (session.selectedEvent !== eventId) {
+            session.eventDetails = undefined;
+            session.textureRequest++;
+            textures.dispose();
+            details.set([]);
+            detailView.description = 'Event ' + eventId;
+            detailView.message = 'Reading event details…';
+        }
         session.selectedEvent = eventId;
         try {
             return await queue(session, async () => {
@@ -237,18 +254,44 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
                 if (result.pipeline.graphicsApi !== session.capture!.graphicsApi) throw new Error('The replay graphics API changed.');
                 detailView.description = 'Event ' + eventId;
                 detailView.message = undefined;
+                session.eventDetails = result;
                 details.set(detailNodes(result));
                 return result;
             });
         } catch (error) {
+            if (current === session && session.selectedEvent === eventId) detailView.message = 'Event details unavailable.';
             failed(session, error);
         }
     }
 
-    context.subscriptions.push(events, details, eventsView, detailView, {dispose() { current?.client.dispose(); }},
+    async function previewTexture(eventId: number, resourceId: string, selection: RenderDocTextureSelection = {}) {
+        const session = current;
+        if (!session || session.selectedEvent !== eventId || session.eventDetails?.eventId !== eventId) return;
+        const texture = session.eventDetails.textures.find(binding => binding.resourceId === resourceId);
+        if (!texture || texture.depth !== 1) return;
+        if ((selection.mip !== undefined && (!Number.isSafeInteger(selection.mip) || selection.mip < 0 ||
+            selection.mip >= texture.mips || selection.mip >= 32 || !renderDocPreviewMip(texture, selection.mip))) ||
+            (selection.slice !== undefined && (!Number.isSafeInteger(selection.slice) || selection.slice < 0 || selection.slice >= texture.arraySize))) return;
+        const requested = ++session.textureRequest;
+        try {
+            return await queue(session, async () => {
+                if (session.textureRequest !== requested || session.selectedEvent !== eventId) return;
+                const result = readTexturePreview(await session.client.request('texture', {eventId, resourceId,
+                    mip: selection.mip, slice: selection.slice}), eventId, texture, selection);
+                if (current !== session || session.textureRequest !== requested || session.selectedEvent !== eventId) return;
+                textures.show(texture, result, change => { void previewTexture(eventId, resourceId, change); });
+                return result;
+            });
+        } catch (error) {
+            if (session.textureRequest === requested) failed(session, error);
+        }
+    }
+
+    context.subscriptions.push(events, details, eventsView, detailView, textures, {dispose() { current?.client.dispose(); }},
         vscode.commands.registerCommand('unityShaderAda.openRenderDocCapture', openCapture),
         vscode.commands.registerCommand('unityShaderAda.closeRenderDocCapture', closeCapture),
         vscode.commands.registerCommand(inspectCommand, inspectEvent),
+        vscode.commands.registerCommand(textureCommand, previewTexture),
         vscode.commands.registerCommand(loadMoreCommand, async () => {
             const session = current;
             if (!session?.capture) return;

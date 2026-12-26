@@ -8,6 +8,8 @@ Build the native Python replay module using the official RenderDoc source and bu
 
 Set `unityShaderAda.renderDoc.pythonExecutable` in VS Code user settings to the absolute Python executable from that installation, then use **UnityShaderAda: Open RenderDoc Capture**. The Explorer shows **RenderDoc Events** and **RenderDoc Event Details**. Choose a render event to view its metadata or **Load more events** to request another page. **UnityShaderAda: Close RenderDoc Capture** releases the replay process.
 
+Select a 2D texture row to open its image. Choose an available mip and slice using **Show** in the preview. Point to the image or focus it and use the arrow keys to read the exported PNG coordinates and RGBA values.
+
 [RenderDoc official source v1.43](https://github.com/baldurk/renderdoc/tree/v1.43) · [Standalone Python replay setup and ABI requirements](https://github.com/baldurk/renderdoc/blob/v1.43/docs/python_api/examples/renderdoc_intro.rst) · [Replay pipeline API](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/pipestate.h)
 
 ```sh
