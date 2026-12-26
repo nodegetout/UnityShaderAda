@@ -4,7 +4,8 @@ export interface SourceSymbol {
     name: string;
     kind: 'variable' | 'parameter' | 'function' | 'type';
     detail: string;
-    value?: {segmentOffset: number; declarationStart: number; scopeStart: number; arrayRank: number; ambiguous: boolean};
+    value?: {segmentOffset: number; declarationStart: number; scopeStart: number; arrayRank: number;
+        ambiguous: boolean; readOnly?: true};
 }
 
 interface Token {
@@ -97,11 +98,12 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
         }
         if (index >= limit || !identifier.test(word(index)) || reserved.test(word(index))) return;
         if (probe && offset >= tokens[typeStart].start && offset < tokens[index - 1].end) probe.nonValue = true;
-        return {index, type: tokens.slice(typeStart, index).map(token => token.text).join('')};
+        return {index, type: tokens.slice(typeStart, index).map(token => token.text).join(''),
+            readOnly: tokens.slice(from, typeStart).some(token => token.text === 'const')};
     }
 
     function addVariable(index: number, type: string, table: Map<string, SourceSymbol>, scopeStart: number,
-        kind: 'variable' | 'parameter' = 'variable') {
+        kind: 'variable' | 'parameter' = 'variable', readOnly = false) {
         const name = tokens[index];
         if (probe && table === local && name.text === probe.name && name.start <= offset && type !== 'void') {
             probe.declaration = name;
@@ -121,17 +123,19 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                 dimension = end + 1;
             }
             table.set(name.text, {name: name.text, kind, detail: type, value: {
-                segmentOffset: segment.offset, declarationStart: name.start, scopeStart, arrayRank, ambiguous
+                segmentOffset: segment.offset, declarationStart: name.start, scopeStart, arrayRank, ambiguous,
+                ...(readOnly ? {readOnly: true} : {})
             }});
         }
     }
 
-    function variables(index: number, type: string, limit: number, table: Map<string, SourceSymbol>, scopeStart: number) {
+    function variables(index: number, type: string, limit: number, table: Map<string, SourceSymbol>, scopeStart: number,
+        readOnly = false) {
         let next = index;
         while (next < limit && identifier.test(word(next))) {
             const after = word(next + 1);
             if (after && !['[', ':', '=', ',', ';'].includes(after)) break;
-            addVariable(next, type, table, scopeStart);
+            addVariable(next, type, table, scopeStart, 'variable', readOnly);
             const stop = skipTo(next + 1, limit, [',', ';']);
             if (word(stop) !== ',') break;
             next = stop + 1;
@@ -204,7 +208,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                                 probe.function = {start: tokens[index].start, body: tokens[body].start, end: tokens[end].end};
                             for (let arg = open + 1; arg < close; arg = skipTo(arg, close, [',']) + 1) {
                                 const param = nameAfterType(arg, close);
-                                if (param) addVariable(param.index, param.type, local, tokens[body].start, 'parameter');
+                                if (param) addVariable(param.index, param.type, local, tokens[body].start, 'parameter', param.readOnly);
                             }
                             if (editingBody) scan(body + 1, end, 'local');
                         }
@@ -221,7 +225,8 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                 const end = statementEnd(body, limit);
                 if (inside(open, end)) {
                     const initializer = nameAfterType(open + 1, close ?? limit);
-                    if (initializer) variables(initializer.index, initializer.type, skipTo(open + 1, close ?? limit, [';']), local, tokens[open].start);
+                    if (initializer) variables(initializer.index, initializer.type, skipTo(open + 1, close ?? limit, [';']),
+                        local, tokens[open].start, initializer.readOnly);
                     if (body < end && offset >= tokens[body].start) {
                         if (word(body) === '{') scan(body + 1, end, 'local');
                         else scan(body, Math.min(end + 1, limit), 'local');
@@ -233,7 +238,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
 
             if (declared && [';', ',', ':', '[', '=', ''].includes(word(declared.index + 1))) {
                 const end = skipTo(declared.index + 1, limit, [';']);
-                variables(declared.index, declared.type, end, table, scopeStart);
+                variables(declared.index, declared.type, end, table, scopeStart, declared.readOnly);
                 index = end + 1;
                 continue;
             }

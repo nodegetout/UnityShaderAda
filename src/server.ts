@@ -21,7 +21,8 @@ import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans
 import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { hlslLocalDiagnostics } from './hlslUnusedLocals';
-import { hlslVariantDiagnostics } from './hlslVariantDiagnostics';
+import { agreedVariantIssues, hlslVariantDiagnostics } from './hlslVariantDiagnostics';
+import { hlslOutputArgumentIssues } from './hlslOutputDiagnostics';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
 import { computeKernelContexts, computeKernels, isKernelCompletion } from './computeKernels';
@@ -1499,7 +1500,12 @@ async function spellingDiagnostics(doc: TextDocument, scopes: Segment[][], token
 const unusedLocalCode = 'hlsl-unused-local';
 const unusedAssignmentCode = 'hlsl-unused-assignment';
 
-async function unusedLocalsInScope(doc: TextDocument, scopes: Segment[], token: CancellationToken) {
+function diagnosticPreview(doc: TextDocument, scopes: Segment[], token: CancellationToken) {
+    return doc.uri.startsWith('file:') && scopes[0]?.text.length ? preview(doc, scopes[0].offset, token, true) : undefined;
+}
+
+async function unusedLocalsInScope(doc: TextDocument, scopes: Segment[], token: CancellationToken,
+    selection = diagnosticPreview(doc, scopes, token)) {
     const original = doc.getText();
     const active = scopes[0];
     if (!active) return;
@@ -1509,9 +1515,36 @@ async function unusedLocalsInScope(doc: TextDocument, scopes: Segment[], token: 
     const context = first && !token.isCancellationRequested && await localMacroContext(doc, first.start, scopes, token, true);
     const invariant = context ? hlslLocalDiagnostics(segment, context.macros) : {locals: [], assignments: []};
     if (!doc.uri.startsWith('file:') || token.isCancellationRequested || !segment.text.length) return invariant;
-    const selected = await preview(doc, segment.offset, token, true);
+    const selected = await selection;
     return (selected && hlslVariantDiagnostics(selected.analysis, path.normalize(fileURLToPath(doc.uri)), original,
         segment, invariant)) ?? invariant;
+}
+
+async function outputArgumentsInScope(doc: TextDocument, scopes: Segment[], token: CancellationToken,
+    selected: Awaited<ReturnType<typeof diagnosticPreview>>) {
+    const active = scopes[0];
+    if (!active || !doc.uri.startsWith('file:') || !/\w\s*\(/.test(active.text) || token.isCancellationRequested) return [];
+    if (selected?.analysis.complete) {
+        const file = path.normalize(fileURLToPath(doc.uri));
+        const views = selected.analysis.sources.filter(source => source.file === file);
+        if (views.some(view => view.originalText !== doc.getText())) return [];
+        const sources = await hlslCandidates(doc, scopes, selected, token, {requireComplete: true});
+        const copies = views.flatMap(view => view.segments.filter(segment => segment.offset === active.offset &&
+            segment.text.length === active.text.length).map(segment => {
+            const program = [segment, ...view.segments.filter(other => other !== segment)];
+            const candidate = sources.find(source => source.uri === doc.uri && source.offset === segment.offset &&
+                source.text === segment.text && source.uncertain === view.uncertain);
+            return {inactive: view.inactive, issues: candidate ?
+                hlslOutputArgumentIssues(program, candidate, sources, selected.analysis.macroNames) : []};
+        }));
+        return agreedVariantIssues(copies, issue => `${issue.start}/${issue.end}/${issue.message}`);
+    }
+    // Standalone headers have no guaranteed caller scope. Static checks use
+    // a whole ShaderLab program or a Compute file with a resolved include graph.
+    if (!isCompute(doc) && (!isShaderLab(doc) || !/^HLSLPROGRAM\b/.test(active.text))) return [];
+    const sources = await hlslCandidates(doc, scopes, undefined, token, {requireComplete: true});
+    const candidate = sources.find(source => source.uri === doc.uri && source.offset === active.offset);
+    return candidate && !token.isCancellationRequested ? hlslOutputArgumentIssues(scopes, candidate, sources) : [];
 }
 
 connection.onCodeAction(async (request, token) => {
@@ -1574,7 +1607,9 @@ connection.languages.diagnostics.on(async (request, token) => {
         items.push(...await spellingDiagnostics(doc, spellingScopes, token));
         for (const scopes of spellingScopes) {
             if (token.isCancellationRequested || doc.version !== version) break;
-            const analysis = await unusedLocalsInScope(doc, scopes, token);
+            const selection = diagnosticPreview(doc, scopes, token);
+            const analysis = await unusedLocalsInScope(doc, scopes, token, selection);
+            const outputs = await outputArgumentsInScope(doc, scopes, token, await selection);
             if (doc.version !== version || token.isCancellationRequested) break;
             for (const issue of analysis?.locals ?? []) {
                 items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Hint, tags: [DiagnosticTag.Unnecessary],
@@ -1586,6 +1621,10 @@ connection.languages.diagnostics.on(async (request, token) => {
                 items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Hint, tags: [DiagnosticTag.Unnecessary],
                     source: 'UnityShaderAda', code: unusedAssignmentCode, message: `Value assigned to '${issue.name}' is never read.`,
                     data: {version, contextRevision}});
+            }
+            for (const issue of outputs) {
+                items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
+                    code: 'hlsl-output-argument', message: issue.message});
             }
         }
         if (isShaderLab(doc)) {
