@@ -7,7 +7,8 @@ import {
     DocumentDiagnosticReportKind, CancellationToken
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { shaderKeywords } from './shaderCompletion';
+import { programCompletion } from './programCompletion';
+import { inCommentOrString, shaderKeywords } from './shaderCompletion';
 import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
 import { shaderOutline } from './outline';
 import { macEditorIncludes, windowsEditorIncludes } from './hub';
@@ -216,9 +217,25 @@ connection.onCompletion(async request => {
             });
         }
     }
+    if (inCommentOrString(source.slice(0, offset))) return [];
+    const {items, useLanguageKeywords} = programCompletion(source, embedded, offset);
+    const kinds = {
+        variable: CompletionItemKind.Variable,
+        parameter: CompletionItemKind.Variable,
+        function: CompletionItemKind.Function,
+        type: CompletionItemKind.Struct,
+        macro: CompletionItemKind.Constant,
+        keyword: CompletionItemKind.Keyword
+    };
+    const completions = items.map(({name, kind, detail}) => ({label: name, kind: kinds[kind], detail}));
+    if (!useLanguageKeywords) return completions;
     const words = isShaderLab(doc) ? shaderKeywords(source, offset)
         : ['float', 'float2', 'float3', 'float4', 'half', 'SV_POSITION', 'SV_Target'];
-    return words.map(label => ({ label, kind: CompletionItemKind.Keyword }));
+    const known = new Set(items.map(item => item.name));
+    return [
+        ...completions,
+        ...words.filter(label => !known.has(label)).map(label => ({label, kind: CompletionItemKind.Keyword}))
+    ];
 });
 connection.languages.diagnostics.on(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);

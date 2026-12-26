@@ -67,9 +67,12 @@ export function visibleSegments(source: string, offset: number, shaderlab: boole
     const blocks = regions(source);
     const active = blocks.find(block => block.program && block.start <= offset && offset < block.end);
     if (!active) return [];
-    const parents = new Set<Region | undefined>();
-    for (let parent = active.parent; parent; parent = parent.parent) parents.add(parent);
-    return [active, ...blocks.filter(block => block !== active && block.shared && parents.has(block.parent))]
+    const parents: Region[] = [];
+    for (let parent = active.parent; parent; parent = parent.parent) parents.unshift(parent);
+    const sharedName = active.name.startsWith('CG') ? 'CGINCLUDE' : 'HLSLINCLUDE';
+    const shared = parents.flatMap(parent =>
+        blocks.filter(block => block !== active && block.name === sharedName && block.parent === parent));
+    return [active, ...shared]
         .map(block => ({ text: clean.slice(block.start, block.end), offset: block.start }));
 }
 

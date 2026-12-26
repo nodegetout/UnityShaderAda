@@ -33,6 +33,37 @@ function write(name, content) {
 
 try {
     write('Assets/Math.hlsl', 'float4 ApplyTransform(float4 p) { return p; }\n');
+    if (env.ADA_PREPROCESSOR_TEST) {
+        write('Assets/Preprocessor.shader', `Shader "P0/Preprocessor" {
+    CGINCLUDE
+    #define ROOT_MACRO 1
+    #define REMOVED 1
+    ENDCG
+    SubShader {
+        Pass {
+            CGPROGRAM
+            #define LOCAL_FN(x) (x)
+            #undef REMOVED
+            #pragma shader_feature_local_fragment _ EFFECT_ON
+            #if defined(EFFECT_ON)
+            #define BRANCH_ONLY 1
+            #endif
+            float4 frag() : SV_Target {
+                float local = LOCAL_FN(ROOT_MACRO);
+                return local;
+            }
+            // ROOT_MACRO
+            ENDCG
+        }
+        Pass {
+            CGPROGRAM
+            #pragma multi_compile _ OTHER_PASS
+            #define OTHER_MACRO 1
+            ENDCG
+        }
+    }
+}`);
+    }
     if (env.ADA_ENTRY_TEST) {
         write('Assets/Entries.hlsl', 'float4 included() : SV_Target { return 0; }\n');
         write('Assets/Passes.shader', `Shader "P0/TwoPasses" {
@@ -92,10 +123,18 @@ try {
     }
     delete env.ELECTRON_RUN_AS_NODE;
     const code = env.VSCODE_EXECUTABLE || '/Applications/Visual Studio Code.app/Contents/MacOS/Code';
+    const testFiles = [
+        [env.ADA_ENTRY_TEST, 'entries.cjs'],
+        [env.ADA_EXTERNAL_TEST, 'external.cjs'],
+        [env.ADA_HOVER_TEST, 'hover.cjs'],
+        [env.ADA_SURFACE_TEST, 'surface.cjs'],
+        [env.ADA_PREPROCESSOR_TEST, 'preprocessor-completion.cjs']
+    ];
+    const testFile = testFiles.find(([enabled]) => enabled)?.[1] ?? 'navigation.cjs';
     const result = spawnSync(code, [
         '--user-data-dir=' + path.join(temp, 'profile'), '--extensions-dir=' + path.join(temp, 'extensions'),
         '--disable-updates', ...(env.ADA_UNITY_LANGUAGE_TEST ? [] : ['--disable-extensions']), '--disable-workspace-trust',
-        '--extensionDevelopmentPath=' + root, '--extensionTestsPath=' + path.join(__dirname, env.ADA_ENTRY_TEST ? 'entries.cjs' : env.ADA_EXTERNAL_TEST ? 'external.cjs' : env.ADA_HOVER_TEST ? 'hover.cjs' : env.ADA_SURFACE_TEST ? 'surface.cjs' : 'navigation.cjs'), project
+        '--extensionDevelopmentPath=' + root, '--extensionTestsPath=' + path.join(__dirname, testFile), project
     ], {env, stdio:'inherit', timeout:120000});
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
