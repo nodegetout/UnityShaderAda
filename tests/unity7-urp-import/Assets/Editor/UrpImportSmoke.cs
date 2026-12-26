@@ -20,7 +20,7 @@ public static class UrpImportSmoke
             if (Application.unityVersion != EditorVersion)
                 throw new InvalidOperationException("Unexpected Editor: " + Application.unityVersion);
 
-            var package = PackageInfo.FindForAssetPath(CorePath);
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(CorePath);
             if (package == null || package.version != PackageVersion || package.source != PackageSource.BuiltIn)
                 throw new InvalidOperationException("Expected the Editor's built-in URP " + PackageVersion);
 
