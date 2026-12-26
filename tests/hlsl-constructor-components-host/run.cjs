@@ -30,6 +30,29 @@ async function main() {
             '}',
             '',
         ].join('\n'));
+        writeFileSync(join(workspace, 'Assets', 'ConstructorVariant.shader'), [
+            'Shader "Hidden/UnityShaderAda/ConstructorVariant" {',
+            '    SubShader {',
+            '        Pass {',
+            '            Name "ConstructorVariant"',
+            '            HLSLPROGRAM',
+            '            #pragma vertex vert',
+            '            #pragma fragment frag',
+            '            #pragma multi_compile_local _ CONSTRUCTOR_SHORT',
+            '            float4 vert(float4 position : POSITION) : SV_Position { return position; }',
+            '            float4 frag() : SV_Target {',
+            '                #if defined(CONSTRUCTOR_SHORT)',
+            '                return float4(float2(1, 0), 0.0);',
+            '                #else',
+            '                return float4(float2(1, 0), 0.0, 1.0);',
+            '                #endif',
+            '            }',
+            '            ENDHLSL',
+            '        }',
+            '    }',
+            '}',
+            '',
+        ].join('\n'));
         await runLiveHost(workspace, 'hlsl-constructor-components.cjs', extension);
     } finally {
         rmSync(workspace, {recursive: true, force: true});
