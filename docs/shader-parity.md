@@ -427,3 +427,14 @@
 批量提取覆盖同一代码块内可证明等值的读取。跨控制流复用、更多表达式的类型推导、修改函数签名及 Windows 原生 RenderDoc 调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-extract-local/README.md) · [Rider 提取变量](https://www.jetbrains.com/help/rider/Refactorings__Introduce_Variable.html)
+
+## 0.50.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 参数重排 | 隔离 VS Code 从原型、定义或调用实参发起重排。一次编辑同步跨 include 的声明、定义、Shader 和 Compute 调用，注释随参数移动。相邻重载及其调用逐字节保持原样，反向重排恢复原始文件。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上运行原始及 VS Code 保存的重排文件。Shader 中心像素均为 `[0, 255, 0, 255]`，Compute 读回均为 `1.0`。 |
+
+覆盖能够验证绑定与求值顺序的相邻输入参数重排。新增或移除参数、改变参数或返回类型、默认值和输出参数，以及 Windows 原生 RenderDoc 调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-change-signature/README.md) · [Rider 修改签名](https://www.jetbrains.com/help/rider/Refactorings__Change_Signature.html)

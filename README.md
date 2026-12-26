@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.50.0 HLSL 函数参数重排
+
+在函数参数或调用实参上使用 VS Code 的 **Refactor → Move parameter left/right**，可一次更新原型、定义与已绑定的调用。扩展会在提交编辑前复查重载，注释随对应参数移动。Shader 入口、无法验证的宏，以及实参可能产生副作用的重排会被拒绝。
+
+[VS Code 与 Unity 验证](tests/unity-hlsl-change-signature/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.49.0 HLSL 提取局部变量
 
 选中完整的 HLSL 表达式后，使用 VS Code 的 **Refactor → Extract to local** 可生成带明确类型的 `const` 局部变量。同一代码块中存在可安全复用的等值表达式时，可选择一起替换。代码操作会检查求值位置、依赖写入和 `out`、`inout` 参数。
