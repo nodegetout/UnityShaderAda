@@ -190,3 +190,11 @@
 | `#pragma skip_variants` | 隔离 VS Code 验证来自共享 pragma include 的剥离声明只影响当前 Pass，未剥离关键字仍可选，剥离整个必选组后状态栏提示无可用选择。Unity 6.7.1f1 和 2022.3.62f3 Metal 实测默认红色、`KEEP` 绿色。启用 `CUT` 后，剥离 Pass 读回红色，保留 Pass 读回蓝色。 |
 
 [变体剥离实机验证](../tests/unity-variant-skip/README.md)
+
+## 0.24.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| RenderDoc GPU 像素取值 | 隔离 VS Code 和模拟回放验证不同 mip、切片的浮点通道值，含负值和高于 1 的分量，并拒绝过期事件与无效坐标。Python 测试覆盖有符号、无符号整数、MSAA 样本和不支持的格式。Windows 原生回放仍待验收。 |
+
+[像素取值联测步骤](../tools/renderdoc/README.md)

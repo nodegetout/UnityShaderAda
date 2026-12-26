@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.24.0 RenderDoc GPU 像素数值
+
+在二维颜色纹理预览中选定像素，点击 **Read GPU pixel** 可查看当前 mip、切片和采样点的浮点或整数通道值。界面同时保留 PNG 显示值，便于检查 HDR 数值和负值。
+
+模拟回放与隔离 VS Code 已联测。Windows 原生捕获仍待验收。[回放与复现步骤](tools/renderdoc/README.md)
+
 ### 0.23.0 Pass 变体剥离
 
 变体选择器识别当前 Pass 内无条件的 `#pragma skip_variants`，标出已剥离的关键字，并保留仍可用的选项和无关键字分支。切换 Pass 后，选择器按新 Pass 的声明和剥离列表重新计算。

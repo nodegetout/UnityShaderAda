@@ -10,6 +10,8 @@ Set `unityShaderAda.renderDoc.pythonExecutable` in VS Code user settings to the 
 
 Select a 2D texture row to open its image. Choose an available mip and slice using **Show** in the preview. Point to the image or focus it and use the arrow keys to read the exported PNG coordinates and RGBA values.
 
+Click a pixel or use the arrow keys, then select **Read GPU pixel** for the typed values returned by the replay driver. When the texture uses MSAA, the first read uses sample 0 and reveals a sample selector. This read supports regular 2D color formats with floating-point or signed and unsigned integer components.
+
 Select **VSOut positions** from an event with a vertex shader to inspect clip-space positions. **Show** selects a draw instance and broadcast view. **Previous** and **Next** move through up to 96 elements per page. Selecting another event or closing the capture closes the panel.
 
 For a debuggable Unity Direct3D capture, compile the relevant shader with `#pragma enable_d3d11_debug_symbols` before recording. Use **Debug** on a VSOut row, or click a pixel in an active color or depth output and select **Debug pixel**. VS Code opens the captured HLSL or ShaderLab as a read-only source document. Set a line breakpoint in that document or step through the invocation. The debugger shows captured inputs and changes for the current step. It lists the source text included in the recorded steps and preserves original line numbers. Only the currently bound output mip and first slice support pixel debugging. [Unity pragma directives](https://docs.unity3d.com/Manual/SL-PragmaDirectives.html)
@@ -60,6 +62,7 @@ The isolated VS Code host test loads the bundled Python adapter with a mock Rend
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --vertices
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --debug
+node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --pixel
 ```
 
 The replay worker also accepts `debug` with `eventId`, `stage` (`vertex`
