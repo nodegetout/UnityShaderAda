@@ -17,12 +17,12 @@ log="$project/Editor.log"
 printf 'Project: %s\nLog: %s\n' "$project" "$log"
 
 if "$editor" -batchmode -quit -projectPath "$project" \
-    -executeMethod UrpImportSmoke.Run -logFile "$log" &&
+    -executeMethod HdrpImportSmoke.Run -logFile "$log" &&
     grep -Fxq 'UNITY_HDRP_SHADER_IMPORT_PASS 7000.0.0b2 17.7.0' "$log"; then
     echo 'PASS 7000.0.0b2 HDRP 17.7.0'
 else
     if [[ -f "$log" ]]; then
-        grep -E 'error CS|Shader error|Exception:|HDRP_SMOKE_ACTIVE|UNITY_HDRP_SHADER' "$log" >&2 || true
+        grep -E 'error CS|Shader error|Exception:|executeMethod|HDRP_SMOKE_ACTIVE|UNITY_HDRP_SHADER' "$log" >&2 || true
         printf 'See Editor log: %s\n' "$log" >&2
     fi
     exit 1
