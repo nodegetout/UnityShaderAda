@@ -5,14 +5,15 @@ import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
     Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity,
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification,
-    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, FormattingOptions, MarkupKind
+    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
 import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
 import { csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName } from './csharpShaderNames';
 import { activeHlslCall, hlslSignatures } from './hlslSignatures';
-import { hlslBuiltinAt, hlslIntrinsic, HlslBuiltinReference } from './hlslBuiltinReference';
+import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, HlslBuiltinReference } from './hlslBuiltinReference';
+import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
 import { computeKernels, isKernelCompletion } from './computeKernels';
@@ -734,9 +735,9 @@ function builtinDocumentation(reference: HlslBuiltinReference) {
         '```hlsl\n' + example + '\n```\n\n' + `[Microsoft Learn](${reference.url})`;
 }
 
-function hasMacroDeclaration(candidates: readonly Segment[], name: string) {
-    return candidates.some(segment => [...withoutComments(segment.text).matchAll(/^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)/gm)]
-        .some(match => match[1] === name));
+function macroDeclarations(candidates: readonly Segment[]) {
+    return new Set(candidates.flatMap(segment => [...withoutComments(segment.text.replace(/\\\r?\n/g, ''))
+        .matchAll(/^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)/gm)].map(match => match[1])));
 }
 
 connection.onHover(async (request, token) => {
@@ -792,7 +793,7 @@ connection.onHover(async (request, token) => {
     if (evaluated?.analysis.active?.inactive.some(range => offset >= range.start && offset < range.end)) return;
     if (reference.kind === 'intrinsic') {
         const candidates = await signatureCandidates(doc, segments, evaluated, token);
-        if (hasMacroDeclaration(candidates, reference.name) || evaluated?.analysis.active?.cursorMacros?.has(reference.name)) return;
+        if (macroDeclarations(candidates).has(reference.name) || evaluated?.analysis.active?.cursorMacros?.has(reference.name)) return;
         const userSignatures = hlslSignatures(candidates, reference.name);
         if (userSignatures.length) return {contents: {language: 'hlsl', value: userSignatures.map(item => item.label).join('\n')}};
     }
@@ -932,8 +933,29 @@ connection.onCompletion(async (request, token) => {
     const words = isShaderLab(doc) ? shaderKeywords(source, offset)
         : ['float', 'float2', 'float3', 'float4', 'half', 'SV_POSITION', 'SV_Target'];
     const known = new Set(items.map(item => item.name));
+    const builtinOptions = active
+        ? hlslBuiltinCompletions(source.slice(active.offset, active.offset + active.text.length), offset - active.offset) : [];
+    const definedMacros = builtinOptions[0]?.kind === 'intrinsic' ? macroDeclarations(embedded) : undefined;
+    const builtins = builtinOptions.filter(item => item.kind === 'semantic' ||
+        (!known.has(item.label) && !definedMacros?.has(item.label)));
+    if (builtins[0]?.kind === 'semantic') return builtins.map(item => ({
+        label: item.label,
+        kind: CompletionItemKind.EnumMember,
+        detail: item.detail,
+        documentation: item.summary,
+        textEdit: TextEdit.replace(sourceRange(doc, {start: active.offset + item.start, end: active.offset + item.end}), item.insertText)
+    }));
+    for (const item of builtins) known.add(item.label);
     return [
         ...completions,
+        ...builtins.map(item => ({
+            label: item.label,
+            kind: CompletionItemKind.Function,
+            detail: item.detail,
+            documentation: item.summary,
+            insertTextFormat: item.snippet ? InsertTextFormat.Snippet : InsertTextFormat.PlainText,
+            textEdit: TextEdit.replace(sourceRange(doc, {start: active.offset + item.start, end: active.offset + item.end}), item.insertText)
+        })),
         ...words.filter(label => !known.has(label)).map(label => ({label, kind: CompletionItemKind.Keyword}))
     ];
 });
@@ -988,7 +1010,7 @@ connection.onSignatureHelp(async (request, token) => {
     if (token.isCancellationRequested) return;
     const sourceSignatures = hlslSignatures(candidates, call.name);
     const intrinsic = !sourceSignatures.length && activeHlslCall(scope.text, relativeOffset, true) &&
-        !view?.cursorMacros?.has(call.name) && !hasMacroDeclaration(candidates, call.name) ? hlslIntrinsic(call.name) : undefined;
+        !view?.cursorMacros?.has(call.name) && !macroDeclarations(candidates).has(call.name) ? hlslIntrinsic(call.name) : undefined;
     const signatures = intrinsic?.signatures ?? sourceSignatures;
     if (!signatures.length) return;
     const activeSignature = Math.max(0, signatures.findIndex(signature => signature.parameters.length > call.argument));
@@ -1040,6 +1062,15 @@ connection.languages.diagnostics.on(async (request, token) => {
                     severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
                     message: 'Compute kernel function not found: ' + kernel.name
                 });
+            }
+        }
+        const programs = isShaderLab(doc) ? regions(source).filter(block => block.name === 'HLSLPROGRAM')
+            .map(block => visibleSegments(source, block.start, true)) : isCompute(doc) ? [[{text: source, offset: 0}]] : [];
+        for (const segments of programs) {
+            if (token.isCancellationRequested) break;
+            for (const issue of hlslArgumentIssues(segments)) {
+                items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning,
+                    source: 'UnityShaderAda', code: 'hlsl-intrinsic-arity', message: issue.message});
             }
         }
         if (env.version && isShaderLab(doc)) {
