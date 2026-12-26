@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.30.0 RenderDoc 调试关联 Unity 工程源码
+
+当捕获中的着色器源码行与 Unity 工程内唯一匹配的文件一致时，VS Code 可在该文件中命中普通源码断点。若源码不一致、候选不唯一或调试期间编辑了映射文件，则使用只读的捕获源码。
+
+已通过模拟回放与 VS Code 联测。Windows 原生捕获仍待验收。[调试与复现步骤](tools/renderdoc/README.md)
+
 ### 0.29.0 平台宏、着色阶段与预处理格式化
 
 变体目标可分别选择图形 API、桌面或移动平台，以及 Vertex、Fragment、Geometry、Hull 或 Domain 阶段。Compute Kernel 使用 Compute 阶段。各选项独立影响当前 Pass 的宏补全、分支和跳转。

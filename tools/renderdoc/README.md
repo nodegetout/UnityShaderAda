@@ -14,7 +14,7 @@ Click a pixel or use the arrow keys, then select **Read GPU pixel** for the type
 
 Select **VSOut positions** from an event with a vertex shader to inspect clip-space positions. **Show** selects a draw instance and broadcast view. **Previous** and **Next** move through up to 96 elements per page. Selecting another event or closing the capture closes the panel.
 
-For a debuggable Unity Direct3D capture, compile the relevant shader with `#pragma enable_d3d11_debug_symbols` before recording. Use **Debug** on a VSOut row, or click a pixel in an active color or depth output and select **Debug pixel**. VS Code opens the captured HLSL or ShaderLab as a read-only source document. Set a line breakpoint in that document or step through the invocation. The debugger shows captured inputs and changes for the current step. It lists the source text included in the recorded steps and preserves original line numbers. Only the currently bound output mip and first slice support pixel debugging. [Unity pragma directives](https://docs.unity3d.com/Manual/SL-PragmaDirectives.html)
+For a debuggable Unity Direct3D capture, compile the relevant shader with `#pragma enable_d3d11_debug_symbols` before recording. Use **Debug** on a VSOut row, or click a pixel in an active color or depth output and select **Debug pixel**. VS Code opens a matching Unity project file when the recorded source lines agree. Set a line breakpoint there or step through the invocation. The debugger switches to read-only captured source if the file changes during the session or a unique match is unavailable. It shows captured inputs and changes for the current step and preserves original line numbers. Only the currently bound output mip and first slice support pixel debugging. [Unity pragma directives](https://docs.unity3d.com/Manual/SL-PragmaDirectives.html)
 
 [RenderDoc official source v1.43](https://github.com/baldurk/renderdoc/tree/v1.43) · [Standalone Python replay setup and ABI requirements](https://github.com/baldurk/renderdoc/blob/v1.43/docs/python_api/examples/renderdoc_intro.rst) · [Replay pipeline API](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/pipestate.h)
 
@@ -62,6 +62,7 @@ The isolated VS Code host test loads the bundled Python adapter with a mock Rend
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --vertices
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --debug
+node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --debug-local
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --pixel
 ```
 
