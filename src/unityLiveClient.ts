@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 export interface UnityLiveRequest {
     assetPath: string;
-    operation: 'inspect' | 'compile' | 'materials';
+    operation: 'inspect' | 'compile' | 'materials' | 'render';
     passIndex?: number;
     keywords?: string[];
     sourceSha256?: string;
@@ -18,6 +18,12 @@ export interface UnityLiveMaterial {
     keywords: string[];
 }
 
+export interface UnityLivePreview {
+    width: number;
+    height: number;
+    pngBase64: string;
+}
+
 export interface UnityLiveResponse {
     ok: boolean;
     error?: string;
@@ -27,6 +33,7 @@ export interface UnityLiveResponse {
     compiled?: boolean;
     keywords?: string[];
     materials?: UnityLiveMaterial[];
+    preview?: UnityLivePreview;
     diagnostics?: {file: string; line: number; message: string; severity: 'warning' | 'error'}[];
 }
 
@@ -67,6 +74,31 @@ function material(value: unknown): value is UnityLiveMaterial {
     if (!value.assetPath) return true;
     const parts = value.assetPath.split('/');
     return (parts[0] === 'Assets' || parts[0] === 'Packages') && assetParts(parts);
+}
+
+function renderPreview(value: unknown): UnityLivePreview {
+    const invalid = () => new Error('Invalid Unity bridge preview image.');
+    const limit = 128 * 1024;
+    if (!record(value) || value.width !== 128 || value.height !== 128 || typeof value.pngBase64 !== 'string' ||
+        value.pngBase64.length > Math.ceil(limit / 3) * 4) throw invalid();
+    const png = Buffer.from(value.pngBase64, 'base64');
+    if (png.length < 45 || png.length > limit || png.toString('base64') !== value.pngBase64 ||
+        png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' || png.readUInt32BE(8) !== 13 ||
+        png.toString('ascii', 12, 16) !== 'IHDR' || png.readUInt32BE(16) !== value.width ||
+        png.readUInt32BE(20) !== value.height || png[24] !== 8 || png[25] !== 6 ||
+        png[26] !== 0 || png[27] !== 0 || png[28] !== 0 ||
+        png.subarray(-12).toString('hex') !== '0000000049454e44ae426082') throw invalid();
+    let data = false;
+    const end = png.length - 12;
+    for (let offset = 33; offset < end;) {
+        if (offset + 12 > end) throw invalid();
+        const size = png.readUInt32BE(offset);
+        if (offset + 12 + size > end) throw invalid();
+        if (size && png.toString('ascii', offset + 4, offset + 8) === 'IDAT') data = true;
+        offset += 12 + size;
+    }
+    if (!data) throw invalid();
+    return {width: value.width, height: value.height, pngBase64: value.pngBase64};
 }
 
 async function childDirectory(root: string, ...parts: string[]): Promise<string> {
@@ -137,6 +169,8 @@ function response(data: unknown, id: string, session: string, request: UnityLive
         typeof item.message === 'string' && (item.severity === 'warning' || item.severity === 'error')))) {
         throw new Error('Invalid Unity bridge diagnostic list.');
     }
+    if (request.operation === 'render' && data.ok && data.compiled !== true) throw new Error('Invalid Unity bridge render result.');
+    const preview = request.operation === 'render' && data.ok ? renderPreview(data.preview) : undefined;
     return {
         ok: data.ok, error: data.error as string | undefined, assetPath: request.assetPath,
         sourceSha256: data.sourceSha256,
@@ -145,6 +179,7 @@ function response(data: unknown, id: string, session: string, request: UnityLive
         keywords: data.keywords as string[] | undefined,
         materials: (materials as UnityLiveMaterial[] | undefined)?.map(({name, assetPath, keywords}) =>
             ({name, assetPath, keywords})),
+        preview,
         diagnostics: (diagnostics as UnityLiveResponse['diagnostics'])?.map(({file, line, message, severity}) =>
             ({file, line, message, severity}))
     };
@@ -156,7 +191,8 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('Invalid Unity bridge timeout.');
     const assets = request.assetPath.split('/');
     if (assets[0] !== 'Assets' || !assetParts(assets) || !/\.shader$/i.test(request.assetPath) ||
-        !['inspect', 'compile', 'materials'].includes(request.operation) ||
+        !['inspect', 'compile', 'materials', 'render'].includes(request.operation) ||
+        (request.operation === 'render' && (request.passIndex === undefined || request.sourceSha256 === undefined)) ||
         (request.passIndex !== undefined && !index(request.passIndex)) ||
         (request.keywords !== undefined && !names(request.keywords)) ||
         (request.sourceSha256 !== undefined && !hashPattern.test(request.sourceSha256))) {

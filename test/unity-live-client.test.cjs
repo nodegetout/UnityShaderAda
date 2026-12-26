@@ -89,6 +89,27 @@ test('publishes confined Unity requests, validates responses and cleans up on er
         await assertClean();
     }
 
+    const renderArgs = {...args, operation: 'render'};
+    await assert.rejects(requestUnityLive(project, {...renderArgs, passIndex: undefined}), /Invalid Unity bridge request/);
+    await assert.rejects(requestUnityLive(project, {...renderArgs, sourceSha256: undefined}), /Invalid Unity bridge request/);
+    const framed = Buffer.from('89504e470d0a1a0a0000000d494844520000008000000080080600000000000000'
+        + '00000001494441547800000000' + '0000000049454e44ae426082', 'hex');
+    const preview = {width:128, height:128, pngBase64:framed.toString('base64')};
+    const rendering = requestUnityLive(project, renderArgs);
+    const [previewName, previewRequest] = await published();
+    assert.equal(previewRequest.operation, 'render');
+    await reply(previewName, previewRequest, {preview});
+    assert.deepEqual((await rendering).preview, preview);
+    await assertClean();
+    for (const invalidPreview of [undefined, {...preview, width: 127}, {...preview, pngBase64: preview.pngBase64 + '\n'},
+        {...preview, pngBase64: Buffer.from('not a PNG').toString('base64')}]) {
+        const invalid = assert.rejects(requestUnityLive(project, renderArgs), /Invalid Unity bridge preview image/);
+        const [filename, envelope] = await published();
+        await reply(filename, envelope, {preview:invalidPreview});
+        await invalid;
+        await assertClean();
+    }
+
     await setStatus(Date.now() - 9000);
     await assert.rejects(requestUnityLive(project, args), /heartbeat/);
     await setStatus(Date.now() + 9000);
