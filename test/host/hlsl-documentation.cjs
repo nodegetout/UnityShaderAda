@@ -112,6 +112,6 @@ exports.run = async () => {
     const enabled = await signatures(feature);
     assert.equal(enabled.length, 1);
     assert.match(enabled[0].documentation, /Feature-on branch adds a bias/);
-    assert.match(await hover(feature), /Feature-on branch adds a bias/);
+    assert.match(await hover(feature), /Feature\\?-on branch adds a bias/);
     console.log('ADA_CHECK HLSL documentation hover, plaintext signature fields, overload metadata and Pass isolation');
 };
