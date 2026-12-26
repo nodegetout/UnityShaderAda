@@ -75,6 +75,10 @@ try {
         for (const name of ['VariantSmoke.shader', 'Shared.hlsl'])
             write('Assets/' + name, fs.readFileSync(path.join(fixture, name), 'utf8'));
     }
+    if (env.ADA_TARGET_TEST) {
+        const shader = path.join(root, 'tests/unity-platform-stage-import/Assets/PlatformStage.shader');
+        write('Assets/PlatformStage.shader', fs.readFileSync(shader, 'utf8'));
+    }
     if (env.ADA_PREPROCESSOR_TEST) {
         write('Assets/Preprocessor.shader', `Shader "P0/Preprocessor" {
     CGINCLUDE
@@ -172,6 +176,7 @@ try {
         [env.ADA_SURFACE_TEST, 'surface.cjs'],
         [env.ADA_PREPROCESSOR_TEST, 'preprocessor-completion.cjs'],
         [env.ADA_VARIANT_TEST, 'variant-context.cjs'],
+        [env.ADA_TARGET_TEST, 'variant-target.cjs'],
         [env.ADA_COMPUTE_TEST, 'compute.cjs'],
         [env.ADA_SHADER_NAMES_TEST, 'shader-names.cjs'],
         [env.ADA_SIGNATURE_TEST, 'signatures.cjs'],

@@ -19,7 +19,8 @@ import { visibleSourceSymbols } from './sourceSymbols';
 import { analyzeVariant } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
 import { readVariantGroups, selectedVariantMacros } from './variantGroups';
-import { variantRequests, ShaderLocation, VariantState } from './variantProtocol';
+import { variantRequests, ShaderLocation, VariantState, VariantTargetSelection } from './variantProtocol';
+import { graphicsApis, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
 import { inCommentOrString, shaderKeywords } from './shaderCompletion';
 import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
@@ -112,6 +113,7 @@ function at(doc: TextDocument, offset: number, length: number) {
 const passOptions = new Map<string, Map<string, ShaderPassContext>>();
 const selectedPasses = new Map<string, ShaderPassContext>();
 const variantSelections = new Map<string, Record<string, string> | null>();
+const variantTargets = new Map<string, VariantEnvironment>();
 
 const readSource = async (file: string) => (await loadDocument(file))?.getText();
 const describePass = (pass: ShaderPassContext) => ({id: pass.id, label: pass.label, passName: pass.passName});
@@ -143,7 +145,7 @@ async function preview(doc: TextDocument, offset: number, token: CancellationTok
     const env = await environment(doc);
     const analysis = await analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, readSource,
         (file, specifier) => resolveInclude(specifier, file, env.root, env.editorIncludes),
-        () => token.isCancellationRequested);
+        () => token.isCancellationRequested, variantTargets.get(pass.id));
     return {analysis, keywords: groups.flatMap(group => group.keywords)};
 }
 
@@ -185,7 +187,7 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
     const selections = variantSelections.get(pass.id) ?? {};
     const analyzed = await preview(doc, offset, token);
     return {
-        pass: describePass(pass), groups, selections,
+        pass: describePass(pass), groups, selections, target: variantTargets.get(pass.id),
         analyzing: analyzed !== undefined,
         reachable: analyzed === undefined || analyzed.analysis.active !== undefined,
         inactive: (analyzed?.analysis.active?.inactive ?? []).map(range =>
@@ -201,6 +203,7 @@ connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocati
     const pass = await currentPass(doc, doc.offsetAt(request.position));
     if (!pass) return false;
     if (request.mode) {
+        if (request.mode === 'static') variantTargets.delete(pass.id);
         variantSelections.set(pass.id, request.mode === 'static' ? null : {});
         return true;
     }
@@ -209,6 +212,28 @@ connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocati
     if (!group || keyword === undefined || (!group.keywords.includes(keyword) && !(group.allowsNone && keyword === '')))
         return false;
     variantSelections.set(pass.id, {...variantSelections.get(pass.id), [group.id]: keyword});
+    return true;
+});
+
+connection.onRequest(variantRequests.selectTarget, async (request: ShaderLocation & VariantTargetSelection) => {
+    const doc = documents.get(request.uri);
+    if (!doc) return false;
+    const pass = await currentPass(doc, doc.offsetAt(request.position));
+    if (!pass) return false;
+    const {graphicsApi, stage} = request;
+    if ((graphicsApi != null && !graphicsApis.includes(graphicsApi)) ||
+        (stage != null && !shaderStages.includes(stage))) return false;
+    const target = variantTargets.get(pass.id);
+    const updated = {
+        graphicsApi: graphicsApi === undefined ? target?.graphicsApi : graphicsApi ?? undefined,
+        stage: stage === undefined ? target?.stage : stage ?? undefined,
+    };
+    if (updated.graphicsApi || updated.stage) {
+        variantTargets.set(pass.id, updated);
+        if (!variantSelections.get(pass.id)) variantSelections.set(pass.id, {});
+    } else {
+        variantTargets.delete(pass.id);
+    }
     return true;
 });
 

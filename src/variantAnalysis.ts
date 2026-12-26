@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { ShaderPassContext } from './passContexts';
 import { analyzePreprocessor, unknownMacro } from './preprocessor';
 import { Segment, withoutComments } from './shader';
+import { resolvesVariantMacro, VariantEnvironment, variantEnvironmentMacros } from './variantEnvironment';
 
 export interface VariantSource {
     file: string;
@@ -23,6 +24,7 @@ export async function analyzeVariant(
     read: (file: string) => Promise<string | undefined>,
     resolve: (file: string, specifier: string) => Promise<string | undefined>,
     cancelled: () => boolean,
+    environment: VariantEnvironment = {},
 ): Promise<VariantAnalysis> {
     const sources: VariantSource[] = [];
     const root = path.normalize(pass.file);
@@ -47,9 +49,10 @@ export async function analyzeVariant(
             const capture = result === active && segment.offset <= offset && offset <= segment.offset + segment.text.length
                 ? offset - segment.offset : undefined;
             const known = new Map(macros);
-            // This preview has no selected graphics API or compiler stage.
+            // Leave compiler macros that are outside the selected context unknown.
             for (const symbol of segment.text.matchAll(/\b(?:SHADER_(?:API_\w+|STAGE_\w+|TARGET)|UNITY_(?:VERSION|EDITOR|REVERSED_Z|UV_STARTS_AT_TOP|NEAR_CLIP_VALUE))\b/g)) {
-                if (!known.has(symbol[0])) known.set(symbol[0], unknownMacro);
+                const name = symbol[0];
+                if (!known.has(name) && !resolvesVariantMacro(name, environment)) known.set(name, unknownMacro);
             }
             const parsed = await analyzePreprocessor(segment.text, known, async (specifier, _includeOffset, includeMacros) => {
                 if (cancelled() || remainingIncludes <= 0 || stack.size >= 64) return;
@@ -82,6 +85,6 @@ export async function analyzeVariant(
     await visit(root, pass.segments.map(segment => ({
         offset: segment.offset,
         text: source.slice(segment.offset, segment.offset + segment.text.length)
-    })), initial);
+    })), new Map([...initial, ...variantEnvironmentMacros(environment)]));
     return {active, sources};
 }

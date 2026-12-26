@@ -1,9 +1,13 @@
 import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
-import { PassOption, ShaderLocation, VariantState, variantRequests } from './variantProtocol';
+import { PassOption, ShaderLocation, VariantState, VariantTargetSelection, variantRequests } from './variantProtocol';
+import { graphicsApis } from './variantEnvironment';
 
 const selectPassCommand = 'unityShaderAda.selectPassContext';
 const selectVariantCommand = 'unityShaderAda.selectVariant';
+const selectTargetCommand = 'unityShaderAda.selectVariantTarget';
+const apiLabels = {d3d11: 'Direct3D 11', glcore: 'OpenGL Core', gles3: 'OpenGL ES 3', metal: 'Metal', vulkan: 'Vulkan'};
+const stageLabels = {vertex: 'Vertex', fragment: 'Fragment', compute: 'Compute'};
 
 function shaderEditor(editor?: vscode.TextEditor) {
     return editor?.document.uri.scheme === 'file' && ['shaderlab', 'UnityShader', 'hlsl'].includes(editor.document.languageId)
@@ -51,7 +55,10 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             if (state.pass) {
                 const selected = state.groups.map(group =>
                     state.selections[group.id] ?? (group.allowsNone ? '' : group.keywords[0])).filter(Boolean);
-                variantStatus.text = '$(symbol-keyword) Variant: ' + (state.analyzing ? selected.join(', ') || 'Default' : 'Static');
+                const target = [state.target?.graphicsApi && apiLabels[state.target.graphicsApi],
+                    state.target?.stage && stageLabels[state.target.stage]].filter(Boolean);
+                variantStatus.text = '$(symbol-keyword) Variant: ' + (state.analyzing ? selected.join(', ') || 'Default' : 'Static') +
+                    (target.length ? ' · ' + target.join(' / ') : '');
                 variantStatus.tooltip = 'Choose keywords for ' + state.pass.label;
                 variantStatus.show();
             } else {
@@ -122,9 +129,10 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 void vscode.window.showInformationMessage('Place the cursor in a shader program or choose a Pass context for this include.');
                 return;
             }
-            const choices: (vscode.QuickPickItem & {mode?: 'static' | 'default'; groupId?: string})[] = [
+            const choices: (vscode.QuickPickItem & {mode?: 'static' | 'default'; groupId?: string; target?: boolean})[] = [
                 {label: 'Static source', description: 'Show all branches', mode: 'static'},
                 {label: 'Default variant', description: 'Reset keyword choices', mode: 'default'},
+                {label: 'Select graphics API or shader stage…', target: true},
                 ...state.groups.map(group => ({
                     label: '#pragma ' + group.pragma + ' ' + group.keywords.join(' '),
                     description: state.selections[group.id] || (group.allowsNone ? '(none)' : group.keywords[0]),
@@ -133,6 +141,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             ];
             const choice = await vscode.window.showQuickPick(choices, {placeHolder: state.pass.label});
             if (!choice) return;
+            if (choice.target) return vscode.commands.executeCommand(selectTargetCommand);
             if (choice.mode) {
                 await client.sendRequest(variantRequests.selectVariant, {...target, mode: choice.mode});
                 schedule();
@@ -146,6 +155,37 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             if (!keyword) return;
             await client.sendRequest(variantRequests.selectVariant, {...target, groupId: group.id, keyword: keyword.keyword});
             schedule();
+        }),
+        vscode.commands.registerCommand(selectTargetCommand, async (selection?: VariantTargetSelection) => {
+            const editor = shaderEditor(vscode.window.activeTextEditor);
+            if (!editor) return;
+            const target = location(editor);
+            if (!selection) {
+                const state = await client.sendRequest<VariantState>(variantRequests.state, target);
+                if (!state.pass) {
+                    void vscode.window.showInformationMessage('Place the cursor in a shader program or choose a Pass context for this include.');
+                    return;
+                }
+                const choices: (vscode.QuickPickItem & {selection?: VariantTargetSelection})[] = [
+                    {label: 'Graphics API', kind: vscode.QuickPickItemKind.Separator},
+                    {label: 'Automatic', selection: {graphicsApi: null}, description: !state.target?.graphicsApi ? 'Current' : undefined},
+                    ...graphicsApis.map(graphicsApi => ({
+                        label: apiLabels[graphicsApi], selection: {graphicsApi},
+                        description: state.target?.graphicsApi === graphicsApi ? 'Current' : undefined
+                    })),
+                    {label: 'Shader stage', kind: vscode.QuickPickItemKind.Separator},
+                    {label: 'Automatic', selection: {stage: null}, description: !state.target?.stage ? 'Current' : undefined},
+                    ...(['vertex', 'fragment'] as const).map(stage => ({
+                        label: stageLabels[stage], selection: {stage},
+                        description: state.target?.stage === stage ? 'Current' : undefined
+                    })),
+                ];
+                selection = (await vscode.window.showQuickPick(choices, {placeHolder: state.pass.label}))?.selection;
+                if (!selection) return;
+            }
+            const applied = await client.sendRequest<boolean>(variantRequests.selectTarget, {...target, ...selection});
+            schedule();
+            return applied;
         })
     );
     schedule();

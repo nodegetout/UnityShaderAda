@@ -1,11 +1,13 @@
 import type { Position, Range } from 'vscode-languageserver-types';
 import type { VariantGroup } from './variantGroups';
+import type { GraphicsApi, ShaderStage, VariantEnvironment } from './variantEnvironment';
 
 export const variantRequests = {
     passes: 'unityShaderAda/passContexts',
     selectPass: 'unityShaderAda/selectPass',
     state: 'unityShaderAda/variantState',
     selectVariant: 'unityShaderAda/selectVariant',
+    selectTarget: 'unityShaderAda/selectVariantTarget',
 };
 
 export interface ShaderLocation {
@@ -26,4 +28,10 @@ export interface VariantState {
     analyzing: boolean;
     reachable: boolean;
     inactive: Range[];
+    target?: VariantEnvironment;
+}
+
+export interface VariantTargetSelection {
+    graphicsApi?: GraphicsApi | null;
+    stage?: ShaderStage | null;
 }

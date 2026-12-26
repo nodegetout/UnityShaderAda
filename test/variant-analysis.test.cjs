@@ -61,4 +61,13 @@ test('propagates selected keyword and include-point macros without moving source
     assert.match(other.active.segments[0].text, /float activeB;/);
     assert.match(other.active.segments[0].text, /float disabled;/);
     assert.ok(!other.active.cursorMacros.has('PASS_A'));
+
+    const metal = await analyzeVariant(a, shared, source.indexOf('float cursor'), new Map(),
+        async file => files.get(file), async (from, name) => path.resolve(path.dirname(from), name), () => false,
+        {graphicsApi: 'metal', stage: 'fragment'});
+    assert.match(metal.active.segments[0].text, /float platformB;/);
+    assert.doesNotMatch(metal.active.segments[0].text, /float platformA;/);
+    assert.equal(metal.active.cursorMacros.get('SHADER_API_METAL'), '1');
+    assert.equal(metal.active.cursorMacros.get('SHADER_STAGE_FRAGMENT'), '1');
+    assert.ok(!metal.active.cursorMacros.has('SHADER_API_D3D11'));
 });

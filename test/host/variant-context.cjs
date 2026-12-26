@@ -35,6 +35,8 @@ exports.run = async () => {
     assert.match(await definition('SelectedPassColor'), /1, 0, 0/);
     assert.match(await definition('SelectedVariantColor'), /0, 0, 0/);
     assert.ok((await macros()).includes('PASS_A'));
+    assert.ok(await vscode.commands.executeCommand('unityShaderAda.selectVariantTarget', {graphicsApi:'metal', stage:'vertex'}));
+    assert.ok((await macros()).includes('SHADER_API_METAL'));
 
     editor.selection = new vscode.Selection(position('SelectedVariantColor'), position('SelectedVariantColor'));
     assert.ok(await vscode.commands.executeCommand('unityShaderAda.selectVariant', {groupId, keyword: 'FEATURE_ON'}));
@@ -46,6 +48,12 @@ exports.run = async () => {
     assert.match(await definition('SelectedVariantColor'), /0, 0, 0/);
     const visible = await macros();
     assert.ok(visible.includes('PASS_B') && !visible.includes('PASS_A'));
+    assert.ok(!visible.includes('SHADER_API_METAL'));
+    assert.ok(await vscode.commands.executeCommand('unityShaderAda.selectVariantTarget', {graphicsApi:'vulkan', stage:'fragment'}));
+    assert.ok((await macros()).includes('SHADER_API_VULKAN'));
+    assert.ok(await vscode.commands.executeCommand('unityShaderAda.selectPassContext', {id: passes[0]}));
+    assert.ok((await macros()).includes('SHADER_API_METAL'));
+    assert.ok(await vscode.commands.executeCommand('unityShaderAda.selectPassContext', {id: passes[1]}));
 
     assert.ok(await vscode.commands.executeCommand('unityShaderAda.selectVariant', {groupId, keyword: 'FEATURE_ON'}));
     assert.match(await definition('SelectedVariantColor'), /0, 0, 1/);
@@ -58,5 +66,5 @@ exports.run = async () => {
     assert.match(await definition('SelectedPassColor'), /0, 1, 0/);
     assert.equal(readFileSync(shader.uri.fsPath, 'utf8'), shaderOriginal);
     assert.equal(include.isDirty, false);
-    console.log('ADA_CHECK Pass A/B and FEATURE_ON on/off select the correct shared include definitions and macros');
+    console.log('ADA_CHECK Pass A/B, targets and FEATURE_ON on/off select the correct shared include definitions and macros');
 };
