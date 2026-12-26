@@ -122,6 +122,10 @@
         "title": "UnityShaderAda: Select Pass Context"
       },
       {
+        "command": "unityShaderAda.selectComputeKernel",
+        "title": "UnityShaderAda: Select Compute Kernel"
+      },
+      {
         "command": "unityShaderAda.selectVariant",
         "title": "UnityShaderAda: Select Shader Variant"
       },

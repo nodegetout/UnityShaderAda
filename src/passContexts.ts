@@ -7,6 +7,8 @@ export interface ShaderPassContext {
     offset: number;
     label: string;
     passName?: string;
+    kernelName?: string;
+    kernelMacros?: ReadonlyMap<string, string>;
     segments: Segment[];
 }
 

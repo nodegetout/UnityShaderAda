@@ -63,5 +63,9 @@ exports.run = async () => {
     moveCursor('KernelA');
     await definition('KernelA', 'KernelValue', 1);
     await definition('KernelA', 'FeatureValue', 4);
+    assert.equal(await vscode.commands.executeCommand('unityShaderAda.selectVariantTarget', {stage: 'vertex'}), false);
+    assert.equal(await selectKernel(undefined), true);
+    const all = await macros('KernelA');
+    assert.ok(!all.includes(selected) && !all.includes(excluded), JSON.stringify(all));
     console.log('PASS: compute kernel macros, numeric values, distinct variant selections, and F12.');
 };

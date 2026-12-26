@@ -3,8 +3,9 @@ const {mkdirSync, mkdtempSync, rmSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 
-const temp = mkdtempSync(join(tmpdir(), 'ada-compute-kernel-context-'));
-const code = process.env.VSCODE_EXECUTABLE || '/Applications/Visual Studio Code.app/Contents/MacOS/Code';
+const temp = mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'ada-compute-'));
+const code = process.env.VSCODE_EXECUTABLE ||
+    (process.platform === 'darwin' ? '/Applications/Visual Studio Code.app/Contents/MacOS/Code' : 'code');
 const extension = resolve(process.argv[2] || join(__dirname, '../..'));
 const project = join(temp, 'project');
 const env = {...process.env};
