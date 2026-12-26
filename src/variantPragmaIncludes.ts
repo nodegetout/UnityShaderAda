@@ -26,6 +26,11 @@ interface PassVariantGroups {
     incomplete: boolean;
 }
 
+export interface VariantPragmaIncludeOptions {
+    /** Opt-in for older Unity versions. Return true only for project-owned ordinary headers. */
+    legacyOrdinaryInclude?: (resolvedFile: string) => boolean;
+}
+
 function countAtOrBefore(offsets: readonly number[], offset: number): number {
     let low = 0;
     let high = offsets.length;
@@ -60,6 +65,7 @@ export async function readPassVariantGroups(
     read: (file: string) => Promise<string | undefined>,
     resolve: (from: string, specifier: string) => Promise<string | undefined>,
     cancelled: () => boolean = () => false,
+    options: VariantPragmaIncludeOptions = {},
 ): Promise<PassVariantGroups> {
     const groups = new Map<string, VariantGroup>();
     const locations: VariantGroupLocation[] = [];
@@ -105,16 +111,22 @@ export async function readPassVariantGroups(
                             ...(offset === 0 ? {line: logical.line(physical)} : {})});
                     }
                 }
-            } else if (directive === 'include_with_pragmas') {
+            } else if (directive === 'include_with_pragmas' ||
+                (directive === 'include' && options.legacyOrdinaryInclude)) {
+                const ordinary = directive === 'include';
                 const literal = /^[ \t]*(?:"([^"\r\n]+)"|<([^>\r\n]+)>)[ \t]*$/.exec(args);
-                if (conditionalDepth || !literal || depth >= maxDepth) {
+                if (conditionalDepth || !literal) {
+                    if (!ordinary) incomplete = true;
+                    continue;
+                }
+                if (!ordinary && depth >= maxDepth) {
                     incomplete = true;
                     continue;
                 }
                 const specifier = literal[1] ?? literal[2];
                 const key = JSON.stringify([normalize(file), specifier]);
                 if (!resolved.has(key)) {
-                    if (resolved.size >= maxResolutions || visited.size - 1 >= maxFiles) {
+                    if (resolved.size >= maxResolutions) {
                         incomplete = true;
                         continue;
                     }
@@ -123,11 +135,16 @@ export async function readPassVariantGroups(
                 if (cancelled()) return;
                 const target = resolved.get(key);
                 if (!target) {
+                    if (!ordinary) incomplete = true;
+                    continue;
+                }
+                if (ordinary && !options.legacyOrdinaryInclude?.(target)) continue;
+                const identity = normalize(target);
+                if (visited.has(identity)) continue;
+                if (depth >= maxDepth || visited.size - 1 >= maxFiles) {
                     incomplete = true;
                     continue;
                 }
-                const identity = normalize(target);
-                if (visited.has(identity)) continue;
                 visited.add(identity);
                 const included = await read(target).catch(() => undefined);
                 if (cancelled()) return;
