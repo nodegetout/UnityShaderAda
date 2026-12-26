@@ -3,6 +3,7 @@ Shader "Hidden/UnityShaderAda/LiveMaterialPreview"
     Properties
     {
         _MainTex ("Preview Texture", 2D) = "white" {}
+        _Tint ("Preview Tint", Color) = (1, 1, 1, 1)
     }
     SubShader
     {
@@ -17,15 +18,15 @@ Shader "Hidden/UnityShaderAda/LiveMaterialPreview"
             #include "UnityCG.cginc"
 
             sampler2D _MainTex;
+            float4 _Tint;
 
             float4 Frag(v2f_img input) : SV_Target
             {
                 float4 color = tex2D(_MainTex, input.uv);
                 #if defined(PREVIEW_RED)
-                return color.grba;
-                #else
-                return color;
+                color = color.grba;
                 #endif
+                return color * _Tint;
             }
             ENDCG
         }

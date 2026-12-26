@@ -19,8 +19,11 @@ const other = 'Assets/Other.shader';
 const plain = 'Assets/Plain.mat';
 const featured = 'Assets/Featured.mat';
 const texture = 'Assets/Green.asset';
+const tinted = 'Assets/Tinted.mat';
 const log = path.join(project, 'Editor.log');
 const queue = path.join(project, 'Temp', 'UnityShaderAda', 'v1');
+const refreshHost = process.env.ADA_LIVE_MATERIAL_REFRESH_HOST === '1';
+const audit = 'material-preview-audit.json';
 const write = (relative, content) => {
     const destination = path.join(project, relative);
     fs.mkdirSync(path.dirname(destination), {recursive: true});
@@ -39,6 +42,15 @@ write('ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: ' + version + '\n'
 write('Packages/manifest.json', '{"dependencies":{}}\n');
 fs.cpSync(path.join(extensionRoot, 'unity', 'com.nodegetout.unityshaderada'),
     path.join(project, 'Packages', 'com.nodegetout.unityshaderada'), {recursive: true});
+
+if (refreshHost) {
+    const bridge = 'Packages/com.nodegetout.unityshaderada/Editor/ShaderLiveBridge.cs';
+    const implementation = text(path.join(project, bridge));
+    const publish = 'Publish(Path.Combine(Responses, id + ".json"), response);';
+    assert.ok(implementation.includes(publish));
+    write(bridge, implementation.replace(publish,
+        'if (request.operation == "render" && response.ok) Publish(Path.Combine(Queue, "' + audit + '"), response);\n            ' + publish));
+}
 
 console.log('Project:', project);
 console.log('Log:', log);
@@ -65,7 +77,7 @@ async function main() {
     const heartbeat = await waitFor('bridge heartbeat', () => json(path.join(queue, 'status.json')), 90000);
     await waitFor('preview material fixture', () => text(log).includes('UNITY_ADA_MATERIAL_PREVIEW_READY'));
     assert.match(heartbeat.session, /^[a-f0-9]{32}$/);
-    const before = new Map([asset, other, plain, featured, texture].map(file => [file, hash(file)]));
+    const before = new Map([asset, other, plain, featured, tinted, texture].map(file => [file, hash(file)]));
     const request = async (overrides = {}) => {
         const id = randomUUID().replaceAll('-', '');
         const file = path.join(queue, 'requests', id + '.json');
@@ -101,8 +113,10 @@ async function main() {
     const white = [255, 255, 255, 255];
     const green = [0, 255, 0, 255];
     const red = [255, 0, 0, 255];
+    assert.match(text(path.join(project, plain)), /^    - _Tint: \{r: 1, g: 1, b: 1, a: 1\}$/m);
     await expectRender({}, white);
     await expectRender(material(plain), green);
+    await expectRender(material(tinted), [0, 0, 0, 255]);
     await expectRender(material(featured), red, ['PREVIEW_RED']);
     await expectRender({...material(featured), keywords: []}, green);
     await expectRender(material(featured), red, ['PREVIEW_RED']);
@@ -125,8 +139,13 @@ async function main() {
     if (process.env.ADA_LIVE_MATERIAL_HOST === '1')
         await runLiveHost(project, 'unity-live-material-preview.cjs', extensionRoot);
 
+    if (refreshHost) {
+        fs.rmSync(path.join(queue, audit), {force: true});
+        await runLiveHost(project, 'unity-live-material-preview-refresh.cjs', extensionRoot);
+    }
+
     for (const [file, original] of before) assert.equal(hash(file), original, file);
-    console.log('ADA_CHECK Material preview default white, saved texture green, saved keyword red, explicit empty keywords green. Guards passed and sources unchanged.');
+    console.log('ADA_CHECK Material preview default white, saved texture green, saved tint black, saved keyword red, explicit empty keywords green. Guards passed and sources unchanged.');
 }
 
 main().catch(error => {
