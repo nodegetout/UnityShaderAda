@@ -273,7 +273,9 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
             const suffix = tokens[next] ? clean.slice(tokens[next].index, tokens[next].index + 3) : '';
             if (/^(?:=(?!=)|(?:[+\-*/%&|^]|<<|>>)=|\+\+|--)/.test(suffix)) return true;
             if (suffix.startsWith('(')) return false;
-            return /(?:^|[^+])\+\+\s*$|(?:^|[^-])--\s*$/.test(clean.slice(Math.max(0, start - 24), start));
+            while (start > 0 && /\s/.test(clean[start - 1])) start--;
+            const prefix = clean.slice(Math.max(0, start - 2), start);
+            return (prefix === '++' || prefix === '--') && clean[start - 3] !== prefix[0];
         }
         for (const [index, selector] of tokens.entries()) {
             const dot = tokens[index - 1];
