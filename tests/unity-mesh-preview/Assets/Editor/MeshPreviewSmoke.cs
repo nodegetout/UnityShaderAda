@@ -10,7 +10,7 @@ public static class MeshPreviewSmoke
         if (shader == null)
             throw new InvalidOperationException("The Mesh preview Shader did not import.");
 
-        var main = new Mesh { name = "Preview Shapes" };
+        var main = new Mesh { name = "Shapes" };
         main.vertices = new[] {
             new Vector3(-1.25f, -0.55f, 0), new Vector3(1.25f, -0.55f, 0),
             new Vector3(1.25f, 0.55f, 0), new Vector3(-1.25f, 0.55f, 0),
