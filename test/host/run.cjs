@@ -33,6 +33,11 @@ function write(name, content) {
 
 try {
     write('Assets/Math.hlsl', 'float4 ApplyTransform(float4 p) { return p; }\n');
+    if (env.ADA_VARIANT_TEST) {
+        const fixture = path.join(root, 'tests/unity-variant-import/Assets');
+        for (const name of ['VariantSmoke.shader', 'Shared.hlsl'])
+            write('Assets/' + name, fs.readFileSync(path.join(fixture, name), 'utf8'));
+    }
     if (env.ADA_PREPROCESSOR_TEST) {
         write('Assets/Preprocessor.shader', `Shader "P0/Preprocessor" {
     CGINCLUDE
@@ -128,7 +133,8 @@ try {
         [env.ADA_EXTERNAL_TEST, 'external.cjs'],
         [env.ADA_HOVER_TEST, 'hover.cjs'],
         [env.ADA_SURFACE_TEST, 'surface.cjs'],
-        [env.ADA_PREPROCESSOR_TEST, 'preprocessor-completion.cjs']
+        [env.ADA_PREPROCESSOR_TEST, 'preprocessor-completion.cjs'],
+        [env.ADA_VARIANT_TEST, 'variant-context.cjs']
     ];
     const testFile = testFiles.find(([enabled]) => enabled)?.[1] ?? 'navigation.cjs';
     const result = spawnSync(code, [
