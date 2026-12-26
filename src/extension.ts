@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 import { LanguageClient, TransportKind } from 'vscode-languageclient/node';
 
+import { hdrpDeprecatedNotification } from './hdrpNotice';
+
 let client: LanguageClient | undefined;
 
 export async function activate(context: vscode.ExtensionContext) {
@@ -10,6 +12,14 @@ export async function activate(context: vscode.ExtensionContext) {
     }, {
         documentSelector: ['shaderlab', 'hlsl'].map(language => ({ scheme: 'file', language }))
     });
+    const notified = new Set<string>();
+    context.subscriptions.push(client.onNotification(hdrpDeprecatedNotification, ({ projectRoot }: { projectRoot: string }) => {
+        if (notified.has(projectRoot)) return;
+        notified.add(projectRoot);
+        void vscode.window.showWarningMessage(
+            'Unity 7 has deprecated HDRP. This project configures HDRP in Graphics or Quality settings: ' + projectRoot
+        );
+    }));
     await client.start();
 }
 
