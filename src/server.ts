@@ -167,7 +167,11 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
         const {groups, skippedKeywords} = readVariantPragmas(segments.map(segment => segment.text));
         return {env, resolve, groups: applyVariantSkips(groups, skippedKeywords), origins: {}, incomplete: false};
     }
-    const catalog = await readPassVariantGroups({file: pass.file, segments}, readSource, resolve, () => token.isCancellationRequested);
+    // Unity 2022.3.62f3 accepts variant pragmas from ordinary project includes on Metal.
+    const legacyOrdinaryInclude = env.version?.startsWith('2022.3.') ? (file: string) =>
+        isUnityProjectSource(env.root, file) || /^Library[\\/]PackageCache[\\/]/.test(path.relative(env.root, file)) : undefined;
+    const catalog = await readPassVariantGroups({file: pass.file, segments}, readSource, resolve,
+        () => token.isCancellationRequested, {legacyOrdinaryInclude});
     const origins = Object.fromEntries(catalog.locations.filter(location => location.file !== pass.file)
         .map(location => [location.groupId, {uri: pathToFileURL(location.file).href, line: location.line}]));
     const {skippedKeywords} = readVariantPragmas(catalog.pragmaSources);
