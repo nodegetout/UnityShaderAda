@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const {realpathSync} = require('node:fs');
 const vscode = require('vscode');
 
 exports.run = async () => {
@@ -48,7 +49,7 @@ exports.run = async () => {
     }
 
     const brightness = 'ApplyBrightness(0.4)';
-    assert.equal((await definition(brightness)).uri.toString(), include.toString());
+    assert.equal(realpathSync((await definition(brightness)).uri.fsPath), realpathSync(include.fsPath));
     const [brightnessSignature] = await signatures(brightness);
     check(brightnessSignature, {
         label: 'float ApplyBrightness(float amount)',
@@ -82,7 +83,7 @@ exports.run = async () => {
     ]) {
         const call = 'PassHelper(' + argument + ')';
         const location = await definition(call);
-        assert.equal(location.uri.toString(), doc.uri.toString());
+        assert.equal(realpathSync(location.uri.fsPath), realpathSync(doc.uri.fsPath));
         const localSignatures = await signatures(call);
         assert.equal(localSignatures.length, 1);
         check(localSignatures[0], {

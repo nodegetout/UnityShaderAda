@@ -1,10 +1,10 @@
-const {cpSync, mkdtempSync, rmSync} = require('node:fs');
+const {cpSync, mkdtempSync, realpathSync, rmSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 const {runLiveHost} = require('../unity-live-host.cjs');
 
 async function main() {
-    const workspace = mkdtempSync(join(tmpdir(), 'ada-hlsl-documentation-'));
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'ada-hlsl-documentation-')));
     const extension = resolve(process.env.ADA_EXTENSION_ROOT || join(__dirname, '../..'));
     try {
         cpSync(join(__dirname, 'Assets'), join(workspace, 'Assets'), {recursive: true});
