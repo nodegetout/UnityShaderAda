@@ -140,3 +140,59 @@ test('bounds recursion and checks cancellation before reading resolved paths', a
     }, () => cancelled);
     assert.deepEqual(stopped, {groups: [], locations: [], pragmaSources: [], incomplete: true});
 });
+
+test('opts into direct project-owned ordinary headers while ignoring missing or excluded headers', async () => {
+    const source = [
+        '#include "project.hlsl"',
+        '#include "again/../project.hlsl"',
+        '#include "UnityCG.cginc"',
+        '#include "missing.cginc"',
+        '#if UNKNOWN',
+        '#include "conditional.hlsl"',
+        '#endif',
+        '#pragma multi_compile _ ROOT',
+    ].join('\n');
+    const pass = {file: '/Assets/Asset.shader', segments: [{offset: 0, text: source}]};
+    const ordinary = [
+        '#pragma multi_compile _ LEGACY',
+        '#pragma skip_variants LEGACY_UNUSED',
+        '#include_with_pragmas "special-child.hlsl"',
+        '#include "ordinary-child.hlsl"',
+    ].join('\n');
+    const io = repo({
+        '/Assets/project.hlsl': ordinary,
+        '/Assets/special-child.hlsl': '#pragma multi_compile _ CHILD',
+        '/Assets/ordinary-child.hlsl': '#pragma multi_compile _ CHILD',
+    });
+    const resolve = async (from, specifier) => {
+        if (specifier === 'UnityCG.cginc') return '/Unity/CGIncludes/UnityCG.cginc';
+        if (specifier === 'missing.cginc') return undefined;
+        return io.resolve(from, specifier);
+    };
+    const withoutOptIn = await readPassVariantGroups(pass, io.read, resolve);
+    assert.deepEqual(withoutOptIn.groups.map(group => group.keywords), [['ROOT']]);
+    assert.deepEqual(io.resolutions, []);
+
+    const result = await readPassVariantGroups(pass, io.read, resolve, undefined,
+        {legacyOrdinaryInclude: file => file.startsWith('/Assets/')});
+    assert.deepEqual(result.groups.map(group => group.keywords), [['LEGACY'], ['ROOT']]);
+    assert.equal(result.incomplete, false);
+    assert.deepEqual(io.reads, ['/Assets/project.hlsl']);
+    assert.deepEqual(result.locations[0], {groupId: result.groups[0].id, file: '/Assets/project.hlsl', offset: 0, line: 0});
+    assert.ok(result.pragmaSources.includes('#pragma skip_variants LEGACY_UNUSED'));
+});
+
+test('upgrades a direct ordinary header when a later pragma-eligible edge reaches it', async () => {
+    const pass = {file: '/Assets/Asset.shader', segments: [{offset: 0, text:
+        '#include "both.hlsl"\n#include_with_pragmas "both.hlsl"'}]};
+    const io = repo({
+        '/Assets/both.hlsl': '#pragma multi_compile _ BOTH\n#include_with_pragmas "child.hlsl"\n#include "plain.hlsl"',
+        '/Assets/child.hlsl': '#pragma multi_compile _ CHILD\n#include_with_pragmas "both.hlsl"',
+        '/Assets/plain.hlsl': '#pragma multi_compile _ NO',
+    });
+    const result = await readPassVariantGroups(pass, io.read, io.resolve, undefined, {legacyOrdinaryInclude: () => true});
+    assert.equal(result.incomplete, false);
+    assert.deepEqual(io.reads, ['/Assets/both.hlsl', '/Assets/child.hlsl']);
+    assert.deepEqual(result.groups.map(group => group.keywords), [['BOTH'], ['CHILD']]);
+    assert.deepEqual(result.pragmaSources, ['#pragma multi_compile _ BOTH', '#pragma multi_compile _ CHILD']);
+});

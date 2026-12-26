@@ -26,6 +26,11 @@ interface PassVariantGroups {
     incomplete: boolean;
 }
 
+export interface VariantPragmaIncludeOptions {
+    /** Opt-in for older Unity versions. Return true only for project-owned ordinary headers. */
+    legacyOrdinaryInclude?: (resolvedFile: string) => boolean;
+}
+
 function countAtOrBefore(offsets: readonly number[], offset: number): number {
     let low = 0;
     let high = offsets.length;
@@ -60,21 +65,25 @@ export async function readPassVariantGroups(
     read: (file: string) => Promise<string | undefined>,
     resolve: (from: string, specifier: string) => Promise<string | undefined>,
     cancelled: () => boolean = () => false,
+    options: VariantPragmaIncludeOptions = {},
 ): Promise<PassVariantGroups> {
     const groups = new Map<string, VariantGroup>();
     const locations: VariantGroupLocation[] = [];
     const pragmaSources: string[] = [];
-    const visited = new Set([normalize(pass.file)]);
+    const eligible = new Set([normalize(pass.file)]);
+    const legacy = new Set<string>();
+    const sources = new Map<string, string | undefined>();
     const resolved = new Map<string, string | undefined>();
     let incomplete = false;
     let totalLength = 0;
 
-    async function visit(file: string, source: string, offset: number, depth: number): Promise<void> {
-        if (source.length > maxSourceLength || totalLength + source.length > maxTotalLength) {
+    async function visit(file: string, source: string, offset: number, depth: number,
+        mode: 'full' | 'direct-only' | 'includes-only' = 'full'): Promise<void> {
+        if (source.length > maxSourceLength || (mode !== 'includes-only' && totalLength + source.length > maxTotalLength)) {
             incomplete = true;
             return;
         }
-        totalLength += source.length;
+        if (mode !== 'includes-only') totalLength += source.length;
         const logical = logicalSource(source);
         let conditionalDepth = 0;
         for (const match of logical.text.matchAll(/^([ \t\uFEFF]*)#[ \t]*(\w+)\b([^\r\n]*)/gm)) {
@@ -91,7 +100,7 @@ export async function readPassVariantGroups(
             } else if ((directive === 'elif' || directive === 'else') && !conditionalDepth) {
                 incomplete = true;
                 return;
-            } else if (directive === 'pragma') {
+            } else if (directive === 'pragma' && mode !== 'includes-only') {
                 const pragma = match[0].trimStart();
                 if (!conditionalDepth) pragmaSources.push(pragma);
                 else if (/^[ \t]*skip_variants\b/.test(args)) incomplete = true;
@@ -105,16 +114,18 @@ export async function readPassVariantGroups(
                             ...(offset === 0 ? {line: logical.line(physical)} : {})});
                     }
                 }
-            } else if (directive === 'include_with_pragmas') {
+            } else if (mode !== 'direct-only' && (directive === 'include_with_pragmas' ||
+                (directive === 'include' && depth === 0 && options.legacyOrdinaryInclude))) {
+                const ordinary = directive === 'include';
                 const literal = /^[ \t]*(?:"([^"\r\n]+)"|<([^>\r\n]+)>)[ \t]*$/.exec(args);
                 if (conditionalDepth || !literal || depth >= maxDepth) {
-                    incomplete = true;
+                    if (!ordinary) incomplete = true;
                     continue;
                 }
                 const specifier = literal[1] ?? literal[2];
                 const key = JSON.stringify([normalize(file), specifier]);
                 if (!resolved.has(key)) {
-                    if (resolved.size >= maxResolutions || visited.size - 1 >= maxFiles) {
+                    if (resolved.size >= maxResolutions) {
                         incomplete = true;
                         continue;
                     }
@@ -123,19 +134,29 @@ export async function readPassVariantGroups(
                 if (cancelled()) return;
                 const target = resolved.get(key);
                 if (!target) {
-                    incomplete = true;
+                    if (!ordinary) incomplete = true;
                     continue;
                 }
+                if (ordinary && !options.legacyOrdinaryInclude?.(target)) continue;
                 const identity = normalize(target);
-                if (visited.has(identity)) continue;
-                visited.add(identity);
-                const included = await read(target).catch(() => undefined);
-                if (cancelled()) return;
-                if (included === undefined) {
+                if (eligible.has(identity) || (ordinary && legacy.has(identity))) continue;
+                if (!sources.has(identity) && sources.size >= maxFiles) {
                     incomplete = true;
                     continue;
                 }
-                await visit(target, included, 0, depth + 1);
+                const upgrade = !ordinary && legacy.has(identity);
+                (ordinary ? legacy : eligible).add(identity);
+                const included = upgrade ? sources.get(identity) : await read(target).catch(() => undefined);
+                if (cancelled()) return;
+                const usable = included !== undefined && included.length <= maxSourceLength &&
+                    (upgrade || totalLength + included.length <= maxTotalLength);
+                // Hold only bounded legacy headers that a later eligible edge can upgrade.
+                sources.set(identity, ordinary && usable ? included : undefined);
+                if (!usable) {
+                    incomplete = true;
+                    continue;
+                }
+                await visit(target, included, 0, depth + 1, ordinary ? 'direct-only' : upgrade ? 'includes-only' : 'full');
             }
         }
         if (conditionalDepth) incomplete = true;
