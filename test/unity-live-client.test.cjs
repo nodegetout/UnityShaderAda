@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {setTimeout: sleep} = require('node:timers/promises');
 const {test} = require('node:test');
-const {requestUnityLive, isUnityLiveMeshPath, unityLiveMeshHash, defaultUnityLiveCamera} =
+const {requestUnityLive, isUnityLiveMeshPath, unityLiveMeshHash, defaultUnityLiveCamera, isUnityLiveCamera} =
     require('../out/unityLiveClient');
 
 test('publishes confined Unity requests, validates responses and cleans up on errors and cancellation', async t => {
@@ -300,6 +300,10 @@ test('transports bounded mesh enumeration and preview requests with verified ech
         + '00000001494441547800000000' + '0000000049454e44ae426082', 'hex');
     const preview = {width: 128, height: 128, pngBase64: png.toString('base64')};
     const renderReply = {compiled: true, camera: defaultUnityLiveCamera, preview};
+    assert.equal(isUnityLiveCamera(defaultUnityLiveCamera), true);
+    assert.equal(isUnityLiveCamera({azimuth: -180, elevation: 85, fieldOfView: 90}), true);
+    assert.equal(isUnityLiveCamera({azimuth: 25, elevation: 20, fieldOfView: 14}), false);
+    assert.equal(isUnityLiveCamera({azimuth: 25, elevation: 20, fieldOfView: 32.5}), false);
 
     for (const operation of [listArgs, renderArgs]) {
         for (const override of [{sourceSha256: undefined}, {passIndex: 0}, {mesh: undefined}]) {
@@ -356,8 +360,9 @@ test('transports bounded mesh enumeration and preview requests with verified ech
     }
 
     const meshes = [
-        {name: 'First', localId: '-9223372036854775808', subMeshCount: 1},
-        {name: 'Last', localId: '9223372036854775807', subMeshCount: 256},
+        {name: 'First', localId: '-9223372036854775808', subMeshCount: 1, isMain: true},
+        {name: 'Legacy', localId: '0', subMeshCount: 2},
+        {name: 'Last', localId: '9223372036854775807', subMeshCount: 256, isMain: false},
     ];
     const listing = requestUnityLive(project, listArgs, {timeoutMs: 2000});
     await exchange({mesh, meshes}, request => {
@@ -372,6 +377,7 @@ test('transports bounded mesh enumeration and preview requests with verified ech
     for (const data of [
         {mesh: {...mesh, sha256:'d'.repeat(64)}, meshes}, {meshes}, {mesh},
         {mesh, meshes:[{...meshes[0], subMeshCount:257}]}, {mesh, meshes:[meshes[0], meshes[0]]},
+        {mesh, meshes:[{...meshes[0], isMain:'true'}]}, {mesh, meshes:[{...meshes[0], isMain:null}]},
         {mesh, meshes:Array.from({length:65}, (_, i) => ({...meshes[0], localId:String(i)}))},
     ]) {
         const invalid = assert.rejects(requestUnityLive(project, listArgs, {timeoutMs: 2000}), /mesh/i);

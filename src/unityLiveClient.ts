@@ -30,6 +30,7 @@ export interface UnityLiveMeshInfo {
     name: string;
     localId: string;
     subMeshCount: number;
+    isMain?: boolean;
 }
 
 export interface UnityLiveCamera {
@@ -129,6 +130,10 @@ function camera(value: unknown): UnityLiveCamera | undefined {
     return {azimuth: value.azimuth, elevation: value.elevation, fieldOfView: value.fieldOfView};
 }
 
+export function isUnityLiveCamera(value: unknown): value is UnityLiveCamera {
+    return camera(value) !== undefined;
+}
+
 function meshAsset(value: unknown): UnityLiveMeshAsset | undefined {
     if (!record(value) || !isUnityLiveMeshPath(value.assetPath) ||
         typeof value.sha256 !== 'string' || !hashPattern.test(value.sha256)) return;
@@ -155,9 +160,11 @@ function meshList(value: unknown): UnityLiveMeshInfo[] {
     return value.map(entry => {
         if (!record(entry) || typeof entry.name !== 'string' || !entry.name.length || entry.name.length > 1024 ||
             !localId(entry.localId) || !index(entry.subMeshCount) || entry.subMeshCount > maxSubMeshes ||
+            (entry.isMain !== undefined && typeof entry.isMain !== 'boolean') ||
             seen.has(entry.localId)) throw new Error('Invalid Unity bridge mesh list.');
         seen.add(entry.localId);
-        return {name: entry.name, localId: entry.localId, subMeshCount: entry.subMeshCount};
+        return {name: entry.name, localId: entry.localId, subMeshCount: entry.subMeshCount,
+            ...(entry.isMain !== undefined ? {isMain: entry.isMain} : {})};
     });
 }
 
