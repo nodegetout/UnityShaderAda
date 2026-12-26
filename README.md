@@ -24,6 +24,14 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.12.0 Unity Shader Pass 预览
+
+在已保存的 `.shader` 文件中运行 **UnityShaderAda: Preview Shader Pass in Unity** 并选择 Pass。Unity 用当前图形后端渲染一个 128 × 128 离屏图像，VS Code 在侧边显示结果。预览沿用相同命名 Pass 的显式变体选择，编译错误定位到 Problems。修改该工程的已打开 Shader 或 include 后，可重新运行命令刷新图像。
+
+此功能使用随 VSIX 附带的 UnityShaderAda Live Testing Editor 包 0.3.0。预览适用于以白色输入纹理测试的屏幕空间 Pass。场景、网格和材质资产预览列在对标矩阵中。
+
+[实时渲染联测](tests/unity-live-render/README.md)
+
 ### 0.11.0 HLSL 局部重构与 UNITY_VERSION
 
 在 ShaderLab 的 CG/HLSL 程序、include 或 Compute 中，可对可确定绑定的函数参数和局部变量使用 **Go to Definition**、**Find All References** 和 **Rename Symbol**。重命名按声明和作用域定位，在有名称冲突、预处理或 include 上下文不明确时会拒绝执行。

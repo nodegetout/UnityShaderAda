@@ -91,3 +91,11 @@
 | UNITY_VERSION | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的实际 Shader 编译器分别验证 `202239`、`60070001` 与 `70000000`。隔离的 VS Code 使用相同版本配置验证了悬停与活动版本分支的跳转。 |
 
 [HLSL 局部重构复现步骤](../tests/unity-hlsl-local-rename/README.md) · [版本宏复现步骤](../tests/unity-version-macro/README.md)
+
+## 0.12.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| Unity 实时 Pass 预览 | Unity 6.7.1f1、7.0.0b2 的 Metal 后端分别与隔离 VS Code 验证屏幕空间 Pass 的 128 × 128 PNG 回传。同一个预览面板展示蓝色基线和启用 `PREVIEW_RED` 后的红色结果，两个中心像素均由 Unity 真机渲染。测试还覆盖错误定位、无效 Pass、未保存源码和哈希变化。场景光照、网格、材质输入、自动刷新及其他图形后端的预览待验收。 |
+
+[实时渲染联测步骤](../tests/unity-live-render/README.md)
