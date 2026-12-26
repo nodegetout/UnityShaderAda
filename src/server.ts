@@ -7,6 +7,7 @@ import {
     DocumentDiagnosticReportKind, CancellationToken
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { missingLocalEntries } from './entries';
 import { compatibilityIssues } from './compatibility';
 import { readEditorVersion } from './editor';
 import { resolveInclude } from './includes';
@@ -152,6 +153,15 @@ connection.languages.diagnostics.on(async request => {
     if (doc) {
         const env = await environment(doc);
         const source = withoutComments(doc.getText());
+        if (doc.languageId === 'shaderlab') {
+            for (const entry of missingLocalEntries(doc.getText())) {
+                items.push({
+                    range: at(doc, entry.offset, entry.name.length).range,
+                    severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
+                    message: 'Entry function not found in this program: ' + entry.name
+                });
+            }
+        }
         if (env.version && doc.languageId === 'shaderlab') {
             for (const issue of await compatibilityIssues(doc.getText(), env.root, env.version)) {
                 items.push({
