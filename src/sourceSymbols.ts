@@ -1,0 +1,203 @@
+import { Segment, withoutComments } from './shader';
+
+export interface SourceSymbol {
+    name: string;
+    kind: 'variable' | 'parameter' | 'function' | 'type';
+    detail: string;
+}
+
+interface Token {
+    text: string;
+    start: number;
+    end: number;
+}
+
+const identifier = /^[A-Za-z_]\w*$/;
+const modifier = /^(?:const|static|uniform|volatile|extern|precise|groupshared|shared|in|out|inout|linear|centroid|nointerpolation|noperspective|sample|row_major|column_major|inline)$/;
+const reserved = /^(?:if|else|for|while|do|switch|case|default|break|continue|return|discard|struct|cbuffer|tbuffer|typedef|namespace|register|packoffset|true|false)$/;
+
+function tokenize(segment: Segment): Token[] {
+    const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
+    const clean = withoutComments(segment.text)
+        .replace(/^[ \t]*#(?:\\\r?\n|[^\r\n])*|"(?:\\.|[^"\\\r\n])*"/gm, blank);
+    const tokens: Token[] = [];
+    for (const match of clean.matchAll(/[A-Za-z_]\w*|::|[^\s]/g)) {
+        const text = match[0];
+        if (/^(?:(?:CG|HLSL)(?:PROGRAM|INCLUDE)|END(?:CG|HLSL))$/.test(text)) continue;
+        const start = segment.offset + match.index!;
+        tokens.push({text, start, end: start + text.length});
+    }
+    return tokens;
+}
+
+function closingTokens(tokens: Token[]): Map<number, number> {
+    const closing = new Map<number, number>();
+    const stack: number[] = [];
+    const expected: Record<string, string> = {'(': ')', '[': ']', '{': '}'};
+    for (const [index, token] of tokens.entries()) {
+        if (expected[token.text]) stack.push(index);
+        else if (expected[tokens[stack.at(-1)!]?.text] === token.text)
+            closing.set(stack.pop()!, index);
+    }
+    return closing;
+}
+
+function readSymbols(segment: Segment, offset: number, global: Map<string, SourceSymbol>,
+    local: Map<string, SourceSymbol>, functionsOnly: boolean) {
+    const tokens = tokenize(segment);
+    const closing = closingTokens(tokens);
+    const word = (index: number) => tokens[index]?.text ?? '';
+    const skipTo = (from: number, limit: number, stops: string[]) => {
+        let index = from;
+        while (index < limit && !stops.includes(word(index))) index = (closing.get(index) ?? index) + 1;
+        return index;
+    };
+    const bodyEnd = (index: number, limit: number) => closing.get(index) ?? limit;
+    const inside = (start: number, end: number) =>
+        offset >= tokens[start].end && offset < (tokens[end]?.end ?? segment.offset + segment.text.length + 1);
+
+    function nameAfterType(from: number, limit: number) {
+        let index = from;
+        while (index < limit && modifier.test(word(index))) index++;
+        const typeStart = index;
+        if (!identifier.test(word(index)) || reserved.test(word(index))) return;
+        index++;
+        while (word(index) === '::' && identifier.test(word(index + 1))) index += 2;
+        if (word(index) === '<') {
+            let depth = 1;
+            index++;
+            while (index < limit && depth && !/[;{}()]/.test(word(index))) {
+                if (word(index) === '<') depth++;
+                if (word(index) === '>') depth--;
+                index++;
+            }
+            if (depth) return;
+        }
+        if (index >= limit || !identifier.test(word(index)) || reserved.test(word(index))) return;
+        return {index, type: tokens.slice(typeStart, index).map(token => token.text).join('')};
+    }
+
+    function addVariable(index: number, type: string, table: Map<string, SourceSymbol>, kind: 'variable' | 'parameter' = 'variable') {
+        const name = tokens[index];
+        if (!functionsOnly && name.end < offset && type !== 'void') table.set(name.text, {name: name.text, kind, detail: type});
+    }
+
+    function variables(index: number, type: string, limit: number, table: Map<string, SourceSymbol>) {
+        let next = index;
+        while (next < limit && identifier.test(word(next))) {
+            const after = word(next + 1);
+            if (after && !['[', ':', '=', ',', ';'].includes(after)) break;
+            addVariable(next, type, table);
+            const stop = skipTo(next + 1, limit, [',', ';']);
+            if (word(stop) !== ',') break;
+            next = stop + 1;
+        }
+    }
+
+    function scan(start: number, limit: number, scope: 'global' | 'local' | 'buffer') {
+        const table = scope === 'local' ? local : global;
+        for (let index = start; index < limit;) {
+            const token = word(index);
+            if (token === '[' && closing.has(index)) {
+                index = closing.get(index)! + 1;
+                continue;
+            }
+            if (scope === 'global' && token === 'CBUFFER_START' && word(index + 1) === '(' && closing.has(index + 1)) {
+                index = closing.get(index + 1)! + 1;
+                continue;
+            }
+            if (scope === 'global' && token === 'CBUFFER_END') {
+                index++;
+                continue;
+            }
+
+            if (token === 'struct' || token === 'cbuffer' || token === 'tbuffer') {
+                const name = tokens[index + 1];
+                const body = skipTo(index + 1, limit, ['{', ';']);
+                if (token === 'struct' && name && identifier.test(name.text) && name.end < offset && !functionsOnly)
+                    table.set(name.text, {name: name.text, kind: 'type', detail: 'struct'});
+                if (word(body) !== '{') {
+                    index = body + 1;
+                    continue;
+                }
+                const end = bodyEnd(body, limit);
+                if (token !== 'struct' && scope !== 'local') scan(body + 1, end, 'buffer');
+                if (token === 'struct' && identifier.test(word(end + 1)))
+                    variables(end + 1, name.text, skipTo(end + 1, limit, [';']), table);
+                index = end + 1;
+                continue;
+            }
+
+            const declared = nameAfterType(index, limit);
+            if (declared && word(declared.index + 1) === '(' && scope === 'global') {
+                const name = tokens[declared.index];
+                const open = declared.index + 1;
+                const close = closing.get(open);
+                if (close !== undefined) {
+                    const body = skipTo(close + 1, limit, ['{', ';', '=']);
+                    if (['{', ';'].includes(word(body))) {
+                        global.set(name.text, {name: name.text, kind: 'function', detail: declared.type + ' function'});
+                        if (word(body) === ';') {
+                            index = body + 1;
+                            continue;
+                        }
+                        const end = bodyEnd(body, limit);
+                        if (!functionsOnly && inside(body, end)) {
+                            for (let arg = open + 1; arg < close; arg = skipTo(arg, close, [',']) + 1) {
+                                const param = nameAfterType(arg, close);
+                                if (param) addVariable(param.index, param.type, local, 'parameter');
+                            }
+                            scan(body + 1, end, 'local');
+                        }
+                        index = end + 1;
+                        continue;
+                    }
+                }
+            }
+
+            if (scope === 'local' && token === 'for' && word(index + 1) === '(') {
+                const open = index + 1;
+                const close = closing.get(open);
+                const body = close === undefined ? limit : close + 1;
+                const end = word(body) === '{' ? bodyEnd(body, limit) : skipTo(body, limit, [';', '{', '}']);
+                if (inside(open, end)) {
+                    const initializer = nameAfterType(open + 1, close ?? limit);
+                    if (initializer) variables(initializer.index, initializer.type, skipTo(open + 1, close ?? limit, [';']), local);
+                    if (word(body) === '{' && inside(body, end)) scan(body + 1, end, 'local');
+                }
+                index = end + 1;
+                continue;
+            }
+
+            if (declared && [';', ',', ':', '[', '=', ''].includes(word(declared.index + 1))) {
+                const end = skipTo(declared.index + 1, limit, [';']);
+                variables(declared.index, declared.type, end, table);
+                index = end + 1;
+                continue;
+            }
+
+            const boundary = skipTo(index, limit, ['{', ';', '}']);
+            if (word(boundary) === '{') {
+                const end = bodyEnd(boundary, limit);
+                if (scope === 'local' && inside(boundary, end)) scan(boundary + 1, end, 'local');
+                index = end + 1;
+            } else {
+                index = boundary + 1;
+            }
+        }
+    }
+
+    scan(0, tokens.length, 'global');
+}
+
+// Shared blocks precede the active program. Scope lookup gives local declarations
+// precedence and recognizes globals without selecting an active shader variant.
+export function visibleSourceSymbols(segments: readonly Segment[], offset: number, functionsOnly = false): SourceSymbol[] {
+    const global = new Map<string, SourceSymbol>();
+    const local = new Map<string, SourceSymbol>();
+    const [active, ...shared] = segments;
+    for (const segment of shared)
+        readSymbols(segment, segment.offset + segment.text.length + 1, global, local, functionsOnly);
+    if (active) readSymbols(active, offset, global, local, functionsOnly);
+    return [...new Map([...global, ...local]).values()];
+}
