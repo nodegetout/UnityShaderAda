@@ -17,3 +17,15 @@ tests/unity-hlsl-function-rename/run.sh \
 ```
 
 省略第二个参数时只验证原版。这组验收只覆盖一个 Metal 环境中的局部场景及当前输出像素。
+
+## VS Code 改名副本的实测结果
+
+物理机的 Unity 6000.7.1f1 Metal A/B 通过，两个 Editor 都以 0 退出，三个着色器的原版与改名版像素均等于表中的期望值。
+
+| 副本文件 | VS Code 保存内容的改动 |
+| --- | --- |
+| `Geometry/Color.hlsl` | 标量定义和 `ScalarBridge` 内的调用改为 `ShadeScalar`，向量重载保持原样 |
+| `ScalarConsumer.shader` | 直接调用改为 `ShadeScalar`，`Frag` 定义及其 `#pragma fragment` 同时改为 `RenamedFragment` |
+| `Geometry/Bridge.hlsl`、`VectorConsumer.shader`、`IndependentConsumer.shader` | 与原版逐字节一致 |
+
+运行器最终输出 `PASS original and renamed pixels match`。
