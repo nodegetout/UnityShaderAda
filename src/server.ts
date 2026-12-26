@@ -619,6 +619,21 @@ async function localShaderBinding(doc: TextDocument, offset: number, token: Canc
     if (binding) return {segment, binding, ...context};
 }
 
+async function projectPassesIncluding(file: string, env: Awaited<ReturnType<typeof environment>>,
+    read: (file: string) => Promise<string | undefined>, resolve: (from: string, specifier: string) => Promise<string | undefined>,
+    cancelled: () => boolean) {
+    const suffix = /\.(?:shader|compute|raytrace)$/i;
+    const files = new Set(await unityProjectFiles(env.root, env.editorIncludes, suffix));
+    for (const draft of documents.all()) {
+        if (!draft.uri.startsWith('file:')) continue;
+        const draftFile = fileURLToPath(draft.uri);
+        if (isUnityProjectSource(env.root, draftFile) && suffix.test(draftFile)) files.add(draftFile);
+    }
+    return findPassContexts(file, [...files], read, resolve, cancelled, (name, text) =>
+        /\.(?:compute|raytrace)$/i.test(name) ? [{file: name, id: name, label: name, offset: 0,
+            segments: visibleSegments(text, 0, false)}] : shaderPasses(name, text));
+}
+
 async function localMacroContext(doc: TextDocument, offset: number, segments: Segment[], token: CancellationToken,
     allContexts: boolean) {
     if (!doc.uri.startsWith('file:') || !segments.length) return;
@@ -658,16 +673,7 @@ async function localMacroContext(doc: TextDocument, offset: number, segments: Se
         }
     } else if (!isShaderLab(doc) && /\.(?:cginc|hlsli?|hlslinc)$/i.test(file)) {
         if (allContexts && env.version && isUnityProjectSource(env.root, file)) {
-            const suffix = /\.(?:shader|compute)$/i;
-            const files = new Set(await unityProjectFiles(env.root, env.editorIncludes, suffix));
-            for (const draft of documents.all()) {
-                if (!draft.uri.startsWith('file:')) continue;
-                const draftFile = fileURLToPath(draft.uri);
-                if (isUnityProjectSource(env.root, draftFile) && suffix.test(draftFile)) files.add(draftFile);
-            }
-            const contexts = await findPassContexts(file, [...files], read, resolve, cancelled, (name, text) =>
-                /\.compute$/i.test(name) ? [{file: name, id: name, label: name, offset: 0,
-                    segments: visibleSegments(text, 0, false)}] : shaderPasses(name, text));
+            const contexts = await projectPassesIncluding(file, env, read, resolve, cancelled);
             for (const context of contexts) add(context.file, context.segments);
         } else {
             const pass = await currentPass(doc, offset);
@@ -1539,16 +1545,29 @@ async function outputArgumentsInScope(doc: TextDocument, scopes: Segment[], toke
         }));
         return agreedVariantIssues(copies, issue => `${issue.start}/${issue.end}/${issue.message}`);
     }
-    // Standalone headers have no guaranteed caller scope. Static checks use
-    // a whole ShaderLab program or a Compute file with a resolved include graph.
-    if (!isCompute(doc) && (!isShaderLab(doc) || !/^(?:CG|HLSL)PROGRAM\b/.test(active.text))) return [];
+    if (isShaderLab(doc) && !/^(?:CG|HLSL)PROGRAM\b/.test(active.text)) return [];
     const cg = /^CGPROGRAM\b/.test(active.text);
     if (cg && !(await environment(doc)).editorIncludes) return [];
     const compiler = cg ? [{text: '#include "HLSLSupport.cginc"\n#include "UnityShaderVariables.cginc"\n',
         offset: active.offset + active.text.length}] : [];
     const sources = await hlslCandidates(doc, [...compiler, ...scopes], undefined, token, {requireComplete: true});
     const candidate = sources.find(source => source.uri === doc.uri && source.offset === active.offset);
-    return candidate && !token.isCancellationRequested ? hlslOutputArgumentIssues(scopes, candidate, sources) : [];
+    if (!candidate || token.isCancellationRequested) return [];
+    const issues = hlslOutputArgumentIssues(scopes, candidate, sources);
+    const file = fileURLToPath(doc.uri);
+    if (issues.length && /\.(?:cginc|hlsli?|hlslinc)$/i.test(file)) {
+        // An including program can add overloads or macros. Diagnose an
+        // unselected header only when it is standalone in the current project.
+        const env = await environment(doc);
+        if (env.version) {
+            if (!isUnityProjectSource(env.root, file)) return [];
+            const contexts = await projectPassesIncluding(file, env, readSource,
+                (from, specifier) => resolveInclude(specifier, from, env.root, env.editorIncludes),
+                () => token.isCancellationRequested);
+            if (contexts.length || token.isCancellationRequested) return [];
+        }
+    }
+    return issues;
 }
 
 connection.onCodeAction(async (request, token) => {
