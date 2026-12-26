@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.49.0 HLSL 提取局部变量
+
+选中完整的 HLSL 表达式后，使用 VS Code 的 **Refactor → Extract to local** 可生成带明确类型的 `const` 局部变量。同一代码块中存在可安全复用的等值表达式时，可选择一起替换。代码操作会检查求值位置、依赖写入和 `out`、`inout` 参数。
+
+[VS Code 与 Unity 验证](tests/unity-hlsl-extract-local/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.48.0 HLSL 内联局部变量
 
 在数值局部变量的声明或读取处，使用 VS Code 的 **Refactor → Inline local** 可将稳定、无副作用的初始化表达式替换到各读取点。替换保留声明的类型转换和运算优先级。变量被写入、传给 `out` 或 `inout`、依赖可能改变，或受未解析的宏影响时，编辑器会隐藏该操作。

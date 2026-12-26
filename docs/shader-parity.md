@@ -416,3 +416,14 @@
 覆盖单声明的数值局部变量、稳定的局部依赖和可验证的只读使用。任意函数调用初始化、全局依赖、提取变量、修改函数签名和 Windows 原生 RenderDoc 调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-inline-local/README.md) · [Rider HLSL 重构](https://www.jetbrains.com/help/rider/Unreal_Engine__HLSL_Shaders.html)
+
+## 0.49.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 提取局部变量 | 隔离 VS Code 在嵌入 Shader、共享 include 和 Compute 中验证完整表达式选择、类型和变量名生成、单处提取与同块批量提取。测试覆盖惰性分支、写入位置、输出参数、变量遮蔽、代码块边界和行号保护。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上运行原始和 VS Code 保存的夹具。两个算式共用新 `const float`，显式转换提取为 `const uint` 后仍调用 `Choose(uint)`。两个版本均读回 Shader 中心像素 `[0, 255, 0, 255]` 与 Compute 值 `1.0`。 |
+
+批量提取覆盖同一代码块内可证明等值的读取。跨控制流复用、更多表达式的类型推导、修改函数签名及 Windows 原生 RenderDoc 调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-extract-local/README.md) · [Rider 提取变量](https://www.jetbrains.com/help/rider/Refactorings__Introduce_Variable.html)
