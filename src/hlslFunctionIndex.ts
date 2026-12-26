@@ -69,7 +69,7 @@ export function hlslFunctionSelection(segment: Segment, offset: number): HlslFun
 
 export function hlslSignatureSelection(segment: Segment, offset: number) {
     const scanned = occurrences(scanHlslFunctionBindings(segment));
-    const local = scanned.filter(item => item.kind !== 'entry' && !item.token.qualified &&
+    const local = scanned.filter(item => item.kind !== 'entry' && !item.token.qualified && item.token.list.slots.length >= 2 &&
         item.token.list.start <= offset && offset <= item.token.list.end)
         .sort((a, b) => b.token.start - a.token.start)[0];
     if (!local || local.kind === 'entry') return;
@@ -125,7 +125,10 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             /::\s*$/.test(code.slice(Math.max(0, item.token.start - segment.offset - 12), item.token.start - segment.offset)));
         const unresolvedScopedCall = input.signature && items.some(item => item.kind === 'call' && item.token.qualified &&
             !/(?:\.|->)\s*$/.test(code.slice(Math.max(0, item.token.start - segment.offset - 12), item.token.start - segment.offset)));
-        const directives = input.signature ? withoutComments(segment.text).replace(/\\\r?\n/g, '') : '';
+        const joined = input.signature ? segment.text.replace(/\\(?:\r\n|\r|\n)/g, '') : segment.text;
+        const splicedReference = joined !== segment.text &&
+            [...cleanHlsl(joined).matchAll(names)].length > [...code.matchAll(names)].length;
+        const directives = input.signature ? withoutComments(joined) : '';
         const implicitEntry = input.signature && (
             new RegExp('\\bpatchconstantfunc\\s*\\(\\s*"' + selection.name + '"').test(cleanHlsl(segment.text, true)) ||
             /^Lighting/.test(selection.name) && /^[ \t]*#[ \t]*pragma[ \t]+surface\b/m.test(directives) ||
@@ -135,7 +138,7 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             occurrences: items.filter(item => !('qualified' in item.token && item.token.qualified)),
             includes: parsed.includes,
             uncertain: (items.length > 0 && !parsed.balanced) || unresolved || unresolvedNamespace ||
-                Boolean(implicitEntry || unresolvedScopedCall) ||
+                Boolean(implicitEntry || unresolvedScopedCall) || splicedReference ||
                 parsed.macroNames.includes(selection.name) || parsed.uncertainNames.includes(selection.name),
             conflict: Boolean(replacement?.test(code) || newName && (parsed.macroNames.includes(newName) || parsed.uncertainNames.includes(newName))),
             macros: input.signature ? new Set([...parsed.macroNames, ...hlslPragmaMacroNames(directives)]) : new Set<string>(),
@@ -203,7 +206,8 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             item.kind === 'declaration' && !item.token.prototype);
         const declarations = ordered.filter((item): item is FunctionDeclaration => item.kind === 'declaration');
         const overloads = new Set(definitions.map(item => signature(item.token)));
-        const unstableSignature = input.signature && (declarations.some(item => item.token.parameters.some(parameter => parameter.hasDefault)) ||
+        const unstableSignature = input.signature && (macros.has(selection.name) ||
+            declarations.some(item => item.token.parameters.some(parameter => parameter.hasDefault)) ||
             overloads.size > 1 && declarations.some(item => item.token.parameters.some(parameter => !hlslStableSignatureType(parameter.type, macros))));
         const available = new Map<string, boolean>();
         for (const item of ordered) {

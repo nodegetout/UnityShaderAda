@@ -21,7 +21,7 @@ export interface HlslSignatureMove {
 type Index = NonNullable<Awaited<ReturnType<typeof indexHlslFunction>>>;
 type BoundIndex = Extract<Index, {ambiguous: false}>;
 
-const specialFunctions = /^(?:sincos|frexp|modf|asuint|asfloat|asint|asdouble|Interlocked\w+|EvaluateAttribute\w+|Process\w+TessFactors\w*)$/;
+const specialFunctions = /^(?:sincos|frexp|modf|asuint|asfloat|asint|asdouble|atan2|ldexp|faceforward|fma|fmod|mad|dst|lit|msad4|GetAttributeAtVertex|Barrier|(?:dot[24]add_|Interlocked|EvaluateAttribute|Wave|Quad)\w+|tex(?:1D|2D|3D|CUBE)\w*|Process\w+TessFactors\w*)$/;
 
 function swapArguments(occurrence: FunctionOccurrence, first: number, second: number): Replacement[] | undefined {
     if (occurrence.kind === 'entry' || !occurrence.macros || !occurrence.segment) return;
