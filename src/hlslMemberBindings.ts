@@ -1,8 +1,9 @@
-import {hlslMemberAccess, hlslStructs} from './hlslMembers';
+import {hlslStructs, HlslMemberAccess} from './hlslMembers';
 import {Segment} from './shader';
 import {SourceSymbol, visibleSourceSymbols} from './sourceSymbols';
 
 interface Span { start: number; end: number }
+const identifier = /^[A-Za-z_]\w*$/;
 
 export interface HlslMemberSource extends Segment {
     uri: string;
@@ -36,8 +37,26 @@ function staticConditionalRanges(segment: Segment): Span[] {
     return ranges;
 }
 
+function fieldElementType(type: string, indices: number): string | undefined {
+    const name = /^[A-Za-z_]\w*/.exec(type)?.[0];
+    if (!name) return;
+    let rank = 0;
+    let depth = 0;
+    for (let index = name.length; index < type.length; index++) {
+        const character = type[index];
+        if (character === '[') {
+            if (depth === 0) rank++;
+            depth++;
+        } else if (character === ']') {
+            if (depth === 0) return;
+            depth--;
+        } else if (depth === 0) return;
+    }
+    if (depth === 0 && rank === indices) return name;
+}
+
 export function bindHlslMember(program: readonly Segment[], uri: string, sources: readonly HlslMemberSource[],
-    access: NonNullable<ReturnType<typeof hlslMemberAccess>>, macros: ReadonlySet<string>) {
+    access: HlslMemberAccess, macros: ReadonlySet<string>) {
     if (macros.has(access.receiver)) return;
     const ranges = new Map<HlslMemberSource, readonly Span[]>();
     const isUncertain = (source: HlslMemberSource, position: number) => {
@@ -62,11 +81,30 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
         if (matches.length !== 1) return;
         receiver = declaredValue(matches[0].symbol, matches[0].source);
     }
-    if (!receiver?.value || receiver.value.array || !/^[A-Za-z_]\w*$/.test(receiver.detail) || macros.has(receiver.detail)) return;
+    if (!receiver?.value || receiver.value.arrayRank !== (access.receiverIndices ?? 0)) return;
 
-    const matches = sources.flatMap(source => hlslStructs(source, receiver.detail).map(declaration => ({source, declaration})));
-    if (matches.length !== 1) return;
-    const {source, declaration} = matches[0];
-    return {type: receiver.detail, uri: source.uri,
-        fields: declaration.fields.filter(field => !macros.has(field.name) && !isUncertain(source, field.start))};
+    const members = new Map<string, ReturnType<typeof membersOf>>();
+    function membersOf(type: string) {
+        if (!identifier.test(type) || macros.has(type)) return;
+        const matches = sources.flatMap(source => hlslStructs(source, type).map(declaration => ({source, declaration})));
+        if (matches.length !== 1) return;
+        const {source, declaration} = matches[0];
+        const counts = new Map<string, number>();
+        for (const {name} of declaration.fields) counts.set(name, (counts.get(name) ?? 0) + 1);
+        const fields = declaration.fields.filter(field => counts.get(field.name) === 1 &&
+            !macros.has(field.name) && !isUncertain(source, field.start));
+        return {type, uri: source.uri, fields};
+    }
+    function findMembers(type: string) {
+        if (!members.has(type)) members.set(type, membersOf(type));
+        return members.get(type);
+    }
+    let binding = findMembers(receiver.detail);
+    for (const component of access.parents ?? []) {
+        const field = binding?.fields.find(candidate => candidate.name === component.name);
+        const type = field && fieldElementType(field.type, component.indices);
+        if (!type) return;
+        binding = findMembers(type);
+    }
+    return binding;
 }

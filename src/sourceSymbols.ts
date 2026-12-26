@@ -4,7 +4,7 @@ export interface SourceSymbol {
     name: string;
     kind: 'variable' | 'parameter' | 'function' | 'type';
     detail: string;
-    value?: {segmentOffset: number; declarationStart: number; scopeStart: number; array: boolean; ambiguous: boolean};
+    value?: {segmentOffset: number; declarationStart: number; scopeStart: number; arrayRank: number; ambiguous: boolean};
 }
 
 interface Token {
@@ -107,8 +107,18 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
         if (!functionsOnly && name.end < offset && type !== 'void') {
             const previous = table.get(name.text)?.value;
             const ambiguous = previous?.segmentOffset === segment.offset && previous.scopeStart === scopeStart;
+            let arrayRank = 0;
+            for (let dimension = index + 1; word(dimension) === '[';) {
+                const end = closing.get(dimension);
+                if (end === undefined) {
+                    arrayRank = -1;
+                    break;
+                }
+                arrayRank++;
+                dimension = end + 1;
+            }
             table.set(name.text, {name: name.text, kind, detail: type, value: {
-                segmentOffset: segment.offset, declarationStart: name.start, scopeStart, array: word(index + 1) === '[', ambiguous
+                segmentOffset: segment.offset, declarationStart: name.start, scopeStart, arrayRank, ambiguous
             }});
         }
     }
