@@ -38,7 +38,7 @@ try {
         write('../external/Bridge.hlsl', '#include "Packages/com.example.math/Functions.hlsl"\nfloat4 Bridge(float4 p) { return ApplyMath(p); }');
     }
     if (env.ADA_HOVER_TEST) write('ProjectSettings/GraphicsSettings.asset', 'GraphicsSettings:\n  m_CustomRenderPipeline: {fileID: 0}\n');
-    if (env.ADA_SURFACE_TEST) write('Assets/Legacy.shader', 'Shader "Legacy" { SubShader {\nCGPROGRAM\n#pragma surface surf Standard\nENDCG\n} }');
+    if (env.ADA_SURFACE_TEST) write('Assets/Legacy.shader', 'Shader "Legacy" { SubShader {\nCGPROGRAM\n#pragma surface surf Standard\nstruct Input { float2 uv_MainTex; };\nvoid surf(Input IN, inout SurfaceOutputStandard o) { o.Albedo = 0.5; }\nENDCG\n} }');
     write('Assets/Example.shader', [
         'Shader "Example" { SubShader { Pass { HLSLPROGRAM', '#pragma vertex vert',
         '#include "Math.hlsl"', ...(version ? ['#include "' + pipeline.include + '"'] : []),
