@@ -70,7 +70,7 @@ export function hlslUnusedLocals(segment: Segment, macros: ReadonlySet<string> =
             if (!usedNames.has(name) || start <= fn.body || declarations.has(start) ||
                 ['.', '::', '->'].includes(previous) || next?.[0] === '::') continue;
             const local = probe(name, start);
-            if (!local.declaration || local.nonValue) continue;
+            if (!local.declaration || (local.nonValue && !local.typeArgument)) continue;
             const declaration = declarations.get(local.declaration.start);
             if (!declaration) continue;
             if (next?.[0] === '=' && clean[next.index + 1] !== '=') declaration.assigned = true;

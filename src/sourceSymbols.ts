@@ -49,6 +49,7 @@ interface LocalProbe {
     kind?: LocalBinding['kind'];
     function?: {start: number; body: number; end: number};
     nonValue?: boolean;
+    typeArgument?: boolean;
 }
 
 function readSymbols(segment: Segment, offset: number, global: Map<string, SourceSymbol>,
@@ -83,6 +84,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
         index++;
         while (word(index) === '::' && identifier.test(word(index + 1))) index += 2;
         if (word(index) === '<') {
+            const argumentsStart = tokens[index].end;
             let depth = 1;
             index++;
             while (index < limit && depth && !/[;{}()]/.test(word(index))) {
@@ -91,6 +93,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                 index++;
             }
             if (depth) return;
+            if (probe && argumentsStart <= offset && offset < tokens[index - 1].start) probe.typeArgument = true;
         }
         if (index >= limit || !identifier.test(word(index)) || reserved.test(word(index))) return;
         if (probe && offset >= tokens[typeStart].start && offset < tokens[index - 1].end) probe.nonValue = true;
