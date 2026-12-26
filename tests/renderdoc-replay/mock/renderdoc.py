@@ -19,6 +19,8 @@ def open_file():
     def open_capture(*args):
         result, controller = original_capture(*args)
         earlier = controller.GetRootActions()
+        earlier[0].children[0].numInstances = 2
+        earlier[0].children[0].numIndices = 105
         controller.GetRootActions = lambda: earlier + [fixtures['action'](i) for i in range(8, 158)]
         texture = controller.GetTextures()[0]
         texture.arraysize = 2
@@ -27,10 +29,34 @@ def open_file():
             bound.descriptor.firstMip = 1
             bound.descriptor.firstSlice = 1
         controller.SaveTexture = save_texture
+        state.GetShaderReflection = lambda stage: SimpleNamespace(
+            outputSignature=[SimpleNamespace(systemValue='Position', varType='Float', compCount=4)])
+        state.MultiviewBroadcastCount = lambda: 2
+        state.IsRestartEnabled = lambda: False
+        controller.GetPostVSData = post_vs
+        controller.GetBufferData = buffer_bytes
         return result, controller
 
     capture.OpenCapture = open_capture
     return capture
+
+
+def post_vs(instance, view, stage):
+    trace.append(('vertices', instance, view, stage))
+    vertex_resource = 'VSOut/{}/{}'.format(instance, view)
+    return SimpleNamespace(status='', vertexResourceId=vertex_resource, vertexByteOffset=8,
+                           vertexByteStride=16, vertexByteSize=105 * 16, numIndices=105,
+                           unproject=True, indexResourceId='Null', indexByteOffset=0,
+                           indexByteStride=0, indexByteSize=0, baseVertex=0, allowRestart=False,
+                           restartIndex=0)
+
+
+def buffer_bytes(resource, byte_offset, length):
+    prefix, instance, view = resource.split('/')
+    assert prefix == 'VSOut' and byte_offset >= 8 and (byte_offset - 8) % 16 == 0 and length == 16
+    row = (byte_offset - 8) // 16
+    assert 0 <= row < 105
+    return struct.pack('<4f', row, int(instance), int(view), 1)
 
 
 def save_texture(options, filename):
@@ -57,3 +83,7 @@ OpenCaptureFile = open_file
 ShutdownReplay = shutdown_replay
 TextureSave = lambda: SimpleNamespace(slice=SimpleNamespace(sliceIndex=0))
 FileType = SimpleNamespace(PNG='PNG')
+
+ShaderBuiltin = SimpleNamespace(Position='Position')
+VarType = SimpleNamespace(Float='Float')
+MeshDataStage = SimpleNamespace(VSOut='VSOut')
