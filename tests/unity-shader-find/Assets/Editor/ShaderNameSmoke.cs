@@ -24,10 +24,11 @@ public static class ShaderNameSmoke
             if (consumer == null || ShaderUtil.ShaderHasError(consumer))
                 throw new InvalidOperationException("The consumer shader failed to import.");
 
+            var expectedPass = Environment.GetEnvironmentVariable("ADA_EXPECT_PASS_NAME") ?? "FORWARD";
             var material = new Material(consumer);
             try
             {
-                var forward = material.FindPass("FORWARD");
+                var forward = material.FindPass(expectedPass);
                 if (forward < 0)
                     throw new InvalidOperationException("UsePass did not expose the named source pass.");
                 ShaderUtil.CompilePass(material, forward, true);
@@ -39,7 +40,7 @@ public static class ShaderNameSmoke
                 UnityEngine.Object.DestroyImmediate(material);
             }
 
-            Debug.Log("UNITY_SHADER_FIND_PASS " + source.name);
+            Debug.Log("UNITY_SHADER_FIND_PASS " + source.name + " " + expectedPass);
             EditorApplication.Exit(0);
         }
         catch (Exception exception)

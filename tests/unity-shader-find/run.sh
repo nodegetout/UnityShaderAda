@@ -21,7 +21,7 @@ run() {
     local log="$project/$label.log"
     printf 'Project: %s\nLog: %s\n' "$project" "$log"
     if "$editor" -batchmode -quit -projectPath "$project" -executeMethod ShaderNameSmoke.Run -logFile "$log" &&
-        grep -Fxq "UNITY_SHADER_FIND_PASS Hidden/UnityShaderAda/$expected" "$log"; then
+        grep -Fxq "UNITY_SHADER_FIND_PASS Hidden/UnityShaderAda/$expected FORWARD" "$log"; then
         echo "PASS $label $version"
     else
         if [[ -f "$log" ]]; then

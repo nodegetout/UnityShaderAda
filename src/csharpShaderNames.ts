@@ -186,3 +186,9 @@ export function csharpShaderNameCompletion(source: string, offset: number):
     const prefix = decode(source.slice(start, offset), style);
     return prefix === undefined ? undefined : {prefix, start, end, style};
 }
+
+export function declaresCsharpShaderType(source: string) {
+    const tokens = lex(source);
+    return tokens.some((token, i) => token.value === 'Shader' &&
+        /^(?:class|struct|record|interface|enum)$/.test(tokens[i - 1]?.value ?? ''));
+}

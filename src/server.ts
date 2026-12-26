@@ -4,9 +4,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
     Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity,
-    DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification
+    DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification,
+    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { canRenameShaderSource, indexShaderRefactoring, shaderUses } from './shaderRefactorIndex';
+import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
 import { csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName } from './csharpShaderNames';
 import { activeHlslCall, hlslSignatures } from './hlslSignatures';
 import { invalidateShaderCatalog, LocatedShader, shaderCatalog } from './shaderCatalog';
@@ -56,6 +59,7 @@ connection.onInitialize(params => {
         capabilities: {
             textDocumentSync: TextDocumentSyncKind.Incremental,
             definitionProvider: true, documentSymbolProvider: true, workspaceSymbolProvider: true, foldingRangeProvider: true,
+            referencesProvider: true, renameProvider: {prepareProvider: true},
             signatureHelpProvider: {triggerCharacters: ['(', ','], retriggerCharacters: [',']},
             completionProvider: { triggerCharacters: ['"', '/', '\\'] }, hoverProvider: true,
             diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
@@ -346,6 +350,108 @@ async function findFunction(document: TextDocument, segments: Segment[], name: s
     const location = await find(document, segments);
     return {location, incomplete};
 }
+
+interface ShaderRefactorRequest {
+    textDocument: {uri: string};
+    position: Position;
+}
+
+function shaderUse(request: ShaderRefactorRequest) {
+    const doc = documents.get(request.textDocument.uri);
+    if (!doc || (!isShaderLab(doc) && !isCsharp(doc))) return;
+    const source = doc.getText();
+    const version = doc.version;
+    const file = fileURLToPath(doc.uri);
+    const use = shaderUseAt(shaderUses(file, source), doc.offsetAt(request.position));
+    if (use) return {doc, source, version, file, use};
+}
+
+const refactorError = (message: string) => new ResponseError(ErrorCodes.InvalidRequest, message);
+
+function currentDrafts() {
+    return documents.all().filter(doc => doc.uri.startsWith('file:') && (isShaderLab(doc) || isCsharp(doc)))
+        .map(doc => ({file: fileURLToPath(doc.uri), text: doc.getText(), version: doc.version}));
+}
+
+function useRange(doc: TextDocument, use: ShaderUse) {
+    return Range.create(doc.positionAt(use.start), doc.positionAt(use.end));
+}
+
+async function shaderReferenceMatches(request: ShaderRefactorRequest, token: CancellationToken) {
+    const target = shaderUse(request);
+    if (!target) return;
+    const env = await environment(target.doc);
+    if (!env.version) return;
+    const index = await indexShaderRefactoring(env.root, env.editorIncludes, currentDrafts(),
+        () => token.isCancellationRequested, target.use.kind === 'shader');
+    if (token.isCancellationRequested || target.doc.version !== target.version) return;
+    const matches = index.files.map(file => ({
+        ...file, uses: file.uses.filter(use => sameShaderIdentity(use, target.use))
+    })).filter(file => file.uses.length > 0);
+    const declarations = matches.filter(file => file.uses.some(use => use.declaration));
+    return {target, env, index, matches, declarations};
+}
+
+connection.onReferences(async (request, token) => {
+    const result = await shaderReferenceMatches(request, token);
+    if (!result || result.declarations.length !== 1) return [];
+    return result.matches.flatMap(file => {
+        const uri = pathToFileURL(file.file).href;
+        const snapshot = TextDocument.create(uri, '', file.version ?? 0, file.text);
+        return file.uses.filter(use => request.context.includeDeclaration || !use.declaration)
+            .map(use => Location.create(uri, useRange(snapshot, use)));
+    });
+});
+
+connection.onPrepareRename(request => {
+    const target = shaderUse(request);
+    if (!target) return;
+    return {range: useRange(target.doc, target.use), placeholder: target.use.kind === 'shader'
+        ? target.use.name : target.source.slice(target.use.start, target.use.end)};
+});
+
+connection.onRenameRequest(async (request, token) => {
+    const result = await shaderReferenceMatches(request, token);
+    if (!result) return;
+    const {target, env, index, matches, declarations} = result;
+    if (declarations.length !== 1) throw refactorError('Rename requires one unambiguous Shader asset for this name.');
+    if (target.use.kind === 'pass') {
+        const shaderName = target.use.name.slice(0, target.use.name.lastIndexOf('/'));
+        const owners = index.files.filter(file => file.uses.some(use =>
+            use.declaration && use.kind === 'shader' && use.name === shaderName));
+        if (owners.length !== 1) throw refactorError('The Pass belongs to an ambiguous Shader name.');
+    }
+    if (target.use.name.includes('\\')) throw refactorError('Rename requires an unescaped ShaderLab name.');
+
+    const next = renamedIdentity(target.use, request.newName);
+    if (!next) throw refactorError('Enter a valid Shader name or a single Pass name.');
+    const conflict = !sameShaderIdentity(target.use, next) && index.files.some(file =>
+        file.uses.some(use => use.declaration && sameShaderIdentity(use, next)));
+    if (conflict) throw refactorError('A Shader or Pass with that name already exists.');
+    if (target.use.kind === 'shader' && index.csharpShadow &&
+        matches.some(file => file.uses.some(use => use.style !== 'shaderlab')))
+        throw refactorError('The project declares a C# type named Shader. Cross-language rename requires unambiguous Shader.Find binding.');
+
+    const edits: TextDocumentEdit[] = [];
+    for (const file of matches) {
+        if (token.isCancellationRequested) return;
+        if (!await canRenameShaderSource(env.root, file.file))
+            throw refactorError('Rename would edit a read-only or external package: ' + path.basename(file.file));
+        const uri = pathToFileURL(file.file).href;
+        const open = documents.get(uri);
+        const text = open?.getText() ?? await readFile(file.file, 'utf8').catch(() => undefined);
+        if ((open?.version ?? null) !== file.version || text !== file.text)
+            throw refactorError('A source file changed during rename. Run rename again.');
+        const snapshot = TextDocument.create(uri, '', file.version ?? 0, file.text);
+        edits.push(TextDocumentEdit.create({uri, version: file.version}, file.uses.map(use => {
+            const name = use.kind === 'pass' && !use.declaration ? request.newName.toUpperCase() : request.newName;
+            const replacement = use.style === 'shaderlab' ? name : encodeCsharpShaderName(name, use.style);
+            return TextEdit.replace(useRange(snapshot, use), replacement);
+        })));
+    }
+    if (target.doc.version !== target.version) throw refactorError('The source changed during rename. Run rename again.');
+    return {documentChanges: edits};
+});
 
 connection.onDefinition(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
