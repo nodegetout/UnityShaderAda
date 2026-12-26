@@ -1,0 +1,63 @@
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {setTimeout: delay} = require('node:timers/promises');
+const vscode = require('vscode');
+
+const code = 'hlsl-constructor-components';
+const diagnostics = doc => vscode.languages.getDiagnostics(doc.uri).filter(issue => issue.code === code);
+
+async function assertWarning(doc, expression, type, actual, expected) {
+    const initial = doc.getText().indexOf(expression);
+    const relative = expression.indexOf(type);
+    assert.ok(initial >= 0 && relative >= 0, expression);
+    const start = initial + relative;
+    const expectedRange = new vscode.Range(doc.positionAt(start), doc.positionAt(start + type.length));
+
+    const deadline = Date.now() + 10000;
+    let warnings = diagnostics(doc);
+    while (!warnings.length && Date.now() < deadline) {
+        await delay(75);
+        warnings = diagnostics(doc);
+    }
+    assert.equal(warnings.length, 1, doc.fileName);
+    const [warning] = warnings;
+    assert.equal(warning.severity, vscode.DiagnosticSeverity.Warning);
+    assert.ok(warning.range.isEqual(expectedRange), 'Expected a warning on the exact ' + type + ' constructor token');
+    assert.equal(doc.getText(warning.range), type);
+    assert.match(warning.message, new RegExp('\\b' + actual + '\\b'));
+    assert.match(warning.message, new RegExp('\\b' + expected + '\\b'));
+}
+
+exports.run = async () => {
+    const root = vscode.workspace.workspaceFolders[0].uri;
+    const open = name => vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, 'Assets', name));
+    await vscode.extensions.getExtension('nodegetout.unity-shader-ada').activate();
+
+    const clean = await Promise.all([
+        'ConstructorComponents.shader', 'ConstructorComponents.hlsl', 'ConstructorComponents.compute'
+    ].map(open));
+    const cases = [
+        ['BadVectorShort.shader', 'float4(float2(0, 1), 0.0)', 'float4', 3, 4],
+        ['BadVectorLong.shader', 'float3(float2(0, 1), float2(2, 3))', 'float3', 4, 3],
+        ['BadMatrix.shader', 'float2x2(float2(1, 0), 1.0)', 'float2x2', 3, 4],
+        ['BadNested.shader', 'float4(float3(float2(0, 1), float2(2, 3)), 1.0)', 'float3', 4, 3],
+        ['ConstructorControls.hlsl', 'float3(1.0, 2.0)', 'float3', 2, 3],
+    ];
+    const rejected = await Promise.all(cases.map(async ([name, ...diagnostic]) => [await open(name), diagnostic]));
+    const originals = [...clean, ...rejected.map(([doc]) => doc)].map(doc => [doc, doc.version, readFileSync(doc.uri.fsPath)]);
+
+    for (const doc of clean) await vscode.window.showTextDocument(doc);
+    for (const [doc, diagnostic] of rejected) {
+        await vscode.window.showTextDocument(doc);
+        // ConstructorControls has a single warning witness, so extra warnings in the controls fail here.
+        await assertWarning(doc, ...diagnostic);
+    }
+    for (const doc of clean) assert.deepEqual(diagnostics(doc), [], doc.fileName);
+
+    for (const [doc, version, original] of originals) {
+        assert.equal(doc.version, version);
+        assert.equal(doc.isDirty, false);
+        assert.deepEqual(readFileSync(doc.uri.fsPath), original);
+    }
+    console.log('ADA_CHECK vector and matrix constructor counts, exact warning tokens and conservative HLSL controls');
+};
