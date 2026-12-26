@@ -7,6 +7,7 @@ test('completes declarations in the current Pass and lexical scope', () => {
     const shader = `Shader "Fixture/Scopes" {
     HLSLINCLUDE
     struct SharedType { float hiddenField; };
+    typedef float4 SharedVector;
     CBUFFER_START(UnityPerMaterial)
     float4 sharedColor;
     CBUFFER_END
@@ -30,6 +31,8 @@ test('completes declarations in the current Pass and lexical scope', () => {
                 float before, another = sharedFunction(input);
                 { float siblingOnly; }
                 for (int index = 0; index < 2; ++index) { float loopValue; /*loop*/ }
+                for (int otherIndex = 0; otherIndex < 2; ++otherIndex)
+                    if (input > 0) { float conditionalLocal; /*single*/ }
                 if (input > 0) {
                     float factor; float inner = before;
                     /*here*/
@@ -51,9 +54,9 @@ test('completes declarations in the current Pass and lexical scope', () => {
     };
 
     const inner = namesAt('/*here*/');
-    for (const name of ['SharedType', 'sharedColor', 'factor', 'sourceTexture', 'sharedFunction', 'secondPassGlobal',
+    for (const name of ['SharedType', 'SharedVector', 'sharedColor', 'factor', 'sourceTexture', 'sharedFunction', 'secondPassGlobal',
         'main', 'laterFunction', 'input', 'before', 'another', 'inner']) assert.ok(inner.has(name), name);
-    for (const name of ['firstPassOnly', 'hiddenField', 'siblingOnly', 'later', 'loopValue', 'index',
+    for (const name of ['firstPassOnly', 'hiddenField', 'siblingOnly', 'later', 'loopValue', 'index', 'otherIndex', 'conditionalLocal',
         'privateParameter', 'fakeComment', 'fakeMacro']) assert.ok(!inner.has(name), name);
     assert.equal(inner.get('input').kind, 'parameter');
     assert.equal(inner.get('SharedType').kind, 'type');
@@ -61,6 +64,8 @@ test('completes declarations in the current Pass and lexical scope', () => {
 
     assert.ok(namesAt('/*loop*/').has('index'));
     assert.ok(namesAt('/*loop*/').has('loopValue'));
+    assert.ok(namesAt('/*single*/').has('otherIndex'));
+    assert.ok(namesAt('/*single*/').has('conditionalLocal'));
     assert.ok(!namesAt('/*outer*/').has('inner'));
     assert.deepEqual([...namesAt('#pragma vertex', true).keys()], ['sharedFunction', 'main', 'laterFunction']);
 });

@@ -56,6 +56,17 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
     const inside = (start: number, end: number) =>
         offset >= tokens[start].end && offset < (tokens[end]?.end ?? segment.offset + segment.text.length + 1);
 
+    function statementEnd(start: number, limit: number): number {
+        if (word(start) === '{') return bodyEnd(start, limit);
+        if (/^(?:if|for|while|switch)$/.test(word(start)) && word(start + 1) === '(') {
+            const headerEnd = closing.get(start + 1);
+            if (headerEnd === undefined) return limit;
+            const end = statementEnd(headerEnd + 1, limit);
+            return word(start) === 'if' && word(end + 1) === 'else' ? statementEnd(end + 2, limit) : end;
+        }
+        return skipTo(start, limit, [';', '}']);
+    }
+
     function nameAfterType(from: number, limit: number) {
         let index = from;
         while (index < limit && modifier.test(word(index))) index++;
@@ -110,6 +121,15 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                 index++;
                 continue;
             }
+            if (token === 'typedef') {
+                const alias = nameAfterType(index + 1, limit);
+                if (alias && !functionsOnly && tokens[alias.index].end < offset) {
+                    const name = word(alias.index);
+                    table.set(name, {name, kind: 'type', detail: 'typedef ' + alias.type});
+                }
+                index = skipTo(index + 1, limit, [';']) + 1;
+                continue;
+            }
 
             if (token === 'struct' || token === 'cbuffer' || token === 'tbuffer') {
                 const name = tokens[index + 1];
@@ -159,11 +179,14 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                 const open = index + 1;
                 const close = closing.get(open);
                 const body = close === undefined ? limit : close + 1;
-                const end = word(body) === '{' ? bodyEnd(body, limit) : skipTo(body, limit, [';', '{', '}']);
+                const end = statementEnd(body, limit);
                 if (inside(open, end)) {
                     const initializer = nameAfterType(open + 1, close ?? limit);
                     if (initializer) variables(initializer.index, initializer.type, skipTo(open + 1, close ?? limit, [';']), local);
-                    if (word(body) === '{' && inside(body, end)) scan(body + 1, end, 'local');
+                    if (body < end && offset >= tokens[body].start) {
+                        if (word(body) === '{') scan(body + 1, end, 'local');
+                        else scan(body, Math.min(end + 1, limit), 'local');
+                    }
                 }
                 index = end + 1;
                 continue;
