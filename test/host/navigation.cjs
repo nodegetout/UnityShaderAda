@@ -7,6 +7,7 @@ exports.run = async function () {
     const root = vscode.workspace.workspaceFolders[0].uri.fsPath;
     const uri = vscode.Uri.file(path.join(root, 'Assets/Example.shader'));
     const doc = await vscode.workspace.openTextDocument(uri);
+    if (process.env.ADA_UNITY_LANGUAGE_TEST) assert.equal(doc.languageId, 'UnityShader');
     const ext = vscode.extensions.getExtension('nodegetout.unity-shader-ada');
     await ext.activate();
 
@@ -22,6 +23,17 @@ exports.run = async function () {
     const entry = await definition('vert\n');
     assert.equal(entry.uri.fsPath, uri.fsPath);
     assert.equal(doc.getText(entry.range), 'vert');
+    const symbols = await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', uri);
+    const name = /^\s*Shader\s+"([^"]+)"/.exec(doc.getText())?.[1];
+    assert.ok(name);
+    assert.equal(symbols[0]?.name, 'Shader ' + name);
+    const subShader = symbols[0]?.children.find(symbol => symbol.name === 'SubShader');
+    const pass = subShader?.children.find(symbol => /^Pass(?: |$)/.test(symbol.name));
+    assert.ok(pass);
+    assert.ok(pass.children.some(symbol => symbol.name === 'HLSLPROGRAM'));
+    const pragma = doc.positionAt(doc.getText().indexOf('#pragma vertex') + '#pragma '.length);
+    const completions = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, pragma);
+    assert.ok(completions.items.some(item => item.label === 'fragment'));
     const library = await definition('ApplyTransform(p)');
     assert.equal(path.basename(library.uri.fsPath), 'Math.hlsl');
 

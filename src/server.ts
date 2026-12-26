@@ -3,13 +3,17 @@ import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
-    Location, Range, SymbolKind, CompletionItemKind, DiagnosticSeverity,
+    Location, Range, CompletionItemKind, DiagnosticSeverity,
     DocumentDiagnosticReportKind, CancellationToken
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { macEditorIncludes } from './hub';
+import { programCompletion } from './programCompletion';
+import { inCommentOrString, shaderKeywords } from './shaderCompletion';
+import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
+import { shaderOutline } from './outline';
+import { macEditorIncludes, windowsEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
-import { missingLocalEntries } from './entries';
+import { shaderEntries } from './entries';
 import { compatibilityIssues } from './compatibility';
 import { readEditorVersion } from './editor';
 import { completeInclude } from './includeCompletion';
@@ -18,6 +22,12 @@ import { regions, visibleSegments, functionOffset, withoutComments, Segment } fr
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
+const warnAboutHdrp = createHdrpDeprecationNotifier(projectRoot => {
+    void connection.sendNotification(hdrpDeprecatedNotification, {projectRoot});
+});
+function isShaderLab(doc: TextDocument): boolean {
+    return doc.languageId === 'shaderlab' || doc.languageId === 'UnityShader';
+}
 const includes = /^\s*#\s*include(?:_with_pragmas)?\s*["<]([^">\r\n]+)[">]/gm;
 
 let workspaceRoots: string[] = [];
@@ -55,10 +65,9 @@ async function environment(doc: TextDocument) {
         scopeUri: doc.uri, section: 'unityShaderAda.editorIncludes'
     });
     let editorIncludes: string | undefined = configured || undefined;
-    if (!editorIncludes && version && /^[\w.-]+$/.test(version)) {
+    if (!editorIncludes && version) {
         if (process.platform === 'darwin') editorIncludes = await macEditorIncludes(version);
-        if (process.platform === 'win32')
-            editorIncludes = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Unity/Hub/Editor', version, 'Editor/Data/CGIncludes');
+        if (process.platform === 'win32') editorIncludes = await windowsEditorIncludes(version);
     }
     return {root: version ? root : directory, version, editorIncludes};
 }
@@ -77,7 +86,7 @@ function at(doc: TextDocument, offset: number, length: number) {
 
 async function target(doc: TextDocument, offset: number, token: CancellationToken) {
     const source = doc.getText();
-    const isShader = doc.languageId === 'shaderlab';
+    const isShader = isShaderLab(doc);
     const segments = visibleSegments(source, offset, isShader);
     if (!segments.length) return;
     const env = await environment(doc);
@@ -96,28 +105,49 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
     while (end < source.length && /\w/.test(source[end])) end++;
     const name = source.slice(start, end);
     if (!name || !segments[0].text.slice(start - segments[0].offset, end - segments[0].offset).trim()) return;
-    const visited = new Set([doc.uri]);
+    return (await findFunction(doc, segments, name, resolve, token)).location;
+}
+
+type Resolve = (document: TextDocument, specifier: string) => Promise<string | undefined>;
+
+async function findFunction(document: TextDocument, segments: Segment[], name: string, resolve: Resolve,
+    token: CancellationToken): Promise<{ location?: Location; incomplete: boolean }> {
+    const visited = new Set([document.uri]);
+    let incomplete = false;
+
     async function find(file: TextDocument, visible: Segment[]): Promise<Location | undefined> {
+        if (token.isCancellationRequested) return;
         for (const segment of visible) {
             const pos = functionOffset(segment, name);
             if (pos !== undefined) return at(file, pos, name.length);
         }
         for (const segment of visible) {
+            // The static resolver cannot evaluate a filename supplied by a macro.
+            if (/^[ \t]*#\s*include(?:_with_pragmas)?\b[ \t]*(?![ \t]*["<])[A-Za-z_]/m.test(segment.text))
+                incomplete = true;
             for (const inc of segment.text.matchAll(includes)) {
                 if (token.isCancellationRequested) return;
                 const resolved = await resolve(file, inc[1]);
-                if (!resolved) continue;
+                if (!resolved) {
+                    incomplete = true;
+                    continue;
+                }
                 const uri = pathToFileURL(resolved).href;
                 if (visited.has(uri)) continue;
                 visited.add(uri);
                 const dep = await loadDocument(resolved);
-                if (!dep) continue;
+                if (!dep) {
+                    incomplete = true;
+                    continue;
+                }
                 const location = await find(dep, visibleSegments(dep.getText(), 0, false));
                 if (location) return location;
             }
         }
     }
-    return find(doc, segments);
+
+    const location = await find(document, segments);
+    return {location, incomplete};
 }
 
 connection.onDefinition(async (request, token) => {
@@ -129,7 +159,7 @@ connection.onHover(async (request, token) => {
     if (!doc) return;
     const lineText = doc.getText(Range.create(request.position.line, 0, request.position.line + 1, 0));
     const header = /^\s*Shader\s+"[^"]+"/.exec(lineText);
-    if (doc.languageId === 'shaderlab' && header && request.position.character < header[0].length) {
+    if (isShaderLab(doc) && header && request.position.character < header[0].length) {
         const env = await environment(doc);
         if (env.version) {
             const pipeline = await readPipelineContext(env.root, env.editorIncludes);
@@ -146,15 +176,12 @@ connection.onHover(async (request, token) => {
 });
 connection.onDocumentSymbol(request => {
     const doc = documents.get(request.textDocument.uri);
-    if (!doc || doc.languageId !== 'shaderlab') return [];
-    return regions(doc.getText()).map(block => ({
-        name: block.name, kind: SymbolKind.Namespace,
-        location: at(doc, block.start, block.end - block.start), containerName: block.parent?.name
-    }));
+    if (!doc || !isShaderLab(doc)) return [];
+    return shaderOutline(doc);
 });
 connection.onFoldingRanges(request => {
     const doc = documents.get(request.textDocument.uri);
-    if (!doc || doc.languageId !== 'shaderlab') return [];
+    if (!doc || !isShaderLab(doc)) return [];
     return regions(doc.getText()).map(block => ({
         startLine: doc.positionAt(block.start).line, endLine: doc.positionAt(block.end).line
     })).filter(range => range.endLine > range.startLine);
@@ -164,7 +191,7 @@ connection.onCompletion(async request => {
     if (!doc) return [];
     const offset = doc.offsetAt(request.position);
     const source = doc.getText();
-    const embedded = visibleSegments(source, Math.min(offset, source.length - 1), doc.languageId === 'shaderlab');
+    const embedded = visibleSegments(source, Math.min(offset, source.length - 1), isShaderLab(doc));
     const active = embedded[0];
     if (active && doc.uri.startsWith('file:')) {
         const lineStart = doc.offsetAt({ line: request.position.line, character: 0 });
@@ -190,26 +217,53 @@ connection.onCompletion(async request => {
             });
         }
     }
-    const words = embedded.length ? ['float', 'float2', 'float3', 'float4', 'half', 'SV_POSITION', 'SV_Target']
-        : ['Shader', 'SubShader', 'Properties', 'Pass', 'Tags', 'HLSLPROGRAM', 'HLSLINCLUDE'];
-    return words.map(label => ({ label, kind: CompletionItemKind.Keyword }));
+    if (inCommentOrString(source.slice(0, offset))) return [];
+    const {items, useLanguageKeywords} = programCompletion(source, embedded, offset);
+    const kinds = {
+        variable: CompletionItemKind.Variable,
+        parameter: CompletionItemKind.Variable,
+        function: CompletionItemKind.Function,
+        type: CompletionItemKind.Struct,
+        macro: CompletionItemKind.Constant,
+        keyword: CompletionItemKind.Keyword
+    };
+    const completions = items.map(({name, kind, detail}) => ({label: name, kind: kinds[kind], detail}));
+    if (!useLanguageKeywords) return completions;
+    const words = isShaderLab(doc) ? shaderKeywords(source, offset)
+        : ['float', 'float2', 'float3', 'float4', 'half', 'SV_POSITION', 'SV_Target'];
+    const known = new Set(items.map(item => item.name));
+    return [
+        ...completions,
+        ...words.filter(label => !known.has(label)).map(label => ({label, kind: CompletionItemKind.Keyword}))
+    ];
 });
-connection.languages.diagnostics.on(async request => {
+connection.languages.diagnostics.on(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     const items = [];
     if (doc) {
         const env = await environment(doc);
         const source = withoutComments(doc.getText());
-        if (doc.languageId === 'shaderlab') {
-            for (const entry of missingLocalEntries(doc.getText())) {
+        if (isShaderLab(doc)) {
+            const resolve = (file: TextDocument, spec: string) =>
+                resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes);
+            const results = new Map<number, boolean>();
+            for (const entry of shaderEntries(doc.getText())) {
+                if (token.isCancellationRequested) break;
+                const definition = await findFunction(doc, entry.visible, entry.name, resolve, token);
+                const missing = !definition.location && !definition.incomplete;
+                results.set(entry.offset, (results.get(entry.offset) ?? true) && missing);
+            }
+            for (const [offset, missing] of results) {
+                if (!missing || token.isCancellationRequested) continue;
+                const name = /^[A-Za-z_]\w*/.exec(source.slice(offset))![0];
                 items.push({
-                    range: at(doc, entry.offset, entry.name.length).range,
+                    range: at(doc, offset, name.length).range,
                     severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
-                    message: 'Entry function not found in this program: ' + entry.name
+                    message: 'Entry function not found in this program: ' + name
                 });
             }
         }
-        if (env.version && doc.languageId === 'shaderlab') {
+        if (env.version && isShaderLab(doc)) {
             for (const issue of await compatibilityIssues(doc.getText(), env.root, env.version)) {
                 items.push({
                     range: at(doc, issue.offset, issue.length).range,
@@ -228,6 +282,15 @@ connection.languages.diagnostics.on(async request => {
         }
     }
     return {kind: DocumentDiagnosticReportKind.Full, items};
+});
+documents.onDidOpen(async ({document}) => {
+    if (!document.uri.startsWith('file:')) return;
+    try {
+        const env = await environment(document);
+        await warnAboutHdrp(env.root, env.version, env.editorIncludes);
+    } catch (error) {
+        connection.console.warn('Could not check the Unity project for HDRP: ' + String(error));
+    }
 });
 documents.listen(connection);
 connection.listen();

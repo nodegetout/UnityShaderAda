@@ -1,7 +1,7 @@
 import { readFile, readdir } from 'node:fs/promises';
 import * as path from 'node:path';
 import { readEditorVersion } from './editor';
-import { resolveInclude } from './includes';
+import { builtInPackageDirectories, resolveInclude } from './includes';
 
 const PIPELINE_SCRIPTS = [
   ['URP', 'com.unity.render-pipelines.universal/Runtime/Data/UniversalRenderPipelineAsset.cs.meta'],
@@ -99,9 +99,10 @@ async function readPipelineScripts(projectRoot: string, editorIncludes?: string)
   const scripts = new Map<string, string>();
   await Promise.all(PIPELINE_SCRIPTS.map(async ([name, file]) => {
     const projectFile = await resolveInclude('Packages/' + file, projectRoot, projectRoot, editorIncludes);
-    const editorFile = editorIncludes &&
-      path.resolve(editorIncludes, '..', 'PackageManager', 'BuiltInPackages', file);
-    for (const script of new Set([projectFile, editorFile])) {
+    const editorFiles = editorIncludes
+      ? builtInPackageDirectories(editorIncludes).map(root => path.join(root, file))
+      : [];
+    for (const script of new Set(projectFile ? [projectFile] : editorFiles)) {
       const guid = script && metaGuid(await readText(script));
       if (guid) {
         scripts.set(guid, name);
@@ -111,7 +112,7 @@ async function readPipelineScripts(projectRoot: string, editorIncludes?: string)
   return scripts;
 }
 
-export async function readPipelineContext(projectRoot: string, editorIncludes?: string): Promise<string> {
+export async function readPipelineConfiguration(projectRoot: string, editorIncludes?: string) {
   const settings = path.join(projectRoot, 'ProjectSettings');
   const [graphics, quality, editor] = await Promise.all([
     readText(path.join(settings, 'GraphicsSettings.asset')),
@@ -125,6 +126,7 @@ export async function readPipelineContext(projectRoot: string, editorIncludes?: 
   const references = new Set([defaultAsset, ...levels.map(level => level.asset)]
     .filter((asset): asset is string => typeof asset === 'string'));
   const labels = new Map<string, string>();
+  let hasHdrp = false;
   if (references.size) {
     const [assets, scripts] = await Promise.all([
       getAssets(projectRoot, references),
@@ -140,6 +142,7 @@ export async function readPipelineContext(projectRoot: string, editorIncludes?: 
       }
       const scriptGuid = reference(/^  m_Script:\s*(.*)$/m.exec(asset)?.[1]);
       const pipeline = typeof scriptGuid === 'string' ? scripts.get(scriptGuid) : undefined;
+      if (pipeline === 'HDRP') hasHdrp = true;
       const name = path.basename(meta, '.asset.meta');
       labels.set(guid, pipeline ? pipeline + ' (' + name + ')' : 'unidentified SRP (' + name + ', ' + guid + ')');
     }));
@@ -154,5 +157,9 @@ export async function readPipelineContext(projectRoot: string, editorIncludes?: 
       level.asset === null ? 'Graphics default' : 'unknown';
     summary.push(level.name + ' — ' + label);
   }
-  return summary.join(' · ');
+  return { summary: summary.join(' · '), hasHdrp };
+}
+
+export async function readPipelineContext(projectRoot: string, editorIncludes?: string): Promise<string> {
+  return (await readPipelineConfiguration(projectRoot, editorIncludes)).summary;
 }
