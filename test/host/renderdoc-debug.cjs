@@ -13,9 +13,11 @@ exports.run = async () => {
     const tracker = vscode.debug.registerDebugAdapterTrackerFactory(debugType, {
         createDebugAdapterTracker(session) {
             const events = [];
-            sessions.push({session, events});
+            const responses = [];
+            sessions.push({session, events, responses});
             return {onDidSendMessage(message) {
                 if (message.type === 'event') events.push(message);
+                if (message.type === 'response') responses.push(message);
             }};
         }
     });
@@ -37,7 +39,7 @@ exports.run = async () => {
         const top = response.stackFrames[0];
         assert.equal(top.line, line);
         assert.equal(top.name, 'fixtureEntry');
-        assert.ok(top.source.sourceReference > 0, 'Captured HLSL must have a DAP source reference');
+        assert.match(top.source.path, /^unityshaderada-captured:/);
         return top;
     }
     async function inspectTrace(method, coordinates, input) {
@@ -51,8 +53,13 @@ exports.run = async () => {
         const threads = await session.customRequest('threads');
         assert.ok(threads.threads.some(thread => thread.id === threadId));
         const top = await stack(session, threadId, 1);
-        const source = await session.customRequest('source', {sourceReference: top.source.sourceReference});
+        const source = await session.customRequest('source', {source: top.source});
         assert.match(source.content, /float fixtureEntry\(\)/);
+        const sourceUri = vscode.Uri.parse(top.source.path);
+        const document = await vscode.workspace.openTextDocument(sourceUri);
+        assert.match(document.lineAt(0).text, /float fixtureEntry\(\)/);
+        await awaited(() => vscode.window.visibleTextEditors.some(editor => editor.document === document),
+            'VS Code did not show the captured shader at the debug stop.');
 
         async function variable(name) {
             const {scopes} = await session.customRequest('scopes', {frameId: top.id});
@@ -73,15 +80,24 @@ exports.run = async () => {
         await stack(session, threadId, 2);
         assert.equal((await variable('counter (after)')).value, '1');
 
-        const breakpoints = await session.customRequest('setBreakpoints', {
-            source: top.source, breakpoints: [{line: 3}, {line: 4}]
+        const unavailable = await session.customRequest('setBreakpoints', {
+            source: top.source, breakpoints: [{line: 3}]
         });
-        assert.deepEqual(breakpoints.breakpoints.map(bp => bp.verified), [false, true]);
-        after = trace.events.length;
-        await session.customRequest('continue', {threadId});
-        assert.equal((await waitEvent(trace, 'stopped', after)).body.reason, 'breakpoint');
-        await stack(session, threadId, 4);
-        assert.equal((await variable('counter (after)')).value, '2');
+        assert.equal(unavailable.breakpoints[0].verified, false);
+        const point = new vscode.SourceBreakpoint(new vscode.Location(sourceUri, new vscode.Position(3, 0)));
+        const responseStart = trace.responses.length;
+        vscode.debug.addBreakpoints([point]);
+        try {
+            await awaited(() => trace.responses.slice(responseStart).some(reply => reply.command === 'setBreakpoints' &&
+                reply.body?.breakpoints?.some(bp => bp.verified && bp.line === 4)), 'The captured editor breakpoint was not registered.');
+            after = trace.events.length;
+            await session.customRequest('continue', {threadId});
+            assert.equal((await waitEvent(trace, 'stopped', after)).body.reason, 'breakpoint');
+            await stack(session, threadId, 4);
+            assert.equal((await variable('counter (after)')).value, '2');
+        } finally {
+            vscode.debug.removeBreakpoints([point]);
+        }
 
         after = trace.events.length;
         await session.customRequest('continue', {threadId});

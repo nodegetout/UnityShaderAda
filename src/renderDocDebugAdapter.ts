@@ -4,12 +4,13 @@ import type { RenderDocDebugTrace, RenderDocDebugVariable } from './renderDocDeb
 
 export const renderDocDebugType = 'unityShaderAda.renderDocShader';
 const tokenKey = '__renderDocTraceToken';
+const capturedSourceScheme = 'unityshaderada-captured';
 const threadId = 1;
 const maxSourceLine = 100_000;
 type Fields = Record<string, unknown>;
 type Message = { seq: number; type: string } & Fields;
-type Source = { name: string; sourceReference: number; origin: string };
-type CapturedFile = { source: Source; lines: Map<number, string>; executable: Set<number> };
+type Source = { name: string; path?: string; sourceReference?: number; origin: string };
+type CapturedFile = { id: number; source: Source; lines: Map<number, string>; executable: Set<number> };
 
 function fields(value: unknown): Fields {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
@@ -19,6 +20,7 @@ export class RenderDocTraceSession {
   private readonly trace: RenderDocDebugTrace;
   private readonly files = new Map<string, CapturedFile>();
   private readonly references = new Map<number, CapturedFile>();
+  private readonly documentPaths = new Map<string, CapturedFile>();
   private readonly breakpoints = new Map<number, Set<number>>();
   private readonly variables = new Map<number, Fields[]>();
   private nextVariableRef = 1;
@@ -30,18 +32,22 @@ export class RenderDocTraceSession {
   private stopped = false;
   private ended = false;
 
-  constructor(trace: RenderDocDebugTrace, private readonly send: (message: Message) => void) {
+  constructor(trace: RenderDocDebugTrace, private readonly send: (message: Message) => void,
+      documentPath?: (id: number, name: string) => string) {
     this.trace = structuredClone(trace);
     for (const step of this.trace.steps) {
       const location = step.source;
       if (!location || location.line < 1 || location.line > maxSourceLine) continue;
       let file = this.files.get(location.file);
       if (!file) {
-        const sourceReference = this.files.size + 1;
+        const id = this.files.size + 1;
         const name = location.file.split(/[/\\]/).pop() || 'Captured shader';
-        file = { source: { name, sourceReference, origin: 'RenderDoc capture' }, lines: new Map(), executable: new Set() };
+        const path = documentPath?.(id, name);
+        const source = { name, ...(path ? { path } : { sourceReference: id }), origin: 'RenderDoc capture' };
+        file = { id, source, lines: new Map(), executable: new Set() };
         this.files.set(location.file, file);
-        this.references.set(sourceReference, file);
+        this.references.set(id, file);
+        if (path) this.documentPaths.set(path, file);
       }
       file.executable.add(location.line);
       if (location.text !== undefined) file.lines.set(location.line, location.text);
@@ -108,12 +114,9 @@ export class RenderDocTraceSession {
       case 'loadedSources':
         return respond({ sources: [...this.references.values()].map(file => file.source) });
       case 'source': {
-        const reference = args.sourceReference ?? fields(args.source).sourceReference;
-        const file = typeof reference === 'number' ? this.references.get(reference) : undefined;
+        const file = this.resolveSource(fields(args.source), args.sourceReference);
         if (!file) return fail('Unknown captured source reference.');
-        const lines = Array<string>(Math.max(0, ...file.executable)).fill('');
-        for (const [line, text] of file.lines) lines[line - 1] = text;
-        return respond({ content: lines.join('\n'), mimeType: 'text/plain' });
+        return respond({ content: this.sourceText(file), mimeType: 'text/plain' });
       }
       case 'setBreakpoints':
         return respond({ breakpoints: this.setBreakpoints(args) });
@@ -140,6 +143,22 @@ export class RenderDocTraceSession {
     }
   }
 
+  capturedSource(path: string): string | undefined {
+    const file = this.documentPaths.get(path);
+    return file && this.sourceText(file);
+  }
+
+  private sourceText(file: CapturedFile): string {
+    const lines = Array<string>(Math.max(0, ...file.executable)).fill('');
+    for (const line of file.executable) lines[line - 1] = file.lines.get(line) ?? '// Source text unavailable in capture';
+    return lines.join('\n');
+  }
+
+  private resolveSource(source: Fields, reference = source.sourceReference): CapturedFile | undefined {
+    if (typeof reference === 'number' && reference > 0) return this.references.get(reference);
+    return typeof source.path === 'string' ? this.documentPaths.get(source.path) : undefined;
+  }
+
   private event(event: string, body?: Fields): void {
     this.send({ seq: this.sequence++, type: 'event', event, ...(body ? { body } : {}) });
   }
@@ -147,6 +166,8 @@ export class RenderDocTraceSession {
   private stopAtEntry(): void {
     if (this.launched && this.configured && !this.stopped && !this.ended && this.cursor === 0) {
       this.stop('entry');
+      if (!this.trace.sourceMapping) this.event('output', { category: 'console',
+        output: (this.trace.reason ?? 'This RenderDoc trace has no source mapping.') + '\n' });
     }
   }
 
@@ -195,8 +216,7 @@ export class RenderDocTraceSession {
   }
 
   private setBreakpoints(args: Fields): Fields[] {
-    const reference = fields(args.source).sourceReference;
-    const file = typeof reference === 'number' ? this.references.get(reference) : undefined;
+    const file = this.resolveSource(fields(args.source));
     const lines = new Set<number>();
     const requested: unknown[] = Array.isArray(args.breakpoints) ? args.breakpoints
       : Array.isArray(args.lines) ? args.lines.map(line => ({ line })) : [];
@@ -209,7 +229,7 @@ export class RenderDocTraceSession {
       lines.add(line);
       return { verified: true, line, source: file.source };
     });
-    if (file) this.breakpoints.set(file.source.sourceReference, lines);
+    if (file) this.breakpoints.set(file.id, lines);
     return result;
   }
 
@@ -224,13 +244,15 @@ export class RenderDocTraceSession {
     for (let index = this.cursor + 1; index < this.trace.steps.length; index++) {
       const step = this.trace.steps[index];
       const location = step.source;
-      const source = location && this.files.get(location.file)?.source;
+      const file = location && this.files.get(location.file);
       const arrivedAtLine = location && (!previous || location.file !== previous.file || location.line !== previous.line);
       previous = location ?? previous;
-      const hit = source && location && arrivedAtLine && this.breakpoints.get(source.sourceReference)?.has(location.line);
+      const hit = file && location && arrivedAtLine && this.breakpoints.get(file.id)?.has(location.line);
       const stepDepth = step.callstack.length;
-      const stepping = command === 'stepIn' ||
-        (command === 'next' && (!depth || !stepDepth || stepDepth <= depth)) ||
+      const changedLine = !current.source || (location &&
+        (location.file !== current.source.file || location.line !== current.source.line));
+      const stepping = (command === 'stepIn' && (changedLine || stepDepth > depth)) ||
+        (command === 'next' && (changedLine || stepDepth < depth) && (!depth || !stepDepth || stepDepth <= depth)) ||
         (command === 'stepOut' && stepDepth > 0 && stepDepth < depth);
       if (hit || stepping) {
         this.cursor = index;
@@ -248,6 +270,12 @@ export class RenderDocTraceSession {
 export function setupRenderDocDebug(context: vscode.ExtensionContext): { start(trace: RenderDocDebugTrace): Promise<boolean> } {
   const api = require('vscode') as typeof vscode;
   const pending = new Map<string, RenderDocDebugTrace>();
+  const active = new Map<string, RenderDocTraceSession>();
+  const documents = api.workspace.registerTextDocumentContentProvider(capturedSourceScheme, {
+    provideTextDocumentContent(uri) {
+      return active.get(uri.authority)?.capturedSource(uri.toString());
+    },
+  });
   const factory = api.debug.registerDebugAdapterDescriptorFactory(renderDocDebugType, {
     createDebugAdapterDescriptor(session) {
       const token: unknown = session.configuration[tokenKey];
@@ -255,15 +283,22 @@ export function setupRenderDocDebug(context: vscode.ExtensionContext): { start(t
       if (!trace || typeof token !== 'string') throw new Error('Start a RenderDoc shader trace from a captured frame.');
       pending.delete(token);
       const emitter = new api.EventEmitter<vscode.DebugProtocolMessage>();
-      const adapter = new RenderDocTraceSession(trace, message => emitter.fire(message));
+      const adapter = new RenderDocTraceSession(trace, message => emitter.fire(message), (id, name) => {
+        const filename = name.replace(/[^a-zA-Z0-9_.-]/g, '_');
+        return api.Uri.from({ scheme: capturedSourceScheme, authority: token, path: `/${id}/${filename}` }).toString();
+      });
+      active.set(token, adapter);
       return new api.DebugAdapterInlineImplementation({
         onDidSendMessage: emitter.event,
         handleMessage: message => adapter.handle(message),
-        dispose: () => emitter.dispose(),
+        dispose() {
+          active.delete(token);
+          emitter.dispose();
+        },
       });
     },
   });
-  context.subscriptions.push(factory, { dispose: () => pending.clear() });
+  context.subscriptions.push(factory, documents, { dispose() { pending.clear(); active.clear(); } });
   return {
     async start(trace) {
       if (!trace.steps.length) return false;

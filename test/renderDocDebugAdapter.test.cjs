@@ -14,9 +14,11 @@ function session() {
     steps: [
       { step: 0, instruction: 2, callstack: ['vertex'], changes: [],
         source: { file: path, line: 3, text: 'vertex();' } },
-      { step: 1, instruction: 5, callstack: ['vertex', 'helper'], changes: [{ after: value }],
+      { step: 1, instruction: 3, callstack: ['vertex'], changes: [],
+        source: { file: path, line: 3, text: 'vertex();' } },
+      { step: 2, instruction: 5, callstack: ['vertex', 'helper'], changes: [{ after: value }],
         source: { file: path, line: 5, text: 'helper();' } },
-      { step: 2, instruction: 8, callstack: ['vertex'], changes: [],
+      { step: 3, instruction: 8, callstack: ['vertex'], changes: [],
         source: { file: path, line: 6, text: 'return pos;' } },
     ],
   };

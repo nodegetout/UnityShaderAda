@@ -44,11 +44,18 @@ ${image.outputAttachment ? '<button id="debug" type="button" disabled>Debug pixe
   const sample = document.createElement('canvas');
   const ctx = sample.getContext('2d', {willReadFrequently: true});
   let x = 0, y = 0;
+  let selected = false;
   function pixel(nextX, nextY) {
     x = Math.min(sample.width - 1, Math.max(0, nextX));
     y = Math.min(sample.height - 1, Math.max(0, nextY));
     const rgba = Array.from(ctx.getImageData(x, y, 1, 1).data);
-    document.getElementById('pixel').textContent = '(' + x + ', ' + y + ') · PNG RGBA(' + rgba.join(', ') + ')';
+    document.getElementById('pixel').textContent = '(' + x + ', ' + y + ') · PNG RGBA(' + rgba.join(', ') + ')' +
+      (selected ? ' · Selected' : '');
+  }
+  function track(event) {
+    const box = image.getBoundingClientRect();
+    pixel(Math.floor((event.clientX - box.left) * sample.width / box.width),
+      Math.floor((event.clientY - box.top) * sample.height / box.height));
   }
   function load() {
     if (!image.naturalWidth || !ctx) return;
@@ -57,14 +64,12 @@ ${image.outputAttachment ? '<button id="debug" type="button" disabled>Debug pixe
     ctx.drawImage(image, 0, 0);
     pixel(0, 0);
     if (debug) debug.disabled = false;
-    image.addEventListener('pointermove', event => {
-      const box = image.getBoundingClientRect();
-      pixel(Math.floor((event.clientX - box.left) * sample.width / box.width),
-        Math.floor((event.clientY - box.top) * sample.height / box.height));
-    });
+    image.addEventListener('pointermove', event => { if (!selected) track(event); });
+    image.addEventListener('click', event => { selected = true; track(event); });
     image.addEventListener('keydown', event => {
       if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
       event.preventDefault();
+      selected = true;
       pixel(x + Number(event.key === 'ArrowRight') - Number(event.key === 'ArrowLeft'),
         y + Number(event.key === 'ArrowDown') - Number(event.key === 'ArrowUp'));
     });
