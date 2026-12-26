@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { open, realpath } from 'node:fs/promises';
+import * as path from 'node:path';
 import type * as vscode from 'vscode';
+import { readEditorVersion } from './editor';
 import type { RenderDocDebugTrace, RenderDocDebugVariable } from './renderDocDebug';
+import { resolveCapturedShaderSources } from './renderDocLocalSources';
 
 export const renderDocDebugType = 'unityShaderAda.renderDocShader';
 const tokenKey = '__renderDocTraceToken';
@@ -10,7 +15,12 @@ const maxSourceLine = 100_000;
 type Fields = Record<string, unknown>;
 type Message = { seq: number; type: string } & Fields;
 type Source = { name: string; path?: string; sourceReference?: number; origin: string };
-type CapturedFile = { id: number; source: Source; lines: Map<number, string>; executable: Set<number> };
+type CapturedFile = { id: number; source: Source; capturedSource: Source; lines: Map<number, string>; executable: Set<number> };
+
+function localPathKey(file: string) {
+  const normalized = path.normalize(file);
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
 
 function fields(value: unknown): Fields {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
@@ -21,6 +31,7 @@ export class RenderDocTraceSession {
   private readonly files = new Map<string, CapturedFile>();
   private readonly references = new Map<number, CapturedFile>();
   private readonly documentPaths = new Map<string, CapturedFile>();
+  private readonly localPaths = new Map<string, CapturedFile>();
   private readonly breakpoints = new Map<number, Set<number>>();
   private readonly variables = new Map<number, Fields[]>();
   private nextVariableRef = 1;
@@ -33,8 +44,13 @@ export class RenderDocTraceSession {
   private ended = false;
 
   constructor(trace: RenderDocDebugTrace, private readonly send: (message: Message) => void,
-      documentPath?: (id: number, name: string) => string) {
+      documentPath?: (id: number, name: string) => string, localSources: ReadonlyMap<string, string> = new Map()) {
     this.trace = structuredClone(trace);
+    const counts = new Map<string, number>();
+    for (const local of localSources.values()) {
+      const key = localPathKey(local);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
     for (const step of this.trace.steps) {
       const location = step.source;
       if (!location || location.line < 1 || location.line > maxSourceLine) continue;
@@ -42,12 +58,16 @@ export class RenderDocTraceSession {
       if (!file) {
         const id = this.files.size + 1;
         const name = location.file.split(/[/\\]/).pop() || 'Captured shader';
-        const path = documentPath?.(id, name);
-        const source = { name, ...(path ? { path } : { sourceReference: id }), origin: 'RenderDoc capture' };
-        file = { id, source, lines: new Map(), executable: new Set() };
+        const virtualPath = documentPath?.(id, name);
+        const capturedSource = { name, ...(virtualPath ? { path: virtualPath } : { sourceReference: id }), origin: 'RenderDoc capture' };
+        const local = localSources.get(location.file);
+        const key = local && localPathKey(local);
+        const source = key && counts.get(key) === 1 ? { name, path: local, origin: 'Unity project source' } : capturedSource;
+        file = { id, source, capturedSource, lines: new Map(), executable: new Set() };
         this.files.set(location.file, file);
         this.references.set(id, file);
-        if (path) this.documentPaths.set(path, file);
+        if (virtualPath) this.documentPaths.set(virtualPath, file);
+        if (key && source !== capturedSource) this.localPaths.set(key, file);
       }
       file.executable.add(location.line);
       if (location.text !== undefined) file.lines.set(location.line, location.text);
@@ -148,6 +168,19 @@ export class RenderDocTraceSession {
     return file && this.sourceText(file);
   }
 
+  releaseLocalSource(filePath: string): void {
+    const key = localPathKey(filePath);
+    const file = this.localPaths.get(key);
+    if (!file || this.ended) return;
+    const formerSource = file.source;
+    this.localPaths.delete(key);
+    this.breakpoints.delete(file.id);
+    file.source = file.capturedSource;
+    this.event('loadedSource', { reason: 'removed', source: formerSource });
+    this.event('loadedSource', { reason: 'new', source: file.source });
+    this.event('output', { category: 'console', output: `The local file changed. Using captured source for ${file.source.name}.\n` });
+  }
+
   private sourceText(file: CapturedFile): string {
     const lines = Array<string>(Math.max(0, ...file.executable)).fill('');
     for (const line of file.executable) lines[line - 1] = file.lines.get(line) ?? '// Source text unavailable in capture';
@@ -156,7 +189,9 @@ export class RenderDocTraceSession {
 
   private resolveSource(source: Fields, reference = source.sourceReference): CapturedFile | undefined {
     if (typeof reference === 'number' && reference > 0) return this.references.get(reference);
-    return typeof source.path === 'string' ? this.documentPaths.get(source.path) : undefined;
+    if (typeof source.path !== 'string') return;
+    return this.documentPaths.get(source.path) ??
+      (path.isAbsolute(source.path) ? this.localPaths.get(localPathKey(source.path)) : undefined);
   }
 
   private event(event: string, body?: Fields): void {
@@ -267,9 +302,33 @@ export class RenderDocTraceSession {
   }
 }
 
+async function localShaderText(api: typeof vscode, file: string): Promise<string | undefined> {
+  const key = localPathKey(file);
+  const hasDirtyEditor = () => api.workspace.textDocuments.some(doc =>
+    doc.isDirty && doc.uri.scheme === 'file' && localPathKey(doc.uri.fsPath) === key);
+  if (hasDirtyEditor()) return;
+  const noFollow = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW ?? 0;
+  const handle = await open(file, constants.O_RDONLY | noFollow);
+  try {
+    const details = await handle.stat();
+    if (!details.isFile() || details.size > 512 * 1024 || localPathKey(await realpath(file)) !== key) return;
+    const bytes = Buffer.alloc(details.size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const {bytesRead} = await handle.read(bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== details.size || hasDirtyEditor()) return;
+    return new TextDecoder('utf-8', {fatal: true}).decode(bytes.subarray(0, offset));
+  } finally {
+    await handle.close();
+  }
+}
+
 export function setupRenderDocDebug(context: vscode.ExtensionContext): { start(trace: RenderDocDebugTrace): Promise<boolean> } {
   const api = require('vscode') as typeof vscode;
-  const pending = new Map<string, RenderDocDebugTrace>();
+  const pending = new Map<string, {trace: RenderDocDebugTrace; local: Map<string, string>}>();
   const active = new Map<string, RenderDocTraceSession>();
   const documents = api.workspace.registerTextDocumentContentProvider(capturedSourceScheme, {
     provideTextDocumentContent(uri) {
@@ -279,14 +338,14 @@ export function setupRenderDocDebug(context: vscode.ExtensionContext): { start(t
   const factory = api.debug.registerDebugAdapterDescriptorFactory(renderDocDebugType, {
     createDebugAdapterDescriptor(session) {
       const token: unknown = session.configuration[tokenKey];
-      const trace = typeof token === 'string' ? pending.get(token) : undefined;
-      if (!trace || typeof token !== 'string') throw new Error('Start a RenderDoc shader trace from a captured frame.');
+      const requested = typeof token === 'string' ? pending.get(token) : undefined;
+      if (!requested || typeof token !== 'string') throw new Error('Start a RenderDoc shader trace from a captured frame.');
       pending.delete(token);
       const emitter = new api.EventEmitter<vscode.DebugProtocolMessage>();
-      const adapter = new RenderDocTraceSession(trace, message => emitter.fire(message), (id, name) => {
+      const adapter = new RenderDocTraceSession(requested.trace, message => emitter.fire(message), (id, name) => {
         const filename = name.replace(/[^a-zA-Z0-9_.-]/g, '_');
         return api.Uri.from({ scheme: capturedSourceScheme, authority: token, path: `/${id}/${filename}` }).toString();
-      });
+      }, requested.local);
       active.set(token, adapter);
       return new api.DebugAdapterInlineImplementation({
         onDidSendMessage: emitter.event,
@@ -298,12 +357,25 @@ export function setupRenderDocDebug(context: vscode.ExtensionContext): { start(t
       });
     },
   });
-  context.subscriptions.push(factory, documents, { dispose() { pending.clear(); active.clear(); } });
+  context.subscriptions.push(factory, documents, api.workspace.onDidChangeTextDocument(event => {
+    if (event.document.uri.scheme !== 'file' || !event.contentChanges.length) return;
+    for (const adapter of active.values()) adapter.releaseLocalSource(event.document.uri.fsPath);
+  }), { dispose() { pending.clear(); active.clear(); } });
   return {
     async start(trace) {
       if (!trace.steps.length) return false;
       const token = randomUUID();
-      pending.set(token, structuredClone(trace));
+      const rootCandidates = (api.workspace.workspaceFolders ?? []).filter(folder =>
+        folder.uri.scheme === 'file' && !folder.uri.authority).slice(0, 16);
+      const unityFolders = (await Promise.all(rootCandidates.map(async folder => {
+        const directory = folder.uri.fsPath;
+        return await readEditorVersion(directory).catch(() => undefined) ? directory : undefined;
+      }))).filter((directory): directory is string => directory !== undefined);
+      const local = await resolveCapturedShaderSources(trace, unityFolders, {
+        realpath: file => realpath(file).catch(() => undefined),
+        getText: file => localShaderText(api, file).catch(() => undefined),
+      });
+      pending.set(token, {trace, local});
       try {
         return await api.debug.startDebugging(undefined, {
           type: renderDocDebugType, request: 'launch', name: `RenderDoc ${trace.stage} shader`, [tokenKey]: token,

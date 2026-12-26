@@ -48,7 +48,9 @@ runLiveHost(workspace, host, process.env.ADA_EXTENSION_ROOT || path.resolve(__di
                 ['debug-pixel', 4, 5, 0xffffffff, 0xffffffff, 0]
             ]);
             assert.equal(sequence.filter(item => item === 'free-debug-trace').length, 2);
-            const expectedSource = debugLocal ? shaderText + '// local source changed after capture\n' : shaderText;
+            const expectedSource = debugLocal
+                ? shaderText.replace('  counter++;\n  counter++;', '  counter++;\n  counter += 2; // local source changed after capture')
+                : shaderText;
             assert.equal(fs.readFileSync(shader, 'utf8'), expectedSource);
         } else if (pixel) {
             assert.deepEqual(sequence.filter(item => Array.isArray(item) && item[0] === 'pick-pixel'), [

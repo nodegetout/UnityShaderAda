@@ -26,7 +26,6 @@ exports.run = async () => {
     const capture = vscode.Uri.joinPath(root, 'Fixture.rdc');
     const uri = vscode.Uri.file(realpathSync(vscode.Uri.joinPath(root, 'Assets', 'ShaderTrace.hlsl').fsPath));
     const local = await vscode.workspace.openTextDocument(uri);
-    const original = local.getText();
     const sessions = [];
     const tracker = vscode.debug.registerDebugAdapterTrackerFactory(debugType, {
         createDebugAdapterTracker(session) {
@@ -86,15 +85,17 @@ exports.run = async () => {
             const stopped = await stack(trace, threadId);
             assert.equal(stopped.source.path, uri.fsPath);
             assert.equal(stopped.line, 4);
+            const change = new vscode.WorkspaceEdit();
+            change.replace(uri, local.lineAt(3).range, '  counter += 2; // local source changed after capture');
+            const afterEdit = trace.messages.length;
+            assert.ok(await vscode.workspace.applyEdit(change));
+            await event(trace, 'loadedSource', afterEdit);
+            assert.equal(vscode.Uri.parse((await stack(trace, threadId)).source.path).scheme, capturedScheme);
+            assert.ok(await local.save());
         } finally {
             vscode.debug.removeBreakpoints([point]);
         }
         await finish(trace, threadId);
-
-        const change = new vscode.WorkspaceEdit();
-        change.insert(uri, local.positionAt(original.length), '// local source changed after capture\n');
-        assert.ok(await vscode.workspace.applyEdit(change));
-        assert.ok(await local.save());
 
         assert.ok(await command('previewRenderDocTexture', 5, 'Texture/1'));
         const second = await start('debugRenderDocPixel', 4, 5);
