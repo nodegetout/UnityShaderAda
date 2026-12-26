@@ -323,3 +323,15 @@
 覆盖保存到 `Assets/` 的场景和启用的相机。当前 Unity 场景中未保存的相机编辑、场景视图跟随、其他渲染管线，以及 Windows 原生 RenderDoc 帧分析和源码调试继续待验收。
 
 [Unity 场景相机预览验证](../tests/unity-scene-preview/README.md)
+
+## 0.40.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 函数返回值字段 | 隔离 VS Code 验证标量和向量参数重载、无参函数、嵌套字段、补全替换范围、悬停、F12 和跨 Pass 引用。从调用表达式发起重命名后，只修改共享 include 的字段声明、赋值以及 Shader 中的调用处。Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 均编译通过原始和重命名后的 `ReturnA`、`ReturnB`。单元测试覆盖参数个数、可见变量类型、宏、精度别名和条件编译歧义。 |
+
+直接函数调用支持源文件和共享 include 中可解析的结构体返回值。限定名称、结构体隐式方法、宏生成字段和更复杂的表达式推导继续待验收。
+
+本机的 Unity 2019.4.41f2 Editor 为 Intel 架构，启动时被 arm64 macOS 拒绝，该版本仍待实机编译。
+
+[VS Code 与 Unity 编译复现](../tests/unity-hlsl-return-members/README.md)

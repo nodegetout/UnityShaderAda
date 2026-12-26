@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.40.0 HLSL 函数返回值成员
+
+对于 `BuildPayload(1.0).inner.tint` 一类访问，VS Code 可以补全字段、显示类型、跳转到定义并查找引用。字段重命名覆盖能够在所有引用它的 Pass 中唯一绑定的访问，包括在共享 include 中声明的结构体。重载使用实参类型区分。当实参类型无法确定时，只有所有可能匹配的重载都返回同一类型，才提供字段结果。
+
+[VS Code 与 Unity 编译验证](tests/unity-hlsl-return-members/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.39.0 Unity 场景相机预览
 
 运行 **UnityShaderAda: Preview Saved Unity Scene Camera**，选择 `Assets/` 下保存的 `.unity` 场景和其中启用的相机。Unity 在独立的预览场景中使用当前渲染管线生成画面，VS Code 显示 128 × 128 PNG。启用 `unityShaderAda.livePreview.autoRefresh` 后，保存当前场景或同工程的 Shader 源文件会触发重新渲染。
