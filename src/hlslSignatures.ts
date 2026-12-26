@@ -4,21 +4,21 @@ import {inCommentOrString} from './shaderCompletion';
 const identifier = /^[A-Za-z_]\w*$/;
 const notFunction = /^(?:if|for|while|switch|return|sizeof|register|packoffset|defined)$/;
 
-function clean(source: string) {
+export function cleanHlsl(source: string, keepStrings = false) {
     return withoutComments(source).replace(
         /^[ \t]*#(?:\\\r?\n|[^\r\n])*|"(?:\\.|[^"\\\r\n])*"/gm,
-        match => match.replace(/[^\r\n]/g, ' '),
+        match => keepStrings && match.startsWith('"') ? match : match.replace(/[^\r\n]/g, ' '),
     );
 }
 
-function tokens(source: string) {
-    return [...source.matchAll(/[A-Za-z_]\w*|::|[^\s]/g)];
+export function hlslTokens(source: string) {
+    return [...source.matchAll(/"(?:\\.|[^"\\\r\n])*"|[A-Za-z_]\w*|::|->|[^\s]/g)];
 }
 
 export function activeHlslCall(source: string, offset: number): {name: string; argument: number} | undefined {
     const prefix = source.slice(0, offset);
     if (inCommentOrString(prefix)) return;
-    const sourceTokens = tokens(clean(prefix));
+    const sourceTokens = hlslTokens(cleanHlsl(prefix));
     const stack: {close: string; name?: string; argument: number}[] = [];
     for (let i = 0; i < sourceTokens.length; i++) {
         const token = sourceTokens[i][0];
@@ -52,8 +52,8 @@ export function hlslSignatures(segments: readonly Segment[], name: string): Hlsl
     if (!identifier.test(name) || notFunction.test(name)) return [];
     const signatures = new Map<string, HlslSignature>();
     for (const segment of segments) {
-        const source = clean(segment.text);
-        const lexed = tokens(source);
+        const source = cleanHlsl(segment.text);
+        const lexed = hlslTokens(source);
         let statement = 0;
         for (let i = 0; i < lexed.length; i++) {
             const word = lexed[i][0];
