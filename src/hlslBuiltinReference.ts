@@ -188,3 +188,61 @@ export function hlslBuiltinCompletions(source: string, offset: number): HlslBuil
             snippet: !hasArguments, start, end};
     });
 }
+
+export interface HlslSemanticSpan {
+    start: number;
+    end: number;
+    kind: 'intrinsic' | 'semantic' | 'unityGlobal' | 'unityMacro';
+    builtinName: string;
+}
+
+// Built-in shader variables, checked against UnityShaderVariables.cginc.
+// https://docs.unity3d.com/6000.0/Documentation/Manual/SL-UnityShaderVariables.html
+const unityGlobals = new Set([
+    '_Time', '_SinTime', '_CosTime', 'unity_DeltaTime',
+    '_WorldSpaceCameraPos', '_ProjectionParams', '_ScreenParams', '_ZBufferParams',
+    'unity_ObjectToWorld', 'unity_WorldToObject',
+]);
+
+const unityMacros = new Map<string, 'bare' | 'call'>([
+    ['UNITY_MATRIX_MVP', 'bare'], ['UNITY_MATRIX_MV', 'bare'], ['UNITY_MATRIX_VP', 'bare'],
+    // https://docs.unity3d.com/6000.0/Documentation/Manual/SinglePassInstancing.html
+    // Checked against UnityInstancing.cginc.
+    ['UNITY_VERTEX_INPUT_INSTANCE_ID', 'bare'], ['UNITY_VERTEX_OUTPUT_STEREO', 'bare'],
+    ['UNITY_SETUP_INSTANCE_ID', 'call'], ['UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO', 'call'],
+    ['UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX', 'call'],
+]);
+
+const expressionLeaders = /^(?:return|case|else|do|CGPROGRAM|CGINCLUDE|HLSLPROGRAM|HLSLINCLUDE)$/;
+const identifierToken = /^[A-Za-z_]\w*$/;
+
+/** Lexical candidates from one HLSL segment. Supply the shadowed names from its active context when available. */
+export function hlslSemanticSpans(source: string, shadowedNames?: ReadonlySet<string>): HlslSemanticSpan[] {
+    const tokens = hlslTokens(cleanHlsl(source));
+    const spans: HlslSemanticSpan[] = [];
+    for (const [index, token] of tokens.entries()) {
+        const {[0]: name, index: start} = token;
+        if (!identifierToken.test(name)) continue;
+        const preceding = tokens[index - 1]?.[0] ?? '';
+        if (['.', '::', '->'].includes(preceding)) continue;
+
+        if (preceding === ':' && semanticSlot(tokens, index)) {
+            const semantic = hlslSemantic(name);
+            if (semantic) spans.push({start, end: start + name.length, kind: 'semantic', builtinName: semantic.name});
+            continue;
+        }
+
+        if (shadowedNames?.has(name)) continue;
+        // A preceding type-like word generally denotes a declaration, not an
+        // intrinsic call or access to a predefined global.
+        if (identifierToken.test(preceding) && !expressionLeaders.test(preceding)) continue;
+        const call = tokens[index + 1]?.[0] === '(';
+        const macro = unityMacros.get(name);
+        let kind: HlslSemanticSpan['kind'] | undefined;
+        if (call && Object.hasOwn(intrinsics, name)) kind = 'intrinsic';
+        else if (!call && unityGlobals.has(name)) kind = 'unityGlobal';
+        else if (macro === (call ? 'call' : 'bare')) kind = 'unityMacro';
+        if (kind) spans.push({start, end: start + name.length, kind, builtinName: name});
+    }
+    return spans;
+}

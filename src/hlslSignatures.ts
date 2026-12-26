@@ -1,14 +1,14 @@
-import {Segment, withoutComments} from './shader';
+import {Segment} from './shader';
 import {inCommentOrString} from './shaderCompletion';
 
 const identifier = /^[A-Za-z_]\w*$/;
 const notFunction = /^(?:if|for|while|switch|return|sizeof|register|packoffset|defined)$/;
 
 export function cleanHlsl(source: string, keepStrings = false) {
-    return withoutComments(source).replace(
-        /^[ \t]*#(?:\\\r?\n|[^\r\n])*|"(?:\\.|[^"\\\r\n])*"/gm,
-        match => keepStrings && match.startsWith('"') ? match : match.replace(/[^\r\n]/g, ' '),
-    );
+    const blank = (match: string) => match.replace(/[^\r\n]/g, ' ');
+    const trivia = /"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n])*'?|\/\/(?:\\\r?\n|[^\r\n])*|\/\*[\s\S]*?(?:\*\/|$)/g;
+    return source.replace(trivia, match => keepStrings && match.startsWith('"') ? match : blank(match))
+        .replace(/^[ \t]*#(?:\\\r?\n|[^\r\n])*/gm, blank);
 }
 
 export function hlslTokens(source: string) {
