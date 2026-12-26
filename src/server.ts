@@ -1607,7 +1607,7 @@ connection.onCodeAction(async (request, token) => {
                 doc.version === version && !token.isCancellationRequested) {
                 const macros = new Set([...context.macros].filter(name => !context.numericAliases.has(name)));
                 const plans = extractHlslLocal(segment, {start: startOffset, end: endOffset}, context.sources, macros,
-                    /\b__LINE__\b/.test(withoutComments(source)));
+                    /\b__LINE__\b/.test(withoutComments(source)), context.numericAliases);
                 for (const plan of plans) {
                     const edits = [TextEdit.insert(doc.positionAt(plan.insertion.start), plan.insertion.text),
                         ...plan.replacements.map(span => TextEdit.replace(sourceRange(doc, span), span.text))];

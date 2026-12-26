@@ -14,14 +14,16 @@ interface NumericValue {
     shape: HlslNumericShape;
     rank: number;
     fixed: boolean;
+    aliasSensitive?: true;
 }
 interface Statement {
     anchor: number;
     expression: HlslExpression;
+    destination?: string;
     writes?: string;
     terminal: boolean;
 }
-interface Occurrence { node: HlslExpression; statement: Statement }
+interface Occurrence { node: HlslExpression; statement: Statement; type: string }
 interface Extraction {
     name: string;
     insertion: {start: number; text: string};
@@ -54,7 +56,8 @@ function literal(text: string) {
         if (!/^[\da-f]+$/i.test(text.slice(2)) || Number(text) > 0x7fffffff) return;
         return numeric('int', 0, false);
     }
-    if (/^(?:0[xX][\da-fA-F]+|0[bB][01]+|\d+)[uU]$/.test(text)) return numeric('uint');
+    if (/^(?:0[xX][\da-fA-F]+|0[bB][01]+|\d+)[uU]$/.test(text) && Number(text.slice(0, -1)) <= 0xffffffff)
+        return numeric('uint');
     if (/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[fF]$/.test(text)) return numeric('float');
     if (/^(?:\d*\.\d+|\d+\.)(?:[eE][+-]?\d+)?$|^\d+[eE][+-]?\d+$/.test(text))
         return numeric('float', 0, false);
@@ -67,7 +70,7 @@ function sameShape(left: NumericValue, right: NumericValue) {
 
 /** Find extraction sites that keep the original type, binding and evaluation scope. */
 export function extractHlslLocal(segment: Segment, selection: Span, sources: readonly HlslSource[],
-    macros: ReadonlySet<string>, physicalLineSensitive = false): Extraction[] {
+    macros: ReadonlySet<string>, physicalLineSensitive = false, aliases: ReadonlySet<string> = new Set()): Extraction[] {
     if (selection.end <= selection.start || selection.end - selection.start > 2048) return [];
     const scan = scanHlslFunctionBindings(segment);
     if (!scan.balanced) return [];
@@ -96,12 +99,20 @@ export function extractHlslLocal(segment: Segment, selection: Span, sources: rea
     }
     if (stack.length) return [];
     const outer = tokens.findIndex(item => item.start === body);
+    function blockControl(open: number) {
+        const condition = token(open - 1) === ')' ? opens.get(open - 1) : undefined;
+        return condition === undefined ? '' : token(condition - 1);
+    }
     function isBlock(open: number) {
         if (open === outer) return true;
         const prior = token(open - 1);
         if (['{', '}', ';', 'else', 'do'].includes(prior)) return true;
-        const condition = prior === ')' && opens.get(open - 1);
-        return typeof condition === 'number' && /^(?:if|for|while|switch)$/.test(token(condition - 1));
+        if (prior === ':') {
+            for (let label = open - 2; label > outer && !/^[{};]$/.test(token(label)); label--) {
+                if (token(label) === 'case' || token(label) === 'default') return true;
+            }
+        }
+        return /^(?:if|for|while|switch)$/.test(blockControl(open));
     }
 
     let block = outer;
@@ -110,12 +121,18 @@ export function extractHlslLocal(segment: Segment, selection: Span, sources: rea
             tokens[open].end <= selection.start && selection.end <= tokens[close].start) block = open;
     }
     const limit = closes.get(block);
-    if (limit === undefined) return [];
+    if (limit === undefined || blockControl(block) === 'switch') return [];
 
     const lookup = hlslVisibleSymbolLookup([fn]);
     const probe = hlslLocalProbe(fn);
     const readArgument = hlslRefactorArgumentReader(sources, macros);
     const types = new Map<HlslExpression, NumericValue | undefined>();
+    const typeAlias = (type: string) => (type.match(/\w+/g) ?? []).some(name => aliases.has(name));
+    function inferred(type: string, fixed: boolean, inputs: readonly NumericValue[] = []) {
+        const aliasSensitive = typeAlias(type) || inputs.some(input => input.aliasSensitive || typeAlias(input.type));
+        const result = numeric(type, 0, fixed && !aliasSensitive);
+        return result && aliasSensitive ? {...result, aliasSensitive: true as const} : result;
+    }
     function typeOf(node: HlslExpression): NumericValue | undefined {
         if (types.has(node)) return types.get(node);
         const type = infer(node);
@@ -124,7 +141,10 @@ export function extractHlslLocal(segment: Segment, selection: Span, sources: rea
     }
 
     function infer(node: HlslExpression): NumericValue | undefined {
-        if (node.kind === 'literal') return literal(node.text);
+        if (node.kind === 'literal') {
+            const value = literal(node.text);
+            return value && inferred(value.type, value.fixed);
+        }
         if (node.kind === 'name') {
             const symbol = lookup(node.text, node.start);
             if (symbol?.value && !symbol.value.ambiguous && probe(node.text, node.start).declaration)
@@ -139,8 +159,8 @@ export function extractHlslLocal(segment: Segment, selection: Span, sources: rea
         if (node.kind === 'index') {
             if (right.rank || right.shape.kind !== 'scalar' || !integer.test(right.base)) return;
             if (left.rank) return {...left, rank: left.rank - 1};
-            if (left.shape.kind === 'vector') return numeric(left.base);
-            if (left.shape.kind === 'matrix') return numeric(left.base + String(left.shape.columns));
+            if (left.shape.kind === 'vector') return inferred(left.base, left.fixed, [left]);
+            if (left.shape.kind === 'matrix') return inferred(left.base + String(left.shape.columns), left.fixed, [left]);
             return;
         }
         if (arguments_.some(value => value.rank)) return;
@@ -153,31 +173,42 @@ export function extractHlslLocal(segment: Segment, selection: Span, sources: rea
         }
         if (node.kind === 'member') {
             const lanes = hlslSwizzle(left.shape, node.text);
-            if (typeof lanes !== 'string') return numeric(componentType(left.base, lanes.length), 0, left.fixed);
+            if (typeof lanes !== 'string') return inferred(componentType(left.base, lanes.length), left.fixed, [left]);
             return;
         }
         if (node.kind === 'unary') {
             if (node.text === '!' && left.shape.kind !== 'matrix')
-                return numeric(left.shape.kind === 'vector' ? 'bool' + String(left.shape.columns) : 'bool');
-            if (node.text === '~' ? integer.test(left.base) : (integer.test(left.base) || floating.test(left.base))) return left;
+                return inferred(left.shape.kind === 'vector' ? 'bool' + String(left.shape.columns) : 'bool', true);
+            if (node.text === '~' ? integer.test(left.base) : (integer.test(left.base) || floating.test(left.base)))
+                return inferred(left.type, left.fixed, [left]);
             return;
         }
         if (node.kind === 'conditional') {
             if (left.base === 'bool' && left.shape.kind === 'scalar' && sameShape(right, last) && right.base === last.base)
-                return {...right, fixed: right.fixed || last.fixed};
+                return inferred(right.type, right.fixed || last.fixed, [right, last]);
             return;
         }
         const shape = left.shape.kind === 'scalar' ? right.shape : left.shape;
-        if (left.base !== right.base || (!sameShape(left, right) &&
-            left.shape.kind !== 'scalar' && right.shape.kind !== 'scalar')) return;
+        if (!sameShape(left, right) && left.shape.kind !== 'scalar' && right.shape.kind !== 'scalar') return;
+        const bitwise = /^(&|\||\^|<<|>>|%)$/.test(node.text);
+        let base = left.base;
+        if (left.base !== right.base) {
+            if (bitwise || logical.test(node.text) || ![left.base, right.base].every(value =>
+                floating.test(value) || integer.test(value))) return;
+            if (left.base === 'double' || right.base === 'double') base = 'double';
+            else if (left.base === 'float' || right.base === 'float') base = 'float';
+            else return;
+        }
         if (logical.test(node.text) || comparison.test(node.text)) {
             if (shape.kind === 'matrix' || (orderedComparison.test(node.text) && left.base === 'bool')) return;
-            return numeric(shape.kind === 'vector' ? 'bool' + String(shape.columns) : 'bool');
+            return inferred(shape.kind === 'vector' ? 'bool' + String(shape.columns) : 'bool', true);
         }
-        const bitwise = /^(&|\||\^|<<|>>|%)$/.test(node.text);
-        if (integer.test(left.base) || (!bitwise && floating.test(left.base))) {
+        if (integer.test(base) || (!bitwise && floating.test(base))) {
             const result = left.shape.kind === 'scalar' && right.shape.kind !== 'scalar' ? right : left;
-            return {...result, fixed: left.fixed || right.fixed};
+            const size = shape.kind === 'matrix' ? `${shape.rows}x${shape.columns}` :
+                shape.kind === 'vector' ? String(shape.columns) : '';
+            const promoted = result.base === base ? result.type : base + size;
+            return inferred(promoted, arguments_.some(value => value.base === base && value.fixed), [left, right]);
         }
     }
 
@@ -202,7 +233,8 @@ export function extractHlslLocal(segment: Segment, selection: Span, sources: rea
             const initializes = token(index) === '=' && declaration?.next === index - 1 && hlslIdentifier.test(token(index - 1));
             const writes = initializes ? token(index - 1) : lvalueRoot(parseHlslExpression(tokens, first, index));
             const expression = writes && parseHlslExpression(tokens, index + 1, semi);
-            if (writes && expression) return {anchor: tokens[first].start, writes, expression, terminal: false};
+            if (writes && expression) return {anchor: tokens[first].start, writes, expression,
+                destination: initializes ? declaration.type : undefined, terminal: false};
             return;
         }
         const expression = parseHlslExpression(tokens, first, semi);
@@ -230,10 +262,11 @@ export function extractHlslLocal(segment: Segment, selection: Span, sources: rea
     function occurrences(stmt: Statement) {
         const matches: Occurrence[] = [];
         function visit(node: HlslExpression) {
-            const type = typeOf(node);
-            if (type?.fixed && !type.rank && withoutComments(content(node)) === content(node) &&
+            const value = typeOf(node);
+            const type = value && !value.rank && (value.fixed ? value.type : node === stmt.expression ? stmt.destination : undefined);
+            if (type && withoutComments(content(node)) === content(node) &&
                 dependencies(node).every(name => declarator(name) === probe(name.text, stmt.anchor).declaration?.start))
-                matches.push({node, statement: stmt});
+                matches.push({node, statement: stmt, type});
             for (const [index, child] of node.children.entries()) {
                 const [callee] = node.children;
                 if (node.kind === 'conditional' && index !== 0) continue;
@@ -258,7 +291,7 @@ export function extractHlslLocal(segment: Segment, selection: Span, sources: rea
     const current = statements[selectedIndex];
     const selected = current && occurrences(current).find(({node}) => node.start === start && node.end === finish);
     if (!selected) return [];
-    const type = typeOf(selected.node)!.type;
+    const type = selected.type;
     const owned = new Set(hlslExpressionTokens(cleanHlsl(segment.text), segment.offset).map(item => item.text));
     let name = 'extractedValue';
     for (let ordinal = 2; owned.has(name) || macros.has(name); ordinal++) name = `extractedValue${ordinal}`;
@@ -289,6 +322,7 @@ export function extractHlslLocal(segment: Segment, selection: Span, sources: rea
         while (!statements[last]?.terminal && safeBetween(statements[last + 1])) last++;
     }
     const matches = statements.slice(first, last + 1).flatMap(stmt => stmt ? occurrences(stmt) : [])
-        .filter(({node}) => JSON.stringify(key(node)) === selectionKey).sort((a, b) => a.node.start - b.node.start);
+        .filter(occurrence => occurrence.type === type && JSON.stringify(key(occurrence.node)) === selectionKey)
+        .sort((a, b) => a.node.start - b.node.start);
     return matches.length > 1 ? [plan([selected]), plan(matches)] : [plan([selected])];
 }
