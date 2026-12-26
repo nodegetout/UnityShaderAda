@@ -11,6 +11,7 @@ export interface ShaderPassContext {
 
 export function shaderPasses(file: string, source: string): ShaderPassContext[] {
     const contexts: ShaderPassContext[] = [];
+    const occurrences = new Map<string, number>();
     let ordinal = 0;
     let previousOffset = 0;
     let line = 1;
@@ -26,8 +27,11 @@ export function shaderPasses(file: string, source: string): ShaderPassContext[] 
             if (character === '\n') line++;
         }
         previousOffset = region.start;
+        const key = JSON.stringify([shader.label ?? '', pass?.label ?? '', region.name]);
+        const occurrence = (occurrences.get(key) ?? 0) + 1;
+        occurrences.set(key, occurrence);
         contexts.push({
-            id: file + '#' + region.start,
+            id: file + '#' + encodeURIComponent(key) + ':' + occurrence,
             file,
             offset: region.start,
             label: (shader.label || path.basename(file)) + ' · ' + (pass?.label || 'Program ' + ordinal)
