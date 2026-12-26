@@ -320,10 +320,14 @@ const renameKeywords = new Set([
     'PointStream', 'LineStream', 'TriangleStream', 'technique', 'technique10', 'technique11', 'stateblock', 'stateblock_state'
 ]);
 
+export function isHlslIdentifierForRename(name: string) {
+    return identifier.test(name) && !reserved.test(name) && !modifier.test(name) && !renameKeywords.has(name) &&
+        !numericType.test(name) && !textureType.test(name);
+}
+
 export function renameLocalBinding(segment: Segment, offset: number, newName: string,
     macroNames: ReadonlySet<string> = new Set()): IdentifierRange[] | undefined {
-    if (!identifier.test(newName) || reserved.test(newName) || modifier.test(newName) || renameKeywords.has(newName) ||
-        numericType.test(newName) || textureType.test(newName)) return;
+    if (!isHlslIdentifierForRename(newName)) return;
     const result = localBinding(segment, offset, macroNames);
     if (!result || result.allMacros.has(newName)) return;
     const {binding, conflicts} = result;

@@ -33,6 +33,12 @@ function write(name, content) {
 
 try {
     write('Assets/Math.hlsl', 'float4 ApplyTransform(float4 p) { return p; }\n');
+    if (env.ADA_HLSL_FUNCTION_TEST) {
+        for (const name of ['ScalarConsumer.shader', 'VectorConsumer.shader', 'IndependentConsumer.shader',
+            'Geometry/Color.hlsl', 'Geometry/Bridge.hlsl']) {
+            write('Assets/' + name, fs.readFileSync(path.join(root, 'tests/unity-hlsl-function-rename/Assets', name), 'utf8'));
+        }
+    }
     if (env.ADA_HLSL_LOCAL_TEST) {
         for (const name of ['HlslLocalRename.shader', 'Shared.hlsl']) {
             write('Assets/' + name, fs.readFileSync(path.join(root, 'tests/unity-hlsl-local-rename/Assets', name), 'utf8'));
@@ -218,6 +224,7 @@ try {
         [env.ADA_SHADER_NAMES_TEST, 'shader-names.cjs'],
         [env.ADA_SIGNATURE_TEST, 'signatures.cjs'],
         [env.ADA_HLSL_LOCAL_TEST, 'hlsl-local-rename.cjs'],
+        [env.ADA_HLSL_FUNCTION_TEST, 'hlsl-function-rename.cjs'],
         [env.ADA_UNITY_MACRO_TEST, 'unity-version-macro.cjs'],
         [env.ADA_SHADERLAB_INSIGHT_TEST, 'shaderlab-insight.cjs'],
         [env.ADA_COLOR_TEST, 'property-colors.cjs'],

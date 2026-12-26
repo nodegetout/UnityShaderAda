@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -8,15 +8,16 @@ import {
     Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, FormattingOptions
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { canRenameShaderSource, indexShaderRefactoring, shaderUses } from './shaderRefactorIndex';
+import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
 import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
 import { csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName } from './csharpShaderNames';
 import { activeHlslCall, hlslSignatures } from './hlslSignatures';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
 import { computeKernels, isKernelCompletion } from './computeKernels';
-import { findLocalBinding, renameLocalBinding, visibleSourceSymbols } from './sourceSymbols';
+import { findLocalBinding, isHlslIdentifierForRename, renameLocalBinding, visibleSourceSymbols } from './sourceSymbols';
 import { hlslRefactorMacros, HlslSource } from './hlslRefactorMacros';
+import { hlslFunctionSelection, hlslPrograms, indexHlslFunction } from './hlslFunctionIndex';
 import { analyzeVariant } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
 import { materialVariantSelections, readVariantGroups, selectedVariantMacros } from './variantGroups';
@@ -347,6 +348,16 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
     while (end < source.length && /\w/.test(source[end])) end++;
     const name = source.slice(start, end);
     if (!name || !segments[0].text.slice(start - segments[0].offset, end - segments[0].offset).trim()) return;
+    if (!view) {
+        const semantic = await functionShaderBinding(doc, offset, token, false);
+        if (semantic) {
+            if (semantic.index.ambiguous) return [];
+            if (semantic.index.occurrences.some(item => item.source.file === semantic.file && item.token.start === semantic.selection.offset)) {
+                const {source: snapshot, token: span} = semantic.index.definition;
+                return Location.create(semantic.uri(snapshot), sourceRange(semantic.document(snapshot), span));
+            }
+        }
+    }
     if (view && evaluated) {
         for (const file of [view, ...evaluated.analysis.sources.filter(source => source !== view)]) {
             for (const segment of file.segments) {
@@ -508,15 +519,107 @@ async function shaderReferenceMatches(request: ShaderRefactorRequest, token: Can
     return {target, env, index, matches, declarations};
 }
 
+async function functionShaderBinding(doc: TextDocument, offset: number, token: CancellationToken, wholeProject: boolean,
+    newName?: string) {
+    if (!doc.uri.startsWith('file:') || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return;
+    const source = doc.getText();
+    const version = doc.version;
+    const segment = visibleSegments(source, offset, isShaderLab(doc))[0];
+    if (!segment) return;
+    const selection = hlslFunctionSelection(segment, offset);
+    if (!selection) return;
+    const env = await environment(doc);
+    const paths = new Map<string, Promise<string>>();
+    const canonical = (file: string) => {
+        if (!paths.has(file)) paths.set(file, realpath(file).catch(() => path.normalize(file)));
+        return paths.get(file)!;
+    };
+    const root = await canonical(env.root);
+    const file = await canonical(fileURLToPath(doc.uri));
+    const open = new Map<string, TextDocument>();
+    for (const candidate of documents.all()) {
+        if (!candidate.uri.startsWith('file:') || (!isShaderLab(candidate) && candidate.languageId !== 'hlsl')) continue;
+        const name = await canonical(fileURLToPath(candidate.uri));
+        const duplicate = open.get(name);
+        if (duplicate && duplicate.getText() !== candidate.getText()) return;
+        open.set(name, candidate);
+    }
+    open.set(file, doc);
+    const snapshots = new Map<string, Promise<SourceSnapshot | undefined>>([[file, Promise.resolve({file, text: source, version})]]);
+    async function read(requested: string) {
+        const name = await canonical(requested);
+        if (!snapshots.has(name)) {
+            const draft = open.get(name);
+            const text = draft ? Promise.resolve(draft.getText()) : readFile(name, 'utf8').catch(() => undefined);
+            snapshots.set(name, text.then(value => value === undefined ? undefined :
+                {file: name, text: value, version: draft?.version ?? null}));
+        }
+        return snapshots.get(name)!;
+    }
+    const resolutions = new Map<string, Promise<string | undefined>>();
+    const resolve = (from: string, name: string) => {
+        const id = from + '\0' + name;
+        if (!resolutions.has(id)) resolutions.set(id, resolveInclude(name, from, root, env.editorIncludes)
+            .then(found => found ? canonical(found) : undefined));
+        return resolutions.get(id)!;
+    };
+    const cancelled = () => token.isCancellationRequested || doc.version !== version;
+    const activePrograms = hlslPrograms(file, source);
+    const computeOrRay = /\.(?:compute|raytrace)$/i.test(file);
+    let programs = activePrograms;
+    if (!wholeProject && isShaderLab(doc)) {
+        programs = activePrograms.filter(program => program.segments.some(item => item.offset === segment.offset));
+    } else if (!wholeProject && !computeOrRay && selectedPasses.has(doc.uri)) {
+        const pass = await currentPass(doc, offset);
+        if (pass) programs = [pass];
+    } else if (env.version && (wholeProject || !computeOrRay)) {
+        const suffix = /\.(?:shader|compute|raytrace)$/i;
+        const files = new Set(await Promise.all((await unityProjectFiles(root, env.editorIncludes, suffix)).map(canonical)));
+        for (const name of open.keys()) if (isUnityProjectSource(root, name) && suffix.test(name)) files.add(name);
+        programs = [];
+        for (const name of files) {
+            if (cancelled()) return;
+            const snapshot = await read(name);
+            if (snapshot) programs.push(...hlslPrograms(snapshot.file, snapshot.text));
+        }
+    }
+    const inputs = {programs, read, resolve, cancelled, editorIncludes: Boolean(env.editorIncludes)};
+    let index = await indexHlslFunction(selection, file, inputs, newName);
+    if (!index && !cancelled() && !isShaderLab(doc) && !computeOrRay) {
+        index = await indexHlslFunction(selection, file, {...inputs, programs: activePrograms}, newName);
+    }
+    if (!index || cancelled()) return;
+    const uri = (snapshot: SourceSnapshot) => open.get(snapshot.file)?.uri ?? pathToFileURL(snapshot.file).href;
+    const document = (snapshot: SourceSnapshot) => TextDocument.create(uri(snapshot), 'hlsl', snapshot.version ?? 0, snapshot.text);
+    const unchanged = async () => {
+        for (const promise of snapshots.values()) {
+            if (cancelled()) return false;
+            const snapshot = await promise;
+            if (!snapshot) continue;
+            const candidate = documents.get(uri(snapshot));
+            if ((candidate?.version ?? null) !== snapshot.version) return false;
+            if ((candidate ? candidate.getText() : await readFile(snapshot.file, 'utf8').catch(() => undefined)) !== snapshot.text)
+                return false;
+        }
+        return !cancelled();
+    };
+    return {index, file, root, selection, document, uri, unchanged};
+}
+
 connection.onReferences(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     if (doc) {
-        const local = await localShaderBinding(doc, doc.offsetAt(request.position), token, true);
+        const offset = doc.offsetAt(request.position);
+        const local = await localShaderBinding(doc, offset, token, true);
         if (local) {
             const {declaration, references} = local.binding;
             const spans = request.context.includeDeclaration ? [declaration, ...references] : references;
             return spans.map(span => Location.create(doc.uri, sourceRange(doc, span)));
         }
+        const semantic = await functionShaderBinding(doc, offset, token, true);
+        if (semantic && !semantic.index.ambiguous) return semantic.index.occurrences
+            .filter(item => request.context.includeDeclaration || item.kind !== 'declaration' || item.token.prototype)
+            .map(item => Location.create(semantic.uri(item.source), sourceRange(semantic.document(item.source), item.token)));
     }
     const result = await shaderReferenceMatches(request, token);
     if (!result || result.declarations.length !== 1) return [];
@@ -534,9 +637,13 @@ connection.onPrepareRename(async (request, token) => {
         ? target.use.name : target.source.slice(target.use.start, target.use.end)};
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return;
-    const local = await localShaderBinding(doc, doc.offsetAt(request.position), token, true);
+    const offset = doc.offsetAt(request.position);
+    const local = await localShaderBinding(doc, offset, token, true);
     if (local && await canRenameShaderSource(local.env.root, local.file) && doc.version === local.version)
         return {range: sourceRange(doc, local.binding.range), placeholder: local.binding.name};
+    const semantic = await functionShaderBinding(doc, offset, token, true);
+    if (semantic && !semantic.index.ambiguous && semantic.index.safe && await canRenameShaderSource(semantic.root, semantic.file))
+        return {range: sourceRange(doc, semantic.selection.occurrence.token), placeholder: semantic.selection.name};
 });
 
 connection.onRenameRequest(async (request, token) => {
@@ -544,7 +651,27 @@ connection.onRenameRequest(async (request, token) => {
     if (doc && !shaderUse(request)) {
         const offset = doc.offsetAt(request.position);
         const local = await localShaderBinding(doc, offset, token, true);
-        if (!local) return;
+        if (!local) {
+            if (!isHlslIdentifierForRename(request.newName)) throw refactorError('Enter a valid HLSL identifier.');
+            const semantic = await functionShaderBinding(doc, offset, token, true, request.newName);
+            if (!semantic) return;
+            if (semantic.index.ambiguous || !semantic.index.safe)
+                throw refactorError('Rename requires a single function definition and unambiguous calls in every including program.');
+            if (semantic.index.conflict) throw refactorError('That HLSL name is already present in an affected program.');
+            const grouped = new Map<string, TextDocumentEdit>();
+            for (const {source, token: span} of semantic.index.occurrences) {
+                if (token.isCancellationRequested) return;
+                const uri = semantic.uri(source);
+                if (!grouped.has(uri)) {
+                    if (!await canRenameShaderSource(semantic.root, source.file))
+                        throw refactorError('Rename would edit a read-only or external package: ' + path.basename(source.file));
+                    grouped.set(uri, TextDocumentEdit.create({uri, version: source.version}, []));
+                }
+                grouped.get(uri)!.edits.push(TextEdit.replace(sourceRange(semantic.document(source), span), request.newName));
+            }
+            if (!await semantic.unchanged()) throw refactorError('Shader sources changed during rename. Run rename again.');
+            return {documentChanges: [...grouped.values()]};
+        }
         if (!await canRenameShaderSource(local.env.root, local.file))
             throw refactorError('Rename requires a writable Unity project source file.');
         const spans = renameLocalBinding(local.segment, offset, request.newName, local.macros);

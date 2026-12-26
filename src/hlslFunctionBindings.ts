@@ -29,10 +29,18 @@ export interface HlslEntryReference extends Occurrence {
     stage: 'vertex' | 'fragment' | 'surface' | 'kernel';
 }
 
+export interface HlslInclude {
+    start: number;
+    conditional: boolean;
+    specifier?: string;
+    pragmas: boolean;
+}
+
 export interface HlslFunctionBindings {
     declarations: HlslFunctionDeclaration[];
     calls: HlslFunctionCall[];
     entries: HlslEntryReference[];
+    includes: HlslInclude[];
     macroNames: string[];
     uncertainNames: string[];
     balanced: boolean;
@@ -49,6 +57,7 @@ const templateType = /^(?:vector|matrix|\w*Buffer|(?:RW)?Texture\w*|(?:Input|Out
 function directives(segment: Segment) {
     const source = withoutComments(segment.text);
     const entries: HlslEntryReference[] = [];
+    const includes: HlslInclude[] = [];
     const macroNames = new Set<string>();
     const uncertainNames = new Set<string>();
     const ranges: OffsetRange[] = [];
@@ -99,11 +108,16 @@ function directives(segment: Segment) {
             const name = /^[ \t]*#[ \t]*(?:define|undef)[ \t]+([A-Za-z_]\w*)/.exec(raw)?.[1];
             if (name) macroNames.add(name);
         }
-        if (!/^include(?:_with_pragmas)?$/.test(command)) {
+        if (/^include(?:_with_pragmas)?$/.test(command)) {
+            const include = /^[ \t]*#[ \t]*include(?:_with_pragmas)?[ \t]+(?:"([^"\r\n]+)"|<([^>\r\n]+)>)[ \t]*$/
+                .exec(raw.replace(/\\\r?\n/g, ''));
+            includes.push({start, conditional: depth > 0, specifier: include?.[1] ?? include?.[2],
+                pragmas: command === 'include_with_pragmas'});
+        } else {
             for (const name of raw.match(/[A-Za-z_]\w*/g) ?? []) uncertainNames.add(name);
         }
     }
-    return {entries, macroNames, uncertainNames, ranges, balanced: complete && depth === 0};
+    return {entries, includes, macroNames, uncertainNames, ranges, balanced: complete && depth === 0};
 }
 
 function parameter(text: string): HlslParameter | undefined {
@@ -231,6 +245,6 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
                 type: constructor ?? scalarLiteral(source.slice(left, right))};
         })});
     }
-    return {declarations, calls, entries: parsed.entries, macroNames: [...parsed.macroNames],
+    return {declarations, calls, entries: parsed.entries, includes: parsed.includes, macroNames: [...parsed.macroNames],
         uncertainNames: [...parsed.uncertainNames], balanced};
 }
