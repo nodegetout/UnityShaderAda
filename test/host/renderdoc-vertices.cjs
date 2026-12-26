@@ -11,6 +11,9 @@ exports.run = async () => {
     const command = (id, ...args) => vscode.commands.executeCommand('unityShaderAda.' + id, ...args);
     const capture = vscode.Uri.joinPath(root, 'Fixture.rdc');
     assert.deepEqual(await command('openRenderDocCapture', capture), {graphicsApi: 'D3D11', actionCount: 153});
+    assert.equal(await command('viewRenderDocVertices', 5), undefined);
+    const details = await command('inspectRenderDocEvent', 5);
+    assert.ok(details.pipeline.stages.some(stage => stage.stage === 'Vertex'));
 
     const tabs = () => vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(tab =>
         tab.label === 'RenderDoc Vertex Output' && tab.input instanceof vscode.TabInputWebview);

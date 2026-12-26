@@ -25,6 +25,13 @@ def open_file():
         texture = controller.GetTextures()[0]
         texture.arraysize = 2
         state = controller.GetPipelineState()
+        if os.environ.get('ADA_RENDERDOC_VERTEX_FIXTURE') == '1':
+            shader = state.GetShader
+            entry_point = state.GetShaderEntryPoint
+            read_only = state.GetReadOnlyResources
+            state.GetShader = lambda stage: 'Shader/2' if stage == mock.ShaderStage.Vertex else shader(stage)
+            state.GetShaderEntryPoint = lambda stage: 'vert' if stage == mock.ShaderStage.Vertex else entry_point(stage)
+            state.GetReadOnlyResources = lambda stage, only: [] if stage == mock.ShaderStage.Vertex else read_only(stage, only)
         for bound in state.GetReadOnlyResources(4, True):
             bound.descriptor.firstMip = 1
             bound.descriptor.firstSlice = 1

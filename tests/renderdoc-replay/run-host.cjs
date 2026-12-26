@@ -19,6 +19,7 @@ fs.writeFileSync(capture, content);
 process.env.ADA_RENDERDOC_PYTHON = python;
 process.env.ADA_RENDERDOC_TRACE = trace;
 process.env.PYTHONPATH = path.join(__dirname, 'mock');
+process.env.ADA_RENDERDOC_VERTEX_FIXTURE = vertices ? '1' : '0';
 
 runLiveHost(workspace, vertices ? 'renderdoc-vertices.cjs' : 'renderdoc-frame.cjs', process.env.ADA_EXTENSION_ROOT || path.resolve(__dirname, '../..'))
     .then(() => {
