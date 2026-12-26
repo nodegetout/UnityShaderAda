@@ -31,11 +31,19 @@ exports.run = async () => {
     }
     async function locations(source, expression, field) {
         return (await vscode.commands.executeCommand(
-            'vscode.executeDefinitionProvider', source.uri, fieldPosition(source, expression, field, 1))) ?? [];
+            'vscode.executeDefinitionProvider', source.uri, fieldPosition(source, expression, field, field.length > 1 ? 1 : 0))) ?? [];
     }
     async function expectLabels(expression, field, expected) {
         const results = await items(doc, expression, field);
         assert.deepEqual(results.map(label).sort(), [...expected].sort(), expression);
+    }
+
+    async function expectIncludeField(expression, field, declaration) {
+        const target = await locations(doc, expression, field);
+        assert.equal(target.length, 1, expression);
+        assert.equal(realpathSync(target[0].uri.fsPath), realpathSync(include.uri.fsPath), expression);
+        assert.equal(include.getText(target[0].range), field);
+        assert.match(include.lineAt(target[0].range.start.line).text, declaration);
     }
 
     const parameter = 'item.position.x';
@@ -49,11 +57,7 @@ exports.run = async () => {
     assert.ok(replaceRange.start.isEqual(fieldPosition(doc, parameter, 'position')));
     assert.ok(replaceRange.end.isEqual(fieldPosition(doc, parameter, 'position', 'position'.length)));
 
-    const target = await locations(doc, parameter, 'position');
-    assert.equal(target.length, 1);
-    assert.equal(realpathSync(target[0].uri.fsPath), realpathSync(include.uri.fsPath));
-    assert.equal(include.getText(target[0].range), 'position');
-    assert.match(include.lineAt(target[0].range.start.line).text, /float3 position;/);
+    await expectIncludeField(parameter, 'position', /float3 position;/);
     const hovers = await vscode.commands.executeCommand(
         'vscode.executeHoverProvider', doc.uri, fieldPosition(doc, parameter, 'position', 1));
     assert.match(hovers.flatMap(hover => hover.contents.map(content =>
@@ -65,8 +69,19 @@ exports.run = async () => {
     await expectLabels('state.onlyFirst =', 'onlyFirst', ['onlyFirst']);
     await expectLabels('state.onlySecond =', 'onlySecond', ['onlySecond']);
 
+    await expectLabels('container.inner.position =', 'position', ['position', 'texCoord']);
+    await expectIncludeField('container.inner.position =', 'position', /float3 position;/);
+    await expectIncludeField('container.inner.position =', 'inner', /IncludedData inner;/);
+    await expectLabels('elements[0].position =', 'position', ['position', 'texCoord']);
+    await expectIncludeField('elements[0].position =', 'position', /float3 position;/);
+    await expectLabels('container.entries[1].texCoord =', 'texCoord', ['position', 'texCoord']);
+    await expectIncludeField('container.entries[1].texCoord =', 'texCoord', /float2 texCoord;/);
+    await expectIncludeField('container.entries[1].texCoord =', 'entries', /IncludedData entries\[2\];/);
+
     for (const [source, expression, field] of [
-        [doc, 'container.inner.position =', 'position'],
+        [doc, 'container.inner.position.x', 'x'],
+        [rejected, 'grid.elements[0].onlyFirst', 'onlyFirst'],
+        [rejected, 'holder.nested.onlyFirst', 'onlyFirst'],
         [rejected, 'arrayValues.onlyFirst', 'onlyFirst'],
         [rejected, 'duplicate.onlyFirst', 'onlyFirst']
     ]) {
@@ -87,5 +102,5 @@ exports.run = async () => {
     await expectLabels('state.onlySecond =', 'onlySecond', ['onlySecond']);
 
     assert.equal(doc.isDirty, false);
-    console.log('ADA_CHECK HLSL member completion, field range, include definition/hover, shadowing and Pass isolation');
+    console.log('ADA_CHECK HLSL member completion, field range, include definition/hover, chained fields, array elements, shadowing and Pass isolation');
 };

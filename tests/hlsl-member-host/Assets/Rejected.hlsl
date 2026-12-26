@@ -14,3 +14,23 @@ float RejectAmbiguousReceiver()
     SecondData duplicate;
     return duplicate.onlyFirst;
 }
+
+struct WithArray
+{
+    FirstData elements[2][2];
+};
+
+struct WithUnknown
+{
+    MissingData nested;
+};
+
+float RejectPartialIndex(WithArray grid)
+{
+    return grid.elements[0].onlyFirst;
+}
+
+float RejectUnknownMember(WithUnknown holder)
+{
+    return holder.nested.onlyFirst;
+}
