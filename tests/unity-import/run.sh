@@ -17,7 +17,7 @@ printf '{"dependencies":{}}\n' > "$project/Packages/manifest.json"
 log="$project/Editor.log"
 printf 'Project: %s\nLog: %s\n' "$project" "$log"
 
-if "$editor" -batchmode -nographics -quit -projectPath "$project" \
+if "$editor" -batchmode -quit -projectPath "$project" \
     -executeMethod ImportSmoke.Run -logFile "$log" &&
     grep -Fxq "UNITY_SHADER_IMPORT_PASS $version" "$log"; then
     echo "PASS $version"
