@@ -7,6 +7,7 @@ import {
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { activeHlslCall, hlslSignatures } from './hlslSignatures';
 import { invalidateShaderCatalog, LocatedShader, shaderCatalog } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
 import { computeKernels, isKernelCompletion } from './computeKernels';
@@ -51,6 +52,7 @@ connection.onInitialize(params => {
         capabilities: {
             textDocumentSync: TextDocumentSyncKind.Incremental,
             definitionProvider: true, documentSymbolProvider: true, workspaceSymbolProvider: true, foldingRangeProvider: true,
+            signatureHelpProvider: {triggerCharacters: ['(', ','], retriggerCharacters: [',']},
             completionProvider: { triggerCharacters: ['"', '/', '\\'] }, hoverProvider: true,
             diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
         }
@@ -452,6 +454,58 @@ connection.onCompletion(async (request, token) => {
         ...words.filter(label => !known.has(label)).map(label => ({label, kind: CompletionItemKind.Keyword}))
     ];
 });
+connection.onSignatureHelp(async (request, token) => {
+    const doc = documents.get(request.textDocument.uri);
+    if (!doc) return;
+    const offset = doc.offsetAt(request.position);
+    const source = doc.getText();
+    if (inCommentOrString(source.slice(0, offset))) return;
+    const evaluated = await preview(doc, offset, token);
+    const view = evaluated?.analysis.active;
+    if (view?.inactive.some(range => offset >= range.start && offset < range.end)) return;
+    const segments = view?.segments ?? visibleSegments(source, Math.min(offset, source.length - 1), isShaderLab(doc));
+    if (!segments.length) return;
+    const call = activeHlslCall(segments[0].text, offset - segments[0].offset);
+    if (!call) return;
+    let candidates = segments;
+    if (view && evaluated) {
+        candidates = evaluated.analysis.sources.flatMap(file => file.segments);
+    } else if (segments.some(segment => segment.text.match(includes))) {
+        const env = await environment(doc);
+        const visited = new Set([doc.uri]);
+        const scan = async (file: TextDocument, scope: Segment[]): Promise<Segment[]> => {
+            const discovered: Segment[] = [];
+            for (const segment of scope) {
+                for (const inc of segment.text.matchAll(includes)) {
+                    if (token.isCancellationRequested || visited.size >= 128) return discovered;
+                    const resolved = await resolveInclude(inc[1], fileURLToPath(file.uri), env.root, env.editorIncludes);
+                    if (!resolved) continue;
+                    const uri = pathToFileURL(resolved).href;
+                    if (visited.has(uri)) continue;
+                    visited.add(uri);
+                    const dependency = await loadDocument(resolved);
+                    if (!dependency) continue;
+                    const visible = visibleSegments(dependency.getText(), 0, false);
+                    discovered.push(...visible, ...await scan(dependency, visible));
+                }
+            }
+            return discovered;
+        };
+        candidates = [...segments, ...await scan(doc, segments)];
+    }
+    if (token.isCancellationRequested) return;
+    const signatures = hlslSignatures(candidates, call.name);
+    if (!signatures.length) return;
+    const activeSignature = Math.max(0, signatures.findIndex(signature => signature.parameters.length > call.argument));
+    const count = signatures[activeSignature].parameters.length;
+    return {
+        signatures: signatures.map(signature => ({label: signature.label,
+            parameters: signature.parameters.map(label => ({label}))})),
+        activeSignature,
+        activeParameter: count ? Math.min(call.argument, count - 1) : undefined
+    };
+});
+
 connection.languages.diagnostics.on(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     const items = [];

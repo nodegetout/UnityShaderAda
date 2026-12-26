@@ -33,6 +33,14 @@ function write(name, content) {
 
 try {
     write('Assets/Math.hlsl', 'float4 ApplyTransform(float4 p) { return p; }\n');
+    if (env.ADA_SIGNATURE_TEST) {
+        write('Assets/Signatures.hlsl', [
+            'float MixFixture(float a, float b) { return a+b; }',
+            'float MixFixture(float a, float b, float c) { return a+b+c; }',
+            'float InnerFixture(float a, float b) { return a+b; }'
+        ].join('\n'));
+        write('Assets/Calls.shader', 'Shader "Fixtures/Calls" { SubShader { Pass { HLSLPROGRAM\n#include "Signatures.hlsl"\nfloat Frag() : SV_Target { return MixFixture(1, InnerFixture(2, 3), 4); }\nENDHLSL } } }');
+    }
     if (env.ADA_SHADER_NAMES_TEST) {
         write('Assets/Consumer.shader', 'Shader "Fixtures/Consumer" {\nSubShader { UsePass "Fixtures/Source/FORWARD" }\nFallback "Fixtures/Source"\n}\n');
         write('Assets/Source.shader', 'Shader "Fixtures/Source" { SubShader { Pass { Name "Forward" } } }');
@@ -144,7 +152,8 @@ try {
         [env.ADA_PREPROCESSOR_TEST, 'preprocessor-completion.cjs'],
         [env.ADA_VARIANT_TEST, 'variant-context.cjs'],
         [env.ADA_COMPUTE_TEST, 'compute.cjs'],
-        [env.ADA_SHADER_NAMES_TEST, 'shader-names.cjs']
+        [env.ADA_SHADER_NAMES_TEST, 'shader-names.cjs'],
+        [env.ADA_SIGNATURE_TEST, 'signatures.cjs']
     ];
     const testFile = testFiles.find(([enabled]) => enabled)?.[1] ?? 'navigation.cjs';
     const result = spawnSync(code, [
