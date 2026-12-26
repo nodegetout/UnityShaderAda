@@ -124,6 +124,7 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
         visibleSourceSymbols(scope, offset).find(symbol => symbol.name === name);
     const active = sources.find(source => source.uri === uri && source.offset === program[0]?.offset);
     const method = active && hlslMethodAt(active, access.receiverOffset, active.structs);
+    if (active && method && (isUncertain(active, method.method.start) || isUncertain(active, access.receiverOffset))) return;
     const methodLocal = (name: string, offset: number) => method && visible([method.segment], name, offset);
     function declaredValue(symbol: SourceSymbol | undefined, source: HlslMemberSource | undefined) {
         if (!symbol?.value || symbol.value.ambiguous || !source || isUncertain(source, symbol.value.declarationStart)) return;
@@ -145,8 +146,7 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
     }
 
     let receiverType: string | undefined;
-    const owner = method && active && !method.method.static && access.receiverOffset > method.method.body &&
-        !isUncertain(active, method.method.start) && !isUncertain(active, access.receiverOffset) ? method.owner : undefined;
+    const owner = method && !method.method.static && access.receiverOffset > method.method.body ? method.owner : undefined;
     if (access.receiverCall) {
         if (methodLocal(access.receiver, access.receiverOffset)?.value || visible(program, access.receiver, access.receiverOffset)?.value ||
             includedValues(access.receiver).length) return;
