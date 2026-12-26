@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.22.0 共享 include 的变体声明
+
+命名关键字选择器读取当前 Pass 通过 `#include_with_pragmas` 引用的无条件变体声明，并显示声明文件和行号。切换共享 include 的 Pass 时，保留各 Pass 的选择。遇到无法评估的 pragma 来源时，编辑器保留全部源码分支。
+
+[共享变体验收步骤](tests/unity-pragma-include/README.md)
+
 ### 0.21.0 HLSL 语义高亮与 ShaderLab Tags 格式化
 
 支持语义高亮的 VS Code 主题可以区分 HLSL 内置函数、语义标注、常用 Unity 全局变量和矩阵、实例化宏。各程序块遵循自己的声明，也支持独立 HLSL 与 Compute 文件。
