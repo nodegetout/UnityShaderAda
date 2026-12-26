@@ -1,7 +1,7 @@
 import {hlslCallArityMatches, scanHlslDirectives, scanHlslFunctionBindings} from './hlslFunctionBindings';
 import type {HlslMemberSource} from './hlslMemberBindings';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
-import {hlslNumericLiteral, hlslNumericShape} from './hlslNumericTypes';
+import {hlslNumericLiteral, hlslNumericShape, hlslSwizzle} from './hlslNumericTypes';
 import type {Segment} from './shader';
 import {visibleSourceSymbols, type SourceSymbol} from './sourceSymbols';
 
@@ -69,12 +69,10 @@ function nonWritable(raw: string, resolve: (name: string) => SourceSymbol | unde
         if (!value?.value || macros.has(value.detail)) return;
         const shape = hlslNumericShape(value.detail);
         if (value.value.readOnly && !macros.has('const') && (!tail || shape)) return 'read-only';
-        const swizzle = /^\s*\.\s*([xyzw]{2,4}|[rgba]{2,4})$/.exec(tail)?.[1];
-        if (!value.value.arrayRank && shape?.kind === 'vector' && swizzle) {
-            const components = /^[xyzw]/.test(swizzle) ? 'xyzw' : 'rgba';
-            const count = shape.columns;
-            if ([...swizzle].every(component => components.indexOf(component) < count) &&
-                new Set(swizzle).size < swizzle.length) return 'a swizzle with repeated components';
+        const swizzle = /^\s*\.\s*([A-Za-z_]\w*)$/.exec(tail)?.[1];
+        if (!value.value.arrayRank && shape && swizzle) {
+            const lanes = hlslSwizzle(shape, swizzle);
+            if (typeof lanes !== 'string' && new Set(lanes).size < lanes.length) return 'a swizzle with repeated components';
         }
         return;
     }

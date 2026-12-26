@@ -1,13 +1,15 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {hlslConstructorIssues} = require('../out/hlslConstructorDiagnostics');
+const {hlslNumericIssues} = require('../out/hlslNumericDiagnostics');
 
 const main = 'file:///Assets/Constructors.hlsl';
 const header = 'file:///Assets/Shapes.hlsl';
 
 function check(text, options = {}) {
     const active = {uri: main, text, offset: options.offset ?? 0, uncertain: options.uncertain};
-    return hlslConstructorIssues([active], active, [active, ...(options.includes ?? [])], new Set(options.macros));
+    return hlslNumericIssues([active], active, [active, ...(options.includes ?? [])], new Set(options.macros))
+        .filter(issue => issue.code === 'hlsl-constructor-components')
+        .map(({start, end, message}) => ({start, end, message}));
 }
 
 function viewed(text, issues, offset = 0) {

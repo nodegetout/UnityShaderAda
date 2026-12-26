@@ -1,10 +1,10 @@
 import {hlslCallArityMatches, scanHlslDirectives, scanHlslFunctionBindings, type HlslConstructorCall} from './hlslFunctionBindings';
 import {bindHlslMember, type HlslMemberSource} from './hlslMemberBindings';
 import {hlslMemberAccess} from './hlslMembers';
-import {hlslNumericLiteral, hlslNumericShape, type HlslNumericShape} from './hlslNumericTypes';
+import {hlslNumericLiteral, hlslNumericShape, hlslSwizzle, type HlslNumericShape} from './hlslNumericTypes';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
 import type {Segment} from './shader';
-import {visibleSourceSymbols} from './sourceSymbols';
+import {hlslVisibleSymbolLookup, visibleSourceSymbols, type SourceSymbol} from './sourceSymbols';
 
 interface Span { start: number; end: number }
 interface NumericValue { shape: HlslNumericShape; rank: number }
@@ -15,23 +15,6 @@ const identifier = /^[A-Za-z_]\w*$/;
 
 function vector(length: number): HlslNumericShape {
     return length === 1 ? scalar : {kind: 'vector', rows: 1, columns: length};
-}
-
-function swizzle(shape: HlslNumericShape, member: string): HlslNumericShape | undefined {
-    if (shape.kind === 'matrix') {
-        const parts = [...member.matchAll(/_(m?)([0-4])([0-4])/g)];
-        if (!parts.length || parts.length > 4 || parts.map(part => part[0]).join('') !== member) return;
-        const zeroBased = parts[0][1] === 'm';
-        if (!parts.every(([, prefix, row, column]) => {
-            const r = Number(row) - (zeroBased ? 0 : 1);
-            const c = Number(column) - (zeroBased ? 0 : 1);
-            return (prefix === 'm') === zeroBased && r >= 0 && r < shape.rows && c >= 0 && c < shape.columns;
-        })) return;
-        return vector(parts.length);
-    }
-    if (!/^(?:[xyzw]{1,4}|[rgba]{1,4})$/.test(member)) return;
-    const lanes = /^[xyzw]/.test(member) ? 'xyzw' : 'rgba';
-    if ([...member].every(lane => lanes.indexOf(lane) < shape.columns)) return vector(member.length);
 }
 
 function typedValue(type: string, macros: ReadonlySet<string>, rank?: number): NumericValue | undefined {
@@ -51,10 +34,17 @@ function typedValue(type: string, macros: ReadonlySet<string>, rank?: number): N
     if (rank >= 0) return {shape, rank};
 }
 
-export function hlslConstructorIssues(program: readonly Segment[], active: HlslMemberSource,
-    sources: readonly HlslMemberSource[], inheritedMacros: ReadonlySet<string> = new Set()) {
+interface NumericIssue extends Span {
+    code: 'hlsl-constructor-components' | 'hlsl-invalid-swizzle';
+    message: string;
+}
+
+export function hlslNumericIssues(program: readonly Segment[], active: HlslMemberSource,
+    sources: readonly HlslMemberSource[], inheritedMacros: ReadonlySet<string> = new Set()): NumericIssue[] {
     const scan = scanHlslFunctionBindings(active);
-    if (!scan.balanced || !scan.constructors.length) return [];
+    if (!scan.balanced) return [];
+    const clean = cleanHlsl(active.text, true);
+    if (!scan.constructors.length && !/\.\s*[A-Za-z_]/.test(clean)) return [];
     const groups = sources.map(source => ({source, parsed: source === active ? scan : scanHlslFunctionBindings(source),
         uncertain: source.uncertain ?? scanHlslDirectives(source).ranges}));
     if (groups.some(({source, parsed}) => parsed.includes.some(include => !include.specifier || include.conditional) ||
@@ -66,17 +56,29 @@ export function hlslConstructorIssues(program: readonly Segment[], active: HlslM
     const constructed = new Map(scan.constructors.map(call => [call.start, call]));
     const calls = new Map(scan.calls.map(call => [call.start, call]));
     const known = new Map<number, HlslNumericShape | undefined>();
-    const issues: (Span & {message: string})[] = [];
-    const clean = cleanHlsl(active.text, true);
+    const issues: NumericIssue[] = [];
+    const visibleSymbol = hlslVisibleSymbolLookup(program);
+    const exports = new Map<HlslMemberSource, ReadonlyMap<string, SourceSymbol>>();
     const overlaps = (ranges: readonly Span[], start: number, end: number) =>
         ranges.some(range => range.start < end && start < range.end);
 
+    function exportedSymbol(source: HlslMemberSource, name: string) {
+        if (!exports.has(source)) {
+            const names = visibleSourceSymbols([source], source.offset + source.text.length + 1);
+            exports.set(source, new Map(names.map(symbol => [symbol.name, symbol])));
+        }
+        const symbol = exports.get(source)?.get(name);
+        return symbol?.value ? symbol : undefined;
+    }
+
     function symbolAt(name: string, offset: number) {
-        const local = visibleSourceSymbols(program, offset).find(symbol => symbol.name === name);
+        const local = visibleSymbol(name, offset);
         const matches = local ? groups.filter(({source}) => source.uri === active.uri && source.offset === local.value?.segmentOffset)
             .map(({uncertain}) => ({symbol: local, uncertain})) : groups.filter(({source}) => source.uri !== active.uri && source.text.includes(name))
-            .flatMap(({source, uncertain}) => visibleSourceSymbols([source], source.offset + source.text.length + 1)
-                .filter(symbol => symbol.name === name && symbol.value).map(symbol => ({symbol, uncertain})));
+            .flatMap(({source, uncertain}) => {
+                const symbol = exportedSymbol(source, name);
+                return symbol ? [{symbol, uncertain}] : [];
+            });
         if (matches.length !== 1) return;
         const {symbol, uncertain} = matches[0];
         const declaration = symbol.value;
@@ -148,8 +150,9 @@ export function hlslConstructorIssues(program: readonly Segment[], active: HlslM
         if (dot?.[0] === '.' && identifier.test(last[0])) {
             const base = valueAt(start, start + dot.index, depth + 1);
             if (base && !base.rank) {
-                const shape = swizzle(base.shape, last[0]);
-                return shape && {shape, rank: 0};
+                const lanes = hlslSwizzle(base.shape, last[0]);
+                if (typeof lanes !== 'string') return {shape: vector(lanes.length), rank: 0};
+                return;
             }
             const access = hlslMemberAccess(active, end);
             if (access?.receiverOffset !== start) return;
@@ -173,6 +176,7 @@ export function hlslConstructorIssues(program: readonly Segment[], active: HlslM
         const expected = components(shape);
         if (count !== expected) {
             if (shape.kind !== 'scalar') issues.push({start: call.start, end: call.end,
+                code: 'hlsl-constructor-components',
                 message: `${call.type} needs ${expected} components but received ${count}.`});
             return;
         }
@@ -180,6 +184,59 @@ export function hlslConstructorIssues(program: readonly Segment[], active: HlslM
         return shape;
     }
 
+    function checkSwizzles() {
+        const tokens = hlslTokens(clean);
+        const closers = new Map<number, number>();
+        const callStarts = new Map([...scan.calls, ...scan.constructors].map(call => [call.close, call.start]));
+        const stack: number[] = [];
+        const expected: Record<string, string> = {'(': ')', '[': ']', '{': '}'};
+        for (const [index, token] of tokens.entries()) {
+            if (expected[token[0]]) stack.push(index);
+            else if (expected[tokens[stack.at(-1)!]?.[0]] === token[0]) closers.set(index, stack.pop()!);
+        }
+        function receiverStart(index: number, depth = 0): number | undefined {
+            const token = tokens[index];
+            if (!token || depth > 16) return;
+            const previous = tokens[index - 1]?.[0];
+            if (identifier.test(token[0]) && !/\w/.test(clean[token.index - 1] ?? '')) {
+                if (previous === '.' || previous === '::' || previous === '->') return receiverStart(index - 2, depth + 1);
+                return active.offset + token.index;
+            }
+            const open = closers.get(index);
+            if (open === undefined) return;
+            if (token[0] === ']') {
+                if (open + 1 < index) return receiverStart(open - 1, depth + 1);
+                return;
+            }
+            if (token[0] === ')') {
+                const call = callStarts.get(active.offset + token.index + 1);
+                if (call !== undefined) return call;
+                const prior = tokens[open - 1]?.[0] ?? '';
+                // A parenthesized receiver starts an expression. An unrecognized call
+                // can end in parentheses too, but its argument does not give its type.
+                if ((identifier.test(prior) && prior !== 'return' && prior !== 'else') || ['>', ']', ')'].includes(prior)) return;
+                return active.offset + tokens[open].index;
+            }
+        }
+        for (const [index, selector] of tokens.entries()) {
+            const dot = tokens[index - 1];
+            if (!identifier.test(selector[0]) || dot?.[0] !== '.' || tokens[index + 1]?.[0] === '(' || macros.has(selector[0])) continue;
+            const start = active.offset + selector.index;
+            const end = start + selector[0].length;
+            const base = receiverStart(index - 2);
+            if (base === undefined || overlaps(current!.uncertain, base, end) || overlaps(macroArguments, base, end)) continue;
+            const value = valueAt(base, active.offset + dot.index, 0);
+            if (!value || value.rank) continue;
+            const lanes = hlslSwizzle(value.shape, selector[0]);
+            const next = clean.slice(end - active.offset, (tokens[index + 4]?.index ?? clean.length) + 1);
+            const write = /^\s*(?:=(?!=)|(?:[+\-*/%&|^]|<<|>>)=|\+\+|--)/.test(next);
+            const reason = typeof lanes === 'string' ? lanes : write && new Set(lanes).size < lanes.length ?
+                'Each destination component can only be written once.' : undefined;
+            if (reason) issues.push({start, end, code: 'hlsl-invalid-swizzle', message: `Invalid swizzle '.${selector[0]}'. ${reason}`});
+        }
+    }
+
     for (const constructor of scan.constructors) check(constructor, 0);
+    if (/\.\s*[A-Za-z_]/.test(clean)) checkSwizzles();
     return issues.sort((left, right) => left.start - right.start);
 }

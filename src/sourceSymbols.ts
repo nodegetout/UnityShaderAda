@@ -269,6 +269,21 @@ export function visibleSourceSymbols(segments: readonly Segment[], offset: numbe
     return [...new Map([...global, ...local]).values()];
 }
 
+export function hlslVisibleSymbolLookup(segments: readonly Segment[]) {
+    const [active, ...shared] = segments;
+    const globals = new Map<string, SourceSymbol>();
+    for (const segment of shared)
+        readSymbols(segment, segment.offset + segment.text.length + 1, globals, new Map(), false);
+    const tokens = active ? tokenize(active) : [];
+    const closing = closingTokens(tokens);
+    return (name: string, offset: number) => {
+        const global = new Map(globals);
+        const local = new Map<string, SourceSymbol>();
+        if (active) readSymbols(active, offset, global, local, false, undefined, tokens, closing);
+        return local.get(name) ?? global.get(name);
+    };
+}
+
 export interface LocalBinding {
     name: string;
     kind: 'variable' | 'parameter';
