@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const {realpathSync} = require('node:fs');
+const {readFileSync, realpathSync} = require('node:fs');
 const vscode = require('vscode');
 
 function fieldPosition(doc, expression, field, inside = 0) {
@@ -83,5 +83,42 @@ exports.run = async () => {
         hit.range.start.isEqual(fieldPosition(shader, vector, 'alternateColor'))));
 
     assert.equal(shader.isDirty, false);
-    console.log('ADA_CHECK overload return members, nested field completion, F12, hover and references across Shader Passes');
+    const originalShader = shader.getText();
+    const originalInclude = include.getText();
+    const field = 'nestedTint';
+    const renamed = 'renamedNestedTint';
+    const expectedRanges = [
+        [shader, fieldPosition(shader, nested, field)],
+        [include, fieldPosition(include, 'payload.inner.nestedTint =', field)],
+    ];
+    const declarationOffset = originalInclude.indexOf('float4 nestedTint;');
+    assert.ok(declarationOffset >= 0, 'Missing nested field declaration');
+    expectedRanges.push([include, include.positionAt(declarationOffset + 'float4 '.length)]);
+    const key = (uri, position) => [realpathSync(uri.fsPath), position.line, position.character].join(':');
+    const expectedKeys = expectedRanges.map(([doc, position]) => key(doc.uri, position)).sort();
+
+    const edit = await vscode.commands.executeCommand('vscode.executeDocumentRenameProvider',
+        shader.uri, fieldPosition(shader, nested, field, 1), renamed);
+    assert.ok(edit, 'Expected a rename from a nested member of the function result');
+    const byPath = new Map([shader, include].map(doc => [realpathSync(doc.uri.fsPath), doc]));
+    const editKeys = edit.entries().flatMap(([uri, edits]) => {
+        const doc = byPath.get(realpathSync(uri.fsPath));
+        assert.ok(doc, uri.fsPath);
+        return edits.map(change => {
+            assert.equal(doc.getText(change.range), field);
+            assert.equal(change.newText, renamed);
+            return key(uri, change.range.start);
+        });
+    });
+    assert.deepEqual(editKeys.sort(), expectedKeys);
+    assert.ok(await vscode.workspace.applyEdit(edit));
+
+    assert.equal(shader.getText(), originalShader.replace(nested, 'BuildPayload(2.0).inner.' + renamed));
+    assert.equal(include.getText(), originalInclude.replace('float4 nestedTint;', 'float4 ' + renamed + ';')
+        .replace('payload.inner.nestedTint =', 'payload.inner.' + renamed + ' ='));
+    for (const doc of [shader, include]) {
+        assert.ok(await doc.save());
+        assert.equal(readFileSync(doc.uri.fsPath, 'utf8'), doc.getText());
+    }
+    console.log('ADA_CHECK overload return members, nested field completion, F12, hover, references and rename across Shader Passes');
 };

@@ -1,9 +1,11 @@
-const {cpSync, mkdtempSync, realpathSync, rmSync, writeFileSync} = require('node:fs');
+const {copyFileSync, cpSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 const {runLiveHost} = require('../unity-live-host.cjs');
 
 async function main() {
+    const output = process.env.ADA_RETURN_MEMBERS_OUTPUT && realpathSync(process.env.ADA_RETURN_MEMBERS_OUTPUT);
+    if (output && readdirSync(output).length) throw new Error('Expected an empty output directory: ' + output);
     const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'ada-hlsl-return-members-')));
     const extension = resolve(process.env.ADA_EXTENSION_ROOT || join(__dirname, '../..'));
     try {
@@ -19,6 +21,12 @@ async function main() {
             '',
         ].join('\n'));
         await runLiveHost(workspace, 'hlsl-return-members.cjs', extension);
+        if (output) {
+            for (const asset of ['ReturnMembers.shader', 'ReturnPayload.hlsl']) {
+                copyFileSync(join(workspace, 'Assets', asset), join(output, asset));
+            }
+            console.log('Renamed shaders exported to ' + output);
+        }
     } finally {
         rmSync(workspace, {recursive: true, force: true});
     }
