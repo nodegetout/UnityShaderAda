@@ -115,3 +115,11 @@
 | HLSL 跨文件函数 | 隔离 VS Code 验证直接及传递 include、原型、同参数数量的标量与向量重载、独立同名函数和 `#pragma fragment` 入口。测试拒绝名称冲突及类型无法确定的重载调用。Unity 6.7.1f1 Metal 编译 VS Code 保存的重命名版本，三个 Shader 分别读回与原版相同的红、绿、蓝像素。更复杂的表达式类型推导、条件预处理、成员与全局变量仍待验收。 |
 
 [跨文件重构复现步骤](../tests/unity-hlsl-function-rename/README.md)
+
+## 0.15.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| RenderDoc 捕获浏览预览 | VS Code 通过独立 Python 适配器读取动作树分页、当前事件的管线与纹理元数据。macOS 上用模拟回放模块验证了真实扩展宿主、协议、树模型、进程关闭和原文件校验。Windows 原生 `.rdc` 回放以及纹理像素、顶点数据和源码调试均待验收。 |
+
+[回放适配器与 mock 验收步骤](../tools/renderdoc/README.md) · [Rider Frame Viewer 范围](https://www.jetbrains.com/help/rider/Frame_Viewer.html)
