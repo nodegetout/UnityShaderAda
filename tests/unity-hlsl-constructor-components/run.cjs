@@ -10,9 +10,10 @@ if (!executable || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version ?? '') ||
 }
 
 const rejectedFixtures = ['BadVectorShort', 'BadVectorLong', 'BadMatrix', 'BadNested'];
-const probes = ['ProbeVectorSplat', 'ProbeMatrixSplat', 'ProbeTruncate', 'ProbeGrow', 'ProbeMatrixSingleRow'];
+const rejectedProbes = ['ProbeVectorSplat', 'ProbeMatrixSplat', 'ProbeTruncate', 'ProbeGrow', 'ProbeMatrixSingleRow'];
+const probes = ['ProbeHlslVectorSplat', 'ProbeVectorEmpty'];
 const fixtures = ['ConstructorComponents.shader', 'ConstructorComponents.compute', 'ConstructorComponents.hlsl',
-    ...[...rejectedFixtures, ...probes].map(name => name + '.shader')];
+    ...[...rejectedFixtures, ...rejectedProbes, ...probes].map(name => name + '.shader')];
 const fixtureDirectory = join(__dirname, 'Assets');
 
 const temp = mkdtempSync(join(tmpdir(), 'ada-unity-hlsl-constructor-components-'));
@@ -42,6 +43,7 @@ try {
         'UNITY_HLSL_CONSTRUCTOR_COMPONENTS_SHADER ConstructorA RGBA=0,255,0,255',
         'UNITY_HLSL_CONSTRUCTOR_COMPONENTS_COMPUTE CSMain value=1',
         ...rejectedFixtures.map(name => 'UNITY_HLSL_CONSTRUCTOR_COMPONENTS_REJECTED ' + name),
+        ...rejectedProbes.map(name => 'UNITY_HLSL_CONSTRUCTOR_COMPONENTS_PROBE ' + name + ' REJECT'),
         'UNITY_HLSL_CONSTRUCTOR_COMPONENTS_PASS ' + version,
     ];
     for (const probe of probes) {

@@ -22,6 +22,12 @@ public static class ConstructorComponentsSmoke
                 "ProbeVectorSplat", "ProbeMatrixSplat", "ProbeTruncate", "ProbeGrow", "ProbeMatrixSingleRow"
             })
             {
+                if (ConstructorAccepted(name))
+                    throw new InvalidOperationException("Expected Unity to reject " + name);
+                Debug.Log("UNITY_HLSL_CONSTRUCTOR_COMPONENTS_PROBE " + name + " REJECT");
+            }
+            foreach (string name in new[] { "ProbeHlslVectorSplat", "ProbeVectorEmpty" })
+            {
                 Debug.Log("UNITY_HLSL_CONSTRUCTOR_COMPONENTS_PROBE " + name +
                     (ConstructorAccepted(name) ? " ACCEPT" : " REJECT"));
             }
@@ -129,7 +135,9 @@ public static class ConstructorComponentsSmoke
             if (!string.Equals(message.severity.ToString(), "Error", StringComparison.OrdinalIgnoreCase))
                 continue;
             Debug.Log(name + " compiler line " + message.line + ": " + message.message);
-            if (Math.Abs(message.line - markerLine) <= 1 && componentCount.IsMatch(message.message))
+            bool emptySyntax = name == "ProbeVectorEmpty" && Regex.IsMatch(message.message,
+                @"syntax|unexpected|expected", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (Math.Abs(message.line - markerLine) <= 1 && (componentCount.IsMatch(message.message) || emptySyntax))
                 return false;
         }
         throw new InvalidOperationException("Expected a constructor diagnostic at " + path + ":" + markerLine);
