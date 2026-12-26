@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.14.0 HLSL 跨文件函数重构
+
+在 Shader 程序或共享 include 中，可查找可确定绑定的 HLSL 函数引用、跳到定义并重命名。从 ShaderLab 或 Compute 的入口 `#pragma` 开始重命名也会更新对应的定义。扩展按各 Pass 的 include 顺序和可确定的实参类型区分重载。如果条件、宏或不明确的调用可能改变绑定，就会拒绝编辑。
+
+[跨文件重构实机测试](tests/unity-hlsl-function-rename/README.md)
+
 ### 0.13.0 ShaderLab 快速文档与参数补全
 
 在 ShaderLab 的结构命令、渲染状态或属性类型上悬停，可查看语法与 Unity 官方文档。输入 `Blend`、`BlendOp`、`ColorMask`、裁剪、深度或 Stencil 命令的参数时，VS Code 提供当前参数位置的候选值。接受补全只替换当前操作数。

@@ -107,3 +107,11 @@
 | ShaderLab 快速文档与参数 | VS Code 验证结构、属性类型和常见渲染状态的 Unity 参考链接，区分 Stencil 内 `Pass` 与 Pass 块。混合、裁剪、深度和模板测试状态随参数位置提供候选。VS Code 接受 `SrcAlpha` 后保留同一行的 `Zero` 和注释，Unity 6.7.1f1 Metal 编译该文件并分别读回蓝、红变体像素。HLSL 内置函数文档、完整 ShaderLab 命令目录和更多管线上下文待验收。 |
 
 [ShaderLab 快速文档与补全复现步骤](../tests/unity-shaderlab-insight/README.md)
+
+## 0.14.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 跨文件函数 | 隔离 VS Code 验证直接及传递 include、原型、同参数数量的标量与向量重载、独立同名函数和 `#pragma fragment` 入口。测试拒绝名称冲突及类型无法确定的重载调用。Unity 6.7.1f1 Metal 编译 VS Code 保存的重命名版本，三个 Shader 分别读回与原版相同的红、绿、蓝像素。更复杂的表达式类型推导、条件预处理、成员与全局变量仍待验收。 |
+
+[跨文件重构复现步骤](../tests/unity-hlsl-function-rename/README.md)
