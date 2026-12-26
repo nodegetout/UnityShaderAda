@@ -164,3 +164,21 @@
 | RenderDoc Windows 验收夹具 | 增加临时 Unity 项目可用的 D3D11 红蓝索引绘制和验收步骤。Windows 原生捕获与回放待实测。 |
 
 [HLSL 实机验证](../tests/unity-hlsl-builtins/README.md) · [Windows 验收夹具](../tests/renderdoc-native/README.md)
+
+## 0.21.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 语义高亮 | 隔离 VS Code 验证两个 Pass 和独立 Compute 文件的内置函数、语义、Unity 全局变量和宏标记，覆盖同名函数与宏遮蔽、注释、字符串及 UTF-16 范围。 |
+| ShaderLab Tags 格式化 | VS Code 验证默认关闭、显式启用、文档与选区、CRLF、注释保留及重复格式化。Unity 6.7.1f1 导入由 VS Code 保存的文件，读取 SubShader Tags、渲染队列并编译命名 Pass。 |
+| 0.20.0 的 Unity 2022 回归 | 0.20.0 VSIX 生成的临时测试资产在 Unity 2022.3.62f3 使用 `-noUpm` 编译，正常版、修正版与同名宏版编译成功，错误版产生 `lerp` 参数错误。 |
+
+[Tags 格式化联测](../tests/unity-shaderlab-tags/README.md)
+
+## 0.22.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| `#include_with_pragmas` 共享变体 | 隔离 VS Code 验证同一 include 在两个 Pass 的变体选择、F12 和宏补全。Unity 6.7.1f1 渲染中，Pass A 启用 `FEATURE_ON` 后由红变品红，普通 include 的 Pass B 保持绿色。测试覆盖缺失来源时保留分支、循环引用和 Unity 2019 项目的选择器边界。 |
+
+[共享变体实测](../tests/unity-pragma-include/README.md) · [Unity pragma 规则](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-PragmaDirectives.html)

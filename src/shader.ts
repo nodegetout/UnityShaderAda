@@ -67,6 +67,16 @@ export function visibleSegments(source: string, offset: number, shaderlab: boole
     const blocks = regions(source);
     const active = blocks.find(block => block.program && block.start <= offset && offset < block.end);
     if (!active) return [];
+    return programSegments(active, blocks, clean);
+}
+
+export function shaderProgramScopes(source: string) {
+    const blocks = regions(source);
+    const clean = withoutComments(source);
+    return blocks.filter(block => block.program).map(block => ({block, segments: programSegments(block, blocks, clean)}));
+}
+
+function programSegments(active: Region, blocks: Region[], clean: string): Segment[] {
     const parents: Region[] = [];
     for (let parent = active.parent; parent; parent = parent.parent) parents.unshift(parent);
     const sharedName = active.name.startsWith('CG') ? 'CGINCLUDE' : 'HLSLINCLUDE';

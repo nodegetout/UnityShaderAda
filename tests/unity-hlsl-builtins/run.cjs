@@ -8,6 +8,9 @@ const extension = process.env.ADA_EXTENSION_ROOT || repository;
 const code = process.env.VSCODE_EXECUTABLE ||
     (process.platform === 'darwin' ? '/Applications/Visual Studio Code.app/Contents/MacOS/Code' : 'code');
 const unity = process.argv[2] && resolve(process.argv[2]);
+const noUpm = process.argv[3] === '-noUpm';
+if ((process.argv[3] && !noUpm) || process.argv.length > 4)
+    throw new Error('Usage: node tests/unity-hlsl-builtins/run.cjs [/path/to/Unity [-noUpm]]');
 const version = process.env.UNITY_EDITOR_VERSION || '6000.7.1f1';
 const temp = mkdtempSync(join(tmpdir(), 'ada-hlsl-builtins-'));
 const project = join(temp, 'project');
@@ -39,7 +42,8 @@ try {
     ], 120000);
     if (unity) {
         run(unity, [
-            '-batchmode', '-projectPath', project, '-executeMethod', 'HlslBuiltinSmoke.Run', '-logFile', log
+            '-batchmode', '-projectPath', project, '-executeMethod', 'HlslBuiltinSmoke.Run', '-logFile', log,
+            ...(noUpm ? ['-noUpm'] : [])
         ], 300000);
         const report = readFileSync(log, 'utf8');
         for (const entry of ['BuiltinGood', 'BuiltinFixed', 'BuiltinShadow', 'BuiltinBad']) {

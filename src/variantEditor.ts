@@ -58,9 +58,12 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                     state.selections[group.id] ?? (group.allowsNone ? '' : group.keywords[0])).filter(Boolean);
                 const target = [state.target?.graphicsApi && apiLabels[state.target.graphicsApi],
                     state.target?.stage && stageLabels[state.target.stage]].filter(Boolean);
-                variantStatus.text = '$(symbol-keyword) Variant: ' + (state.analyzing ? selected.join(', ') || 'Default' : 'Static') +
+                const label = state.incomplete ? 'Partial' : state.analyzing ? selected.join(', ') || 'Default' : 'Static';
+                variantStatus.text = '$(symbol-keyword) Variant: ' + label +
                     (target.length ? ' · ' + target.join(' / ') : '');
-                variantStatus.tooltip = 'Choose keywords for ' + state.pass.label;
+                variantStatus.tooltip = state.incomplete
+                    ? 'Some variant directives could not be evaluated. The editor keeps all source branches visible.'
+                    : 'Choose keywords for ' + state.pass.label;
                 variantStatus.show();
             } else {
                 variantStatus.hide();
@@ -135,11 +138,17 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 {label: 'Default variant', description: 'Reset keyword choices', mode: 'default'},
                 {label: 'Select graphics API or shader stage…', command: selectTargetCommand},
                 {label: 'Use selected Unity material…', command: selectUnityMaterialCommand},
-                ...state.groups.map(group => ({
-                    label: '#pragma ' + group.pragma + ' ' + group.keywords.join(' '),
-                    description: state.selections[group.id] || (group.allowsNone ? '(none)' : group.keywords[0]),
-                    groupId: group.id
-                }))
+                ...state.groups.map(group => {
+                    const origin = state.origins?.[group.id];
+                    const detail = origin && vscode.workspace.asRelativePath(vscode.Uri.parse(origin.uri)) +
+                        (origin.line === undefined ? '' : ':' + (origin.line + 1));
+                    return {
+                        label: '#pragma ' + group.pragma + ' ' + group.keywords.join(' '),
+                        description: state.selections[group.id] || (group.allowsNone ? '(none)' : group.keywords[0]),
+                        detail,
+                        groupId: group.id
+                    };
+                })
             ];
             const choice = await vscode.window.showQuickPick(choices, {placeHolder: state.pass.label});
             if (!choice) return;

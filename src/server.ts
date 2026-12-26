@@ -5,14 +5,15 @@ import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
     Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity,
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification,
-    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat
+    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat,
+    SemanticTokensBuilder, SemanticTokenTypes, SemanticTokenModifiers
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
 import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
 import { csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName } from './csharpShaderNames';
 import { activeHlslCall, hlslSignatures } from './hlslSignatures';
-import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, HlslBuiltinReference } from './hlslBuiltinReference';
+import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
@@ -23,6 +24,7 @@ import { hlslFunctionSelection, hlslPrograms, indexHlslFunction } from './hlslFu
 import { analyzeVariant } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
 import { materialVariantSelections, readVariantGroups, selectedVariantMacros } from './variantGroups';
+import { readPassVariantGroups } from './variantPragmaIncludes';
 import { variantRequests, ShaderLocation, VariantState, VariantTargetSelection } from './variantProtocol';
 import { graphicsApis, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
@@ -32,6 +34,7 @@ import { renderStateCompletion } from './shaderRenderStateCompletion';
 import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
 import { shaderOutline } from './outline';
 import { formatShader } from './shaderFormat';
+import { shaderTagsFormattingEdits } from './shaderTagsFormatting';
 import { macEditorIncludes, windowsEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
 import { shaderEntries } from './entries';
@@ -40,7 +43,7 @@ import { readEditorVersion } from './editor';
 import { unityVersionMacro } from './unityVersionMacro';
 import { completeInclude } from './includeCompletion';
 import { resolveInclude } from './includes';
-import { regions, visibleSegments, functionOffset, withoutComments, Segment } from './shader';
+import { regions, shaderProgramScopes, visibleSegments, functionOffset, withoutComments, Segment } from './shader';
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
@@ -60,6 +63,13 @@ const includes = /^\s*#\s*include(?:_with_pragmas)?\s*["<]([^">\r\n]+)[">]/gm;
 
 let workspaceRoots: string[] = [];
 let supportsWatchers = false;
+const semanticKinds = {
+    intrinsic: SemanticTokenTypes.function,
+    semantic: SemanticTokenTypes.enumMember,
+    unityGlobal: SemanticTokenTypes.variable,
+    unityMacro: SemanticTokenTypes.macro
+};
+const semanticLegend = {tokenTypes: Object.values(semanticKinds), tokenModifiers: [SemanticTokenModifiers.defaultLibrary]};
 connection.onInitialize(params => {
     supportsWatchers = params.capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
     const folders = params.workspaceFolders?.map(folder => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
@@ -72,6 +82,7 @@ connection.onInitialize(params => {
             documentFormattingProvider: true, documentRangeFormattingProvider: true,
             signatureHelpProvider: {triggerCharacters: ['(', ','], retriggerCharacters: [',']},
             completionProvider: { triggerCharacters: ['"', '/', '\\'] }, hoverProvider: true,
+            semanticTokensProvider: {legend: semanticLegend, full: true},
             diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
         }
     };
@@ -145,17 +156,37 @@ function isPreviewEnabled(doc: TextDocument, pass: ShaderPassContext) {
     return preferences !== null && (preferences !== undefined || !isShaderLab(doc));
 }
 
+async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token: CancellationToken) {
+    const env = await environment(doc);
+    const resolve = (file: string, specifier: string) => resolveInclude(specifier, file, env.root, env.editorIncludes);
+    if (env.version && /^2019\./.test(env.version)) {
+        return {env, resolve, groups: readVariantGroups(pass.segments.map(segment => segment.text)), origins: {}, incomplete: false};
+    }
+    const source = await readSource(pass.file);
+    const segments = source === undefined ? pass.segments : pass.segments.map(segment => ({
+        offset: segment.offset, text: source.slice(segment.offset, segment.offset + segment.text.length)
+    }));
+    const catalog = await readPassVariantGroups({file: pass.file, segments}, readSource, resolve, () => token.isCancellationRequested);
+    const origins = Object.fromEntries(catalog.locations.filter(location => location.file !== pass.file)
+        .map(location => [location.groupId, {uri: pathToFileURL(location.file).href, line: location.line}]));
+    return {env, resolve, groups: catalog.groups, origins, incomplete: catalog.incomplete};
+}
+
 async function preview(doc: TextDocument, offset: number, token: CancellationToken) {
     if (!variantSelections.size && !selectedPasses.has(doc.uri)) return;
     const pass = await currentPass(doc, offset);
     if (!pass || !isPreviewEnabled(doc, pass)) return;
-    const groups = readVariantGroups(pass.segments.map(segment => segment.text));
+    return previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token));
+}
+
+async function previewInPass(doc: TextDocument, offset: number, token: CancellationToken, pass: ShaderPassContext,
+    {groups, env, resolve, incomplete}: Awaited<ReturnType<typeof variantCatalog>>) {
+    if (incomplete || token.isCancellationRequested) return;
     const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {});
-    const env = await environment(doc);
     const version = env.version && unityVersionMacro(env.version);
     if (version) macros.set('UNITY_VERSION', version);
     const analysis = await analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, readSource,
-        (file, specifier) => resolveInclude(specifier, file, env.root, env.editorIncludes),
+        resolve,
         () => token.isCancellationRequested, variantTargets.get(pass.id));
     return {analysis, keywords: groups.flatMap(group => group.keywords)};
 }
@@ -194,11 +225,12 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
     const offset = doc.offsetAt(request.position);
     const pass = await currentPass(doc, offset);
     if (!pass) return empty;
-    const groups = readVariantGroups(pass.segments.map(segment => segment.text));
+    const catalog = await variantCatalog(doc, pass, token);
     const selections = variantSelections.get(pass.id) ?? {};
-    const analyzed = await preview(doc, offset, token);
+    const analyzed = isPreviewEnabled(doc, pass) ? await previewInPass(doc, offset, token, pass, catalog) : undefined;
     return {
-        pass: describePass(pass), groups, selections, target: variantTargets.get(pass.id),
+        pass: describePass(pass), groups: catalog.groups, origins: catalog.origins, incomplete: catalog.incomplete,
+        selections, target: variantTargets.get(pass.id),
         analyzing: analyzed !== undefined,
         reachable: analyzed === undefined || analyzed.analysis.active !== undefined,
         inactive: (analyzed?.analysis.active?.inactive ?? []).map(range =>
@@ -208,7 +240,7 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
 
 connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocation & {
     mode?: 'static' | 'default'; groupId?: string; keyword?: string;
-}) => {
+}, token) => {
     const doc = documents.get(request.uri);
     if (!doc) return false;
     const pass = await currentPass(doc, doc.offsetAt(request.position));
@@ -218,7 +250,9 @@ connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocati
         variantSelections.set(pass.id, request.mode === 'static' ? null : {});
         return true;
     }
-    const group = readVariantGroups(pass.segments.map(segment => segment.text)).find(group => group.id === request.groupId);
+    const catalog = await variantCatalog(doc, pass, token);
+    if (token.isCancellationRequested) return false;
+    const group = catalog.groups.find(group => group.id === request.groupId);
     const keyword = request.keyword;
     if (!group || keyword === undefined || (!group.keywords.includes(keyword) && !(group.allowsNone && keyword === '')))
         return false;
@@ -250,13 +284,14 @@ connection.onRequest(variantRequests.selectTarget, async (request: ShaderLocatio
 
 connection.onRequest(variantRequests.selectMaterial, async (request: ShaderLocation & {
     passId: string; keywords: string[];
-}) => {
+}, token) => {
     const doc = documents.get(request.uri);
     if (!doc || !Array.isArray(request.keywords) ||
         !request.keywords.every(keyword => typeof keyword === 'string')) return;
     const pass = await currentPass(doc, doc.offsetAt(request.position));
     if (!pass || pass.id !== request.passId) return;
-    const groups = readVariantGroups(pass.segments.map(segment => segment.text));
+    const {groups, incomplete} = await variantCatalog(doc, pass, token);
+    if (incomplete || token.isCancellationRequested) return;
     if (!groups.length) return;
     const {selections, unresolved} = materialVariantSelections(groups, request.keywords);
     if (!unresolved.length) variantSelections.set(pass.id, selections);
@@ -819,27 +854,72 @@ connection.onFoldingRanges(request => {
         startLine: doc.positionAt(block.start).line, endLine: doc.positionAt(block.end).line
     })).filter(range => range.endLine > range.startLine);
 });
-function formattingEdits(uri: string, options: FormattingOptions, startLine?: number, endLine?: number): TextEdit[] {
+connection.languages.semanticTokens.on((request, token) => {
+    const builder = new SemanticTokensBuilder();
+    const doc = documents.get(request.textDocument.uri);
+    if (!doc || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return builder.build();
+    const source = doc.getText();
+    const programs = isShaderLab(doc) ? shaderProgramScopes(source).map(scope => scope.segments) : [[{text: source, offset: 0}]];
+    for (const segments of programs) {
+        if (token.isCancellationRequested) break;
+        const active = segments[0];
+        const end = active.offset + active.text.length;
+        const macros = macroDeclarations(segments);
+        const declared = new Set(macros);
+        for (const symbol of visibleSourceSymbols(segments, end)) declared.add(symbol.name);
+        const checkedIntrinsics = new Set<string>();
+        const spans = hlslSemanticSpans(source.slice(active.offset, end), declared);
+        for (const span of spans) {
+            if (token.isCancellationRequested) break;
+            if (span.kind === 'intrinsic' && !checkedIntrinsics.has(span.builtinName)) {
+                checkedIntrinsics.add(span.builtinName);
+                if (hlslSignatures(segments, span.builtinName).length) declared.add(span.builtinName);
+            }
+            if (span.kind !== 'semantic' && declared.has(span.builtinName)) continue;
+            const offset = active.offset + span.start;
+            if (span.kind === 'unityGlobal' && findLocalBinding(active, offset, macros)) continue;
+            const position = doc.positionAt(offset);
+            builder.push(position.line, position.character, span.end - span.start, semanticLegend.tokenTypes.indexOf(semanticKinds[span.kind]), 1);
+        }
+    }
+    return builder.build();
+});
+
+async function formattingEdits(uri: string, options: FormattingOptions, selection?: Range): Promise<TextEdit[]> {
     const doc = documents.get(uri);
     if (!doc || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return [];
+    const collapseTags = isShaderLab(doc) && await connection.workspace.getConfiguration({
+        scopeUri: doc.uri, section: 'unityShaderAda.formatting.tagsSingleLine'
+    });
     const current = doc.getText();
+    const startLine = selection?.start.line;
+    const endLine = selection && selection.end.line - Number(selection.end.character === 0);
     const formatted = formatShader(current, {...options, shaderlab: isShaderLab(doc), startLine, endLine});
-    if (current === formatted) return [];
+    const tags = collapseTags === true ? shaderTagsFormattingEdits(current) : [];
+    const selected = selection ? tags.filter(edit =>
+        edit.start >= doc.offsetAt(selection.start) && edit.end <= doc.offsetAt(selection.end)) : tags;
+    if (current === formatted && !selected.length) return [];
     const lines = current.split(/\r\n|\n|\r/);
     const edits: TextEdit[] = [];
+    let nextTag = 0;
     for (const [line, result] of formatted.split(/\r\n|\n|\r/).entries()) {
         if (lines[line] === result) continue;
         const before = /^[ \t]*/.exec(lines[line])![0];
         const after = /^[ \t]*/.exec(result)![0];
+        const lineStart = doc.offsetAt(Position.create(line, 0));
+        while (selected[nextTag] && selected[nextTag].end <= lineStart) nextTag++;
+        const tag = selected[nextTag];
+        if (tag && lineStart >= tag.start) {
+            if (lineStart === tag.start) tag.text = after + tag.text;
+            continue;
+        }
         edits.push(TextEdit.replace(Range.create(line, 0, line, before.length), after));
     }
-    return edits;
+    return [...edits, ...selected.map(edit => TextEdit.replace(sourceRange(doc, edit), edit.text))];
 }
 
 connection.onDocumentFormatting(({textDocument, options}) => formattingEdits(textDocument.uri, options));
-connection.onDocumentRangeFormatting(({textDocument, options, range}) => formattingEdits(
-    textDocument.uri, options, range.start.line, range.end.line - Number(range.end.character === 0)
-));
+connection.onDocumentRangeFormatting(({textDocument, options, range}) => formattingEdits(textDocument.uri, options, range));
 connection.onCompletion(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return [];
@@ -1064,8 +1144,8 @@ connection.languages.diagnostics.on(async (request, token) => {
                 });
             }
         }
-        const programs = isShaderLab(doc) ? regions(source).filter(block => block.name === 'HLSLPROGRAM')
-            .map(block => visibleSegments(source, block.start, true)) : isCompute(doc) ? [[{text: source, offset: 0}]] : [];
+        const programs = isShaderLab(doc) ? shaderProgramScopes(source).filter(scope => scope.block.name === 'HLSLPROGRAM')
+            .map(scope => scope.segments) : isCompute(doc) ? [[{text: source, offset: 0}]] : [];
         for (const segments of programs) {
             if (token.isCancellationRequested) break;
             for (const issue of hlslArgumentIssues(segments)) {

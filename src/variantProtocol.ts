@@ -26,6 +26,8 @@ export interface PassOption {
 export interface VariantState {
     pass?: PassOption;
     groups: VariantGroup[];
+    origins?: Record<string, {uri: string; line?: number}>;
+    incomplete?: boolean;
     selections: Record<string, string>;
     analyzing: boolean;
     reachable: boolean;

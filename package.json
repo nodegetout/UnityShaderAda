@@ -2,7 +2,7 @@
   "name": "unity-shader-ada",
   "displayName": "UnityShaderAda",
   "description": "Unity project-aware ShaderLab and HLSL navigation",
-  "version": "0.20.0",
+  "version": "0.22.0",
   "publisher": "nodegetout",
   "license": "MIT",
   "repository": "https://github.com/nodegetout/UnityShaderAda",
@@ -49,6 +49,12 @@
           "default": "",
           "scope": "resource",
           "description": "Absolute path to the CGIncludes directory of the project's Unity Editor. Empty uses standard Unity Hub installations."
+        },
+        "unityShaderAda.formatting.tagsSingleLine": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "description": "Collapse complete ShaderLab Tags blocks to a single line when formatting."
         },
         "unityShaderAda.renderDoc.pythonExecutable": {
           "type": "string",
