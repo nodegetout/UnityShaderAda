@@ -1,3 +1,4 @@
+import { unknownMacro } from './preprocessor';
 import { visibleMacros } from './macroCompletion';
 import { Segment } from './shader';
 import { declaredShaderKeywords } from './shaderKeywordCompletion';
@@ -10,8 +11,9 @@ export interface ProgramCompletion {
     useLanguageKeywords: boolean;
 }
 
-export function programCompletion(source: string, segments: Segment[], offset: number): ProgramCompletion {
-    const [active, ...shared] = segments.map(segment => ({
+export function programCompletion(source: string, segments: Segment[], offset: number,
+    variant?: {macros?: ReadonlyMap<string, string>; keywords: string[]}): ProgramCompletion {
+    const [active, ...shared] = variant ? segments : segments.map(segment => ({
         offset: segment.offset,
         text: source.slice(segment.offset, segment.offset + segment.text.length)
     }));
@@ -34,10 +36,13 @@ export function programCompletion(source: string, segments: Segment[], offset: n
     }
     const sharedSources = shared.map(segment => segment.text);
     const activePrefix = active.text.slice(0, offset - active.offset);
-    for (const name of visibleMacros([...sharedSources, activePrefix]))
+    const macros = variant
+        ? [...(variant.macros ?? [])].filter(([, value]) => value !== unknownMacro).map(([name]) => name)
+        : visibleMacros([...sharedSources, activePrefix]);
+    for (const name of macros)
         items.set(name, {name, kind: 'macro', detail: 'HLSL macro'});
     if (!undef) {
-        for (const name of declaredShaderKeywords([...sharedSources, active.text])) {
+        for (const name of variant?.keywords ?? declaredShaderKeywords([...sharedSources, active.text])) {
             if (!items.has(name)) items.set(name, {name, kind: 'keyword', detail: 'Unity shader keyword'});
         }
     }

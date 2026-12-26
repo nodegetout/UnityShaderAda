@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { LanguageClient, TransportKind } from 'vscode-languageclient/node';
 
+import { setupVariantEditor } from './variantEditor';
 import { hdrpDeprecatedNotification } from './hdrpNotice';
 
 let client: LanguageClient | undefined;
@@ -21,6 +22,7 @@ export async function activate(context: vscode.ExtensionContext) {
         );
     }));
     await client.start();
+    setupVariantEditor(context, client);
 }
 
 export async function deactivate() {

@@ -7,6 +7,10 @@ import {
     DocumentDiagnosticReportKind, CancellationToken
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { analyzeVariant } from './variantAnalysis';
+import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
+import { readVariantGroups, selectedVariantMacros } from './variantGroups';
+import { variantRequests, ShaderLocation, VariantState } from './variantProtocol';
 import { programCompletion } from './programCompletion';
 import { inCommentOrString, shaderKeywords } from './shaderCompletion';
 import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
@@ -84,10 +88,116 @@ function at(doc: TextDocument, offset: number, length: number) {
     return Location.create(doc.uri, Range.create(doc.positionAt(offset), doc.positionAt(offset + length)));
 }
 
+const passOptions = new Map<string, Map<string, ShaderPassContext>>();
+const selectedPasses = new Map<string, ShaderPassContext>();
+const variantSelections = new Map<string, Record<string, string> | null>();
+
+const readSource = async (file: string) => (await loadDocument(file))?.getText();
+const describePass = (pass: ShaderPassContext) => ({id: pass.id, label: pass.label});
+
+async function currentPass(doc: TextDocument, offset: number) {
+    if (isShaderLab(doc)) {
+        return shaderPasses(fileURLToPath(doc.uri), doc.getText()).find(pass => {
+            const active = pass.segments[0];
+            return active && offset >= active.offset && offset < active.offset + active.text.length;
+        });
+    }
+    const saved = selectedPasses.get(doc.uri);
+    if (!saved) return;
+    const source = await readSource(saved.file);
+    return source === undefined ? undefined : shaderPasses(saved.file, source).find(pass => pass.id === saved.id);
+}
+
+function isPreviewEnabled(doc: TextDocument, pass: ShaderPassContext) {
+    const preferences = variantSelections.get(pass.id);
+    return preferences !== null && (preferences !== undefined || !isShaderLab(doc));
+}
+
+async function preview(doc: TextDocument, offset: number, token: CancellationToken) {
+    if (!variantSelections.size && !selectedPasses.has(doc.uri)) return;
+    const pass = await currentPass(doc, offset);
+    if (!pass || !isPreviewEnabled(doc, pass)) return;
+    const groups = readVariantGroups(pass.segments.map(segment => segment.text));
+    const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {});
+    const env = await environment(doc);
+    const analysis = await analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, readSource,
+        (file, specifier) => resolveInclude(specifier, file, env.root, env.editorIncludes),
+        () => token.isCancellationRequested);
+    return {analysis, keywords: groups.flatMap(group => group.keywords)};
+}
+
+connection.onRequest(variantRequests.passes, async ({uri, shaders}: {uri: string; shaders: string[]}, token) => {
+    const doc = documents.get(uri);
+    if (!doc || isShaderLab(doc)) return [];
+    const env = await environment(doc);
+    const candidates = shaders.filter(candidate => candidate.startsWith('file:')).map(candidate => fileURLToPath(candidate))
+        .filter(file => {
+            const relative = path.relative(env.root, file);
+            return relative && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+        });
+    const passes = await findPassContexts(fileURLToPath(uri), candidates, readSource,
+        (from, specifier) => resolveInclude(specifier, from, env.root, env.editorIncludes),
+        () => token.isCancellationRequested);
+    if (!token.isCancellationRequested) passOptions.set(uri, new Map(passes.map(pass => [pass.id, pass])));
+    return passes.map(describePass);
+});
+
+connection.onRequest(variantRequests.selectPass, ({uri, id}: {uri: string; id?: string}) => {
+    if (!id) {
+        selectedPasses.delete(uri);
+        return true;
+    }
+    const pass = passOptions.get(uri)?.get(id);
+    if (!pass) return false;
+    selectedPasses.set(uri, pass);
+    return true;
+});
+
+connection.onRequest(variantRequests.state, async (request: ShaderLocation, token): Promise<VariantState> => {
+    const doc = documents.get(request.uri);
+    const empty = {groups: [], selections: {}, analyzing: false, reachable: true, inactive: []};
+    if (!doc) return empty;
+    const offset = doc.offsetAt(request.position);
+    const pass = await currentPass(doc, offset);
+    if (!pass) return empty;
+    const groups = readVariantGroups(pass.segments.map(segment => segment.text));
+    const selections = variantSelections.get(pass.id) ?? {};
+    const analyzed = await preview(doc, offset, token);
+    return {
+        pass: describePass(pass), groups, selections,
+        analyzing: analyzed !== undefined,
+        reachable: analyzed === undefined || analyzed.analysis.active !== undefined,
+        inactive: (analyzed?.analysis.active?.inactive ?? []).map(range =>
+            Range.create(doc.positionAt(range.start), doc.positionAt(range.end))),
+    };
+});
+
+connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocation & {
+    mode?: 'static' | 'default'; groupId?: string; keyword?: string;
+}) => {
+    const doc = documents.get(request.uri);
+    if (!doc) return false;
+    const pass = await currentPass(doc, doc.offsetAt(request.position));
+    if (!pass) return false;
+    if (request.mode) {
+        variantSelections.set(pass.id, request.mode === 'static' ? null : {});
+        return true;
+    }
+    const group = readVariantGroups(pass.segments.map(segment => segment.text)).find(group => group.id === request.groupId);
+    const keyword = request.keyword;
+    if (!group || keyword === undefined || (!group.keywords.includes(keyword) && !(group.allowsNone && keyword === '')))
+        return false;
+    variantSelections.set(pass.id, {...variantSelections.get(pass.id), [group.id]: keyword});
+    return true;
+});
+
 async function target(doc: TextDocument, offset: number, token: CancellationToken) {
     const source = doc.getText();
     const isShader = isShaderLab(doc);
-    const segments = visibleSegments(source, offset, isShader);
+    const evaluated = await preview(doc, offset, token);
+    const view = evaluated?.analysis.active;
+    if (view?.inactive.some(range => offset >= range.start && offset < range.end)) return;
+    const segments = view?.segments ?? visibleSegments(source, offset, isShader);
     if (!segments.length) return;
     const env = await environment(doc);
     const resolve = (file: TextDocument, spec: string) =>
@@ -105,6 +215,17 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
     while (end < source.length && /\w/.test(source[end])) end++;
     const name = source.slice(start, end);
     if (!name || !segments[0].text.slice(start - segments[0].offset, end - segments[0].offset).trim()) return;
+    if (view && evaluated) {
+        for (const file of [view, ...evaluated.analysis.sources.filter(source => source !== view)]) {
+            for (const segment of file.segments) {
+                const position = functionOffset(segment, name);
+                if (position === undefined) continue;
+                const definition = await loadDocument(file.file);
+                if (definition) return at(definition, position, name.length);
+            }
+        }
+        return;
+    }
     return (await findFunction(doc, segments, name, resolve, token)).location;
 }
 
@@ -186,12 +307,15 @@ connection.onFoldingRanges(request => {
         startLine: doc.positionAt(block.start).line, endLine: doc.positionAt(block.end).line
     })).filter(range => range.endLine > range.startLine);
 });
-connection.onCompletion(async request => {
+connection.onCompletion(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return [];
     const offset = doc.offsetAt(request.position);
     const source = doc.getText();
-    const embedded = visibleSegments(source, Math.min(offset, source.length - 1), isShaderLab(doc));
+    const evaluated = await preview(doc, offset, token);
+    const view = evaluated?.analysis.active;
+    if (view?.inactive.some(range => offset >= range.start && offset < range.end)) return [];
+    const embedded = view?.segments ?? visibleSegments(source, Math.min(offset, source.length - 1), isShaderLab(doc));
     const active = embedded[0];
     if (active && doc.uri.startsWith('file:')) {
         const lineStart = doc.offsetAt({ line: request.position.line, character: 0 });
@@ -218,7 +342,8 @@ connection.onCompletion(async request => {
         }
     }
     if (inCommentOrString(source.slice(0, offset))) return [];
-    const {items, useLanguageKeywords} = programCompletion(source, embedded, offset);
+    const variant = view && evaluated ? {macros: view.cursorMacros, keywords: evaluated.keywords} : undefined;
+    const {items, useLanguageKeywords} = programCompletion(source, embedded, offset, variant);
     const kinds = {
         variable: CompletionItemKind.Variable,
         parameter: CompletionItemKind.Variable,
@@ -291,6 +416,10 @@ documents.onDidOpen(async ({document}) => {
     } catch (error) {
         connection.console.warn('Could not check the Unity project for HDRP: ' + String(error));
     }
+});
+documents.onDidClose(({document}) => {
+    passOptions.delete(document.uri);
+    selectedPasses.delete(document.uri);
 });
 documents.listen(connection);
 connection.listen();

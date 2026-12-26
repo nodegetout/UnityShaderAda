@@ -1,0 +1,152 @@
+import * as vscode from 'vscode';
+import { LanguageClient } from 'vscode-languageclient/node';
+import { PassOption, ShaderLocation, VariantState, variantRequests } from './variantProtocol';
+
+const selectPassCommand = 'unityShaderAda.selectPassContext';
+const selectVariantCommand = 'unityShaderAda.selectVariant';
+
+function shaderEditor(editor?: vscode.TextEditor) {
+    return editor?.document.uri.scheme === 'file' && ['shaderlab', 'UnityShader', 'hlsl'].includes(editor.document.languageId)
+        ? editor : undefined;
+}
+
+function location(editor: vscode.TextEditor): ShaderLocation {
+    return {uri: editor.document.uri.toString(), position: editor.selection.active};
+}
+
+export function setupVariantEditor(context: vscode.ExtensionContext, client: LanguageClient) {
+    const shade = vscode.window.createTextEditorDecorationType({opacity: '0.48', isWholeLine: true});
+    const passStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 21);
+    const variantStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 20);
+    passStatus.command = selectPassCommand;
+    variantStatus.command = selectVariantCommand;
+    let request: vscode.CancellationTokenSource | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    async function refresh() {
+        request?.cancel();
+        request?.dispose();
+        const editor = shaderEditor(vscode.window.activeTextEditor);
+        if (!editor) {
+            passStatus.hide();
+            variantStatus.hide();
+            return;
+        }
+        const current = new vscode.CancellationTokenSource();
+        request = current;
+        const target = location(editor);
+        try {
+            const state = await client.sendRequest<VariantState>(variantRequests.state, target, current.token);
+            if (request !== current || vscode.window.activeTextEditor !== editor || current.token.isCancellationRequested) return;
+            editor.setDecorations(shade, state.inactive.map(range => new vscode.Range(
+                range.start.line, range.start.character, range.end.line, range.end.character)));
+            if (editor.document.languageId === 'hlsl') {
+                passStatus.text = '$(symbol-file) Pass: ' + (state.pass?.label ?? 'Auto');
+                passStatus.tooltip = state.reachable ? 'Choose the shader Pass that includes this file'
+                    : 'The selected Pass has no definitely active include of this file in this variant';
+                passStatus.show();
+            } else {
+                passStatus.hide();
+            }
+            if (state.pass) {
+                const selected = state.groups.map(group =>
+                    state.selections[group.id] ?? (group.allowsNone ? '' : group.keywords[0])).filter(Boolean);
+                variantStatus.text = '$(symbol-keyword) Variant: ' + (state.analyzing ? selected.join(', ') || 'Default' : 'Static');
+                variantStatus.tooltip = 'Choose keywords for ' + state.pass.label;
+                variantStatus.show();
+            } else {
+                variantStatus.hide();
+            }
+        } catch (error) {
+            if (request === current && !current.token.isCancellationRequested)
+                client.outputChannel.appendLine('Shader context could not be updated: ' + String(error));
+        }
+    }
+
+    function schedule() {
+        if (timer) clearTimeout(timer);
+        request?.cancel();
+        timer = setTimeout(() => void refresh(), 120);
+    }
+
+    context.subscriptions.push(shade, passStatus, variantStatus,
+        vscode.window.onDidChangeActiveTextEditor(schedule),
+        vscode.window.onDidChangeTextEditorSelection(event => {
+            if (event.textEditor === vscode.window.activeTextEditor) schedule();
+        }),
+        vscode.workspace.onDidChangeTextDocument(event => {
+            if (['shaderlab', 'UnityShader', 'hlsl'].includes(event.document.languageId)) schedule();
+        }),
+        {dispose() { if (timer) clearTimeout(timer); request?.cancel(); request?.dispose(); }},
+        vscode.commands.registerCommand(selectPassCommand, async (selection?: {id?: string}) => {
+            const editor = shaderEditor(vscode.window.activeTextEditor);
+            if (!editor || editor.document.languageId !== 'hlsl') return;
+            const uri = editor.document.uri;
+            const workspace = vscode.workspace.getWorkspaceFolder(uri)
+                ?? (vscode.workspace.workspaceFolders?.length === 1 ? vscode.workspace.workspaceFolders[0] : undefined);
+            const passes = await vscode.window.withProgress({
+                location: vscode.ProgressLocation.Notification, title: 'Finding shader Passes', cancellable: true
+            }, async (_progress, token) => {
+                const pattern = workspace ? new vscode.RelativePattern(workspace, '{Assets,Packages}/**/*.shader') : '**/*.shader';
+                const files = await vscode.workspace.findFiles(pattern, '**/{Library,Temp}/**', undefined, token);
+                return client.sendRequest<PassOption[]>(variantRequests.passes, {
+                    uri: uri.toString(), shaders: files.map(file => file.toString())
+                }, token);
+            }).then(value => value, error => {
+                if (!(error instanceof vscode.CancellationError))
+                    client.outputChannel.appendLine('Could not discover shader Passes: ' + String(error));
+                return undefined;
+            });
+            if (!passes) return;
+            const choice = selection ?? await vscode.window.showQuickPick(
+                [{label: 'Auto (standalone include)', id: undefined}, ...passes],
+                {placeHolder: passes.length ? 'Choose the Pass used to analyze this include' : 'No including Pass found in Assets or Packages'});
+            if (!choice) return;
+            const selected = await client.sendRequest<boolean>(variantRequests.selectPass, {uri: uri.toString(), id: choice.id});
+            schedule();
+            return selected;
+        }),
+        vscode.commands.registerCommand(selectVariantCommand, async (selection?: {
+            mode?: 'static' | 'default'; groupId?: string; keyword?: string;
+        }) => {
+            const editor = shaderEditor(vscode.window.activeTextEditor);
+            if (!editor) return;
+            const target = location(editor);
+            if (selection) {
+                const selected = await client.sendRequest<boolean>(variantRequests.selectVariant, {...target, ...selection});
+                schedule();
+                return selected;
+            }
+            const state = await client.sendRequest<VariantState>(variantRequests.state, target);
+            if (!state.pass) {
+                void vscode.window.showInformationMessage('Place the cursor in a shader program or choose a Pass context for this include.');
+                return;
+            }
+            const choices: (vscode.QuickPickItem & {mode?: 'static' | 'default'; groupId?: string})[] = [
+                {label: 'Static source', description: 'Show all branches', mode: 'static'},
+                {label: 'Default variant', description: 'Reset keyword choices', mode: 'default'},
+                ...state.groups.map(group => ({
+                    label: '#pragma ' + group.pragma + ' ' + group.keywords.join(' '),
+                    description: state.selections[group.id] || (group.allowsNone ? '(none)' : group.keywords[0]),
+                    groupId: group.id
+                }))
+            ];
+            const choice = await vscode.window.showQuickPick(choices, {placeHolder: state.pass.label});
+            if (!choice) return;
+            if (choice.mode) {
+                await client.sendRequest(variantRequests.selectVariant, {...target, mode: choice.mode});
+                schedule();
+                return;
+            }
+            const group = state.groups.find(group => group.id === choice.groupId);
+            if (!group) return;
+            const options = group.keywords.map(keyword => ({label: keyword, keyword}));
+            if (group.allowsNone) options.unshift({label: '(none)', keyword: ''});
+            const keyword = await vscode.window.showQuickPick(options, {placeHolder: 'Select one keyword for this group'});
+            if (!keyword) return;
+            await client.sendRequest(variantRequests.selectVariant, {...target, groupId: group.id, keyword: keyword.keyword});
+            schedule();
+        })
+    );
+    schedule();
+}

@@ -37,7 +37,17 @@
           "description": "Absolute path to the CGIncludes directory of the project's Unity Editor. Empty uses standard Unity Hub installations."
         }
       }
-    }
+    },
+    "commands": [
+      {
+        "command": "unityShaderAda.selectPassContext",
+        "title": "UnityShaderAda: Select Pass Context"
+      },
+      {
+        "command": "unityShaderAda.selectVariant",
+        "title": "UnityShaderAda: Select Shader Variant"
+      }
+    ]
   },
   "scripts": {
     "compile": "tsc -p .",
