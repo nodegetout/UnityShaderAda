@@ -24,6 +24,21 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.4.0 P1 预览：Shader 变体和共享 include
+
+1. 在 `.shader` 的 `CGPROGRAM` 或 `HLSLPROGRAM` 内使用命令 **UnityShaderAda: Select Shader Variant**，或点击状态栏的 **Variant**。对显式声明的 `shader_feature` 和 `multi_compile` 组选择一个关键字。**Default variant** 清除手选项，**Static source** 显示全部源码分支。
+2. 打开被引用的 `.hlsl`、`.cginc` 或 `.hlslinc`，用 **UnityShaderAda: Select Pass Context** 或状态栏的 **Pass**，选择包含它的 Shader 程序。选择在当前 VS Code 窗口中生效。
+3. 已确定不活动的代码会灰显。补全和 F12 根据所选 Pass、关键字与 include 位置的宏状态查找活动定义。
+
+首轮预览从工作区的 `Assets` 和 `Packages` 发现 Shader，可以沿多层 include 查找 Pass。预览包含显式关键字组、常见整型条件表达式和对象宏。隐式 Unity 关键字组、完整函数式宏展开，以及从 Unity 场景、材质或当前目标平台自动同步关键字由后续迭代处理。未知条件会保留可能的源码分支。
+
+```sh
+npm test
+ADA_VARIANT_TEST=1 ADA_UNITY_VERSION=6000.7.1f1 node test/host/run.cjs
+```
+
+同一个临时 Shader 的两个 Pass 与两种关键字状态已在 Unity 6.7.1f1 的 Metal 渲染中核对。VS Code 实测使用同一夹具验证 F12 和补全。[Unity 实机验证与复现步骤](tests/unity-variant-import/README.md)
+
 ### 0.3.0 源码补全
 
 UnityShaderAda 在当前 Pass 的表达式中补全可见变量、参数、结构体、类型别名和函数。在 `#pragma vertex` 等入口指令的参数位置提供函数候选。宏补全依照当前游标前的 `#define` 和 `#undef`，并提供同一程序显式声明的 `shader_feature`、`multi_compile` 关键字。P0 采用静态作用域，变体求值与筛选属于 P1。
