@@ -50,3 +50,42 @@ test('maps material keywords onto one choice per explicit group', () => {
         selections: {[effect]: ''}, unresolved: ['RED / BLUE']
     });
 });
+
+test('reads unconditional skip directives and preserves authored variant group IDs and none choices', () => {
+    const {applyVariantSkips, readVariantPragmas} = require('../out/variantGroups');
+    const sources = [[
+        '#pragma multi_compile_vertex SHARED VERTEX_ONLY',
+        '#pragma multi_compile_local_fragment SHARED',
+        '#pragma shader_feature_local _ SHARED',
+        '#pragma multi_compile _ KEEP',
+        '#pragma skip_variants EXTRA \\',
+        ' SHARED // KEEP',
+        '#pragma skip_variants SHARED __',
+        '#pragma skip_variants_fragment KEEP',
+        '#pragma skip_variants "KEEP"',
+        '// #pragma skip_variants KEEP',
+        '/* #pragma skip_variants KEEP */',
+        '#if 0',
+        '#pragma skip_variants KEEP',
+        '#else',
+        '#pragma skip_variants KEEP',
+        '#endif',
+    ].join('\r\n')];
+    const {groups, skippedKeywords} = readVariantPragmas(sources);
+    assert.deepEqual(skippedKeywords, ['EXTRA', 'SHARED']);
+    assert.deepEqual(groups, readVariantGroups(sources));
+
+    const filtered = applyVariantSkips(groups, skippedKeywords);
+    assert.deepEqual(filtered.map(group => [group.keywords, group.allowsNone, group.removedKeywords, group.stripped]), [
+        [['VERTEX_ONLY'], false, ['SHARED'], false],
+        [[], false, ['SHARED'], true],
+        [[], true, ['SHARED'], false],
+        [['KEEP'], true, [], false],
+    ]);
+    assert.deepEqual(filtered.map(group => group.id), groups.map(group => group.id));
+    assert.deepEqual(groups.map(group => group.keywords), [['SHARED', 'VERTEX_ONLY'], ['SHARED'], ['SHARED'], ['KEEP']]);
+    assert.deepEqual([...selectedVariantMacros(filtered, {[groups[0].id]: 'SHARED'})], [['VERTEX_ONLY', '1']]);
+
+    const [authoredEmpty] = applyVariantSkips([{id: 'empty', keywords: [], allowsNone: false, pragma: 'multi_compile'}], skippedKeywords);
+    assert.equal(authoredEmpty.stripped, false);
+});

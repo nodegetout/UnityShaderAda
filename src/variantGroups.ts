@@ -7,9 +7,27 @@ export interface VariantGroup {
     pragma: string;
 }
 
+export interface FilteredVariantGroup extends VariantGroup {
+    removedKeywords: string[];
+    stripped: boolean;
+}
+
+const keywordName = /^[A-Za-z_]\w*$/;
+const emptyKeyword = /^_+$/;
 const variantPragma = /^(?:shader_feature|multi_compile)(?:_local)?(?:_(?:vertex|fragment|hull|domain|geometry|raytracing))?$/;
 
+export function variantSkipKeywords(pragma: string, tokens: readonly string[]): readonly string[] {
+    return pragma === 'skip_variants' && tokens.every(token => keywordName.test(token))
+        ? tokens.filter(token => !emptyKeyword.test(token))
+        : [];
+}
+
 export function readVariantGroups(sources: readonly string[]): VariantGroup[] {
+    return readVariantPragmas(sources).groups;
+}
+
+export function readVariantPragmas(sources: readonly string[]): {groups: VariantGroup[]; skippedKeywords: string[]} {
+    const skippedKeywords = new Set<string>();
     const groups = new Map<string, VariantGroup>();
     let conditionalDepth = 0;
     for (const source of sources) {
@@ -24,19 +42,34 @@ export function readVariantGroups(sources: readonly string[]): VariantGroup[] {
                 conditionalDepth = Math.max(conditionalDepth - 1, 0);
             } else if (!conditionalDepth && name === 'pragma') {
                 const [pragma, ...tokens] = argumentsText.trim().split(/\s+/);
+                if (pragma === 'skip_variants') {
+                    for (const keyword of variantSkipKeywords(pragma, tokens)) skippedKeywords.add(keyword);
+                    continue;
+                }
                 // Unity-defined shorthand pragmas such as multi_compile_fog
                 // have implicit keywords and are outside this explicit catalog.
-                if (!variantPragma.test(pragma) || !tokens.every(token => /^[A-Za-z_]\w*$/.test(token))) continue;
-                const keywords = [...new Set(tokens.filter(token => !/^_+$/.test(token)))];
+                if (!variantPragma.test(pragma) || !tokens.every(token => keywordName.test(token))) continue;
+                const keywords = [...new Set(tokens.filter(token => !emptyKeyword.test(token)))];
                 if (!keywords.length) continue;
-                const allowsNone = tokens.some(token => /^_+$/.test(token))
+                const allowsNone = tokens.some(token => emptyKeyword.test(token))
                     || (pragma.startsWith('shader_feature') && tokens.length === 1);
                 const id = JSON.stringify([pragma, [...keywords].sort(), allowsNone]);
                 if (!groups.has(id)) groups.set(id, {id, keywords, allowsNone, pragma});
             }
         }
     }
-    return [...groups.values()];
+    return {groups: [...groups.values()], skippedKeywords: [...skippedKeywords]};
+}
+
+/** Apply one program's skip list to all its explicit keyword sets, including stage-qualified sets. */
+export function applyVariantSkips(groups: readonly VariantGroup[], skippedKeywords: readonly string[]): FilteredVariantGroup[] {
+    const skipped = new Set(skippedKeywords);
+    return groups.map(group => {
+        const keywords = group.keywords.filter(keyword => !skipped.has(keyword));
+        const removedKeywords = group.keywords.filter(keyword => skipped.has(keyword));
+        const stripped = removedKeywords.length > 0 && keywords.length === 0 && !group.allowsNone;
+        return {...group, keywords, removedKeywords, stripped};
+    });
 }
 
 export function selectedVariantMacros(groups: readonly VariantGroup[],
