@@ -24,6 +24,14 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.38.0 Unity 网格与相机预览
+
+在 Shader 文件中运行 **UnityShaderAda: Preview Shader on Mesh in Unity**。可使用内置球体、立方体、四边形，也可选择 `Assets/` 下导入的网格、Mesh 子资产与子网格。渲染使用 Unity 当前管线与隔离预览相机，可沿用保存材质的属性和本地关键字。在预览面板点 **Adjust camera** 可以调整方位角、仰角和视野。
+
+此入口需要 **UnityShaderAda Live Testing 0.5.0** Unity 包。启用自动刷新时，预览会在当前网格、材质或关联 Shader 源文件变化后重新渲染。
+
+[Live Testing 桥接](unity/com.nodegetout.unityshaderada/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.37.0 使用保存的 Unity 材质预览 Pass
 
 在 Unity 选择一个 `Assets/` 下保存的材质，或选择使用该材质的 GameObject。回到 VS Code 的对应 Shader，运行 **UnityShaderAda: Preview Shader Pass with Unity Material** 并选择 Pass。预览读取材质的颜色、贴图和本地关键字。要使用 Shader 默认属性，运行 **Preview Shader Pass in Unity**。

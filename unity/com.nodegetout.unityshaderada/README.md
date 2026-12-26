@@ -1,6 +1,6 @@
 # UnityShaderAda Live Testing bridge
 
-This optional, Editor-only Unity package exposes Shader inspection, pass compilation, an isolated pass preview and a read-only Material selection query through a project-local queue. It supports Unity 6000.7 and uses a temporary Material for compilation.
+This optional, Editor-only Unity package exposes Shader inspection, compilation, screen-space pass and mesh previews, and a read-only Material selection query through a project-local queue. The minimum supported Editor is Unity 6000.7.
 
 Install from disk with Unity Package Manager by selecting this directory's `package.json`.
 
@@ -8,7 +8,7 @@ Install from disk with Unity Package Manager by selecting this directory's `pack
 
 The bridge writes `Temp/UnityShaderAda/v1/status.json` while the Editor is idle. It reports the protocol version, a new session ID on each domain reload, and the current UTC epoch time in milliseconds.
 
-Write `requests/<id>.json` by renaming a completed temporary file, using a 32-character lowercase hexadecimal ID and the session from the current heartbeat. Include `assetPath` (a project-local `Assets/...shader`) and an `operation` of `inspect`, `compile`, `render` or `materials`. Use the SHA-256 returned by inspect when sending a compile request. Compile may also specify a zero-based `passIndex` and a list of keyword names.
+Write `requests/<id>.json` by renaming a completed temporary file, using a 32-character lowercase hexadecimal ID and the session from the current heartbeat. Include `assetPath` (a project-local `Assets/...shader`) and an `operation` of `inspect`, `compile`, `render`, `materials`, `meshes` or `renderMesh`. Use the SHA-256 returned by inspect when sending a compile request. Compile may also specify a zero-based `passIndex` and a list of keyword names.
 
 The bridge publishes `responses/<id>.json` atomically. Inspection returns the source SHA-256 and available passes. Compilation returns the result of the selected pass, the enabled material keywords, and Unity's shader compiler diagnostics. The request is rejected if the source hash no longer matches, the pass or keyword is unavailable, or the asset is outside the project source. The queue accepts one request per idle poll and removes requests from prior sessions as it encounters them. Expired responses are removed periodically.
 
@@ -19,3 +19,7 @@ A `render` request requires a current Shader source SHA-256 and an explicit zero
 To preview the saved properties of a Material, also send `materialAssetPath` (an `Assets/...mat` file in the same project) and `materialSha256` (the SHA-256 of the saved file). Unity validates the path, the saved hash and the Material's Shader, uses a temporary copy of the Material, and echoes the Material path and hash on success. This mode uses the saved `_MainTex` when available. A supplied `keywords` array replaces the copied Material's local keywords for the preview. Omitting it uses the saved keywords. [Unity Material constructor](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Material-ctor.html) · [Unity Graphics.Blit](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Graphics.Blit.html)
 
 Unity draws the screen-space pass to a temporary 128 × 128 render target. The response includes `preview.width`, `preview.height` and a bounded `preview.pngBase64` PNG. Unity releases temporary resources and restores the active render target.
+
+A `meshes` request requires the current Shader SHA-256 and `mesh: {assetPath, sha256}`, where `assetPath` refers to an imported `.asset`, `.fbx`, `.obj` or `.dae` under `Assets/`. Its `meshes` array gives each previewable Mesh's `name`, decimal-string `localId`, `subMeshCount` and whether it `isMain`. A `renderMesh` request accepts `mesh: {assetPath, sha256, localId, subMeshIndex}` or `mesh: {primitive, subMeshIndex: 0}` with primitive `sphere`, `cube` or `quad`. The bridge allows files up to 64 MiB, at most 64 Mesh objects per file and a zero-based submesh within the selected Mesh.
+
+The optional `camera` sets whole-degree `azimuth`, `elevation` and `fieldOfView`. The defaults are 25°, 20° and 32°. Both operations take the Shader SHA-256. `renderMesh` supports the same saved Material and keyword options as `render` and returns the mesh, camera and PNG. Unity selects the render passes through the current pipeline and draws into an isolated preview scene. [Unity AssetDatabase.LoadAllAssetsAtPath](https://docs.unity3d.com/ScriptReference/AssetDatabase.LoadAllAssetsAtPath.html)
