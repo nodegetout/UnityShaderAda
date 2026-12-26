@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { LanguageClient, TransportKind } from 'vscode-languageclient/node';
 
+import { setupShaderTemplates } from './templateEditor';
 import { setupUnityDiagnostics } from './unityDiagnostics';
 import { setupVariantEditor } from './variantEditor';
 import { hdrpDeprecatedNotification } from './hdrpNotice';
@@ -25,6 +26,7 @@ export async function activate(context: vscode.ExtensionContext) {
     await client.start();
     setupVariantEditor(context, client);
     setupUnityDiagnostics(context);
+    setupShaderTemplates(context);
 }
 
 export async function deactivate() {

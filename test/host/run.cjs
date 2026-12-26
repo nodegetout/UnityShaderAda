@@ -153,7 +153,8 @@ try {
         [env.ADA_VARIANT_TEST, 'variant-context.cjs'],
         [env.ADA_COMPUTE_TEST, 'compute.cjs'],
         [env.ADA_SHADER_NAMES_TEST, 'shader-names.cjs'],
-        [env.ADA_SIGNATURE_TEST, 'signatures.cjs']
+        [env.ADA_SIGNATURE_TEST, 'signatures.cjs'],
+        [env.ADA_TEMPLATE_TEST, 'templates.cjs']
     ];
     const testFile = testFiles.find(([enabled]) => enabled)?.[1] ?? 'navigation.cjs';
     const result = spawnSync(code, [

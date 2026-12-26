@@ -55,6 +55,24 @@
       {
         "command": "unityShaderAda.clearUnityCompilerDiagnostics",
         "title": "UnityShaderAda: Clear Unity Compiler Diagnostics"
+      },
+      {
+        "command": "unityShaderAda.newShader",
+        "title": "UnityShaderAda: New Shader"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "shaderlab",
+        "path": "./snippets/shaderlab.json"
+      },
+      {
+        "language": "UnityShader",
+        "path": "./snippets/shaderlab.json"
+      },
+      {
+        "language": "hlsl",
+        "path": "./snippets/hlsl.json"
       }
     ]
   },

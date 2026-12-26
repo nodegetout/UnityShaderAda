@@ -1,0 +1,15 @@
+{
+  "ShaderLab scalar property": {
+    "prefix": "shaderada-property",
+    "body": ["${1:_Amount}(\"${2:Amount}\", Float) = ${3:1}"],
+    "description": "Insert a ShaderLab float property"
+  },
+  "ShaderLab HLSL Pass": {
+    "prefix": "shaderada-pass",
+    "body": [
+      "Pass", "{", "\tName \"${1:Forward}\"", "\tHLSLPROGRAM", "\t#pragma vertex ${2:Vert}",
+      "\t#pragma fragment ${3:Frag}", "\t$0", "\tENDHLSL", "}"
+    ],
+    "description": "Insert an HLSL Pass and entry pragmas"
+  }
+}
