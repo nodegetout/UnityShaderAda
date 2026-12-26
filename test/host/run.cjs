@@ -1,0 +1,72 @@
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'unityshaderada-vscode-'));
+const project = path.join(temp, 'project');
+const env = {...process.env};
+const version = env.ADA_UNITY_VERSION;
+const builtin = {
+    symbol: 'UnityObjectToClipPos', call: 'UnityObjectToClipPos(p.xyz)',
+    include: 'UnityCG.cginc', definition: 'UnityShaderUtilities.cginc'
+};
+const urp = {
+    package: 'universal', version: env.ADA_URP_VERSION,
+    symbol: 'TransformObjectToHClip', call: 'TransformObjectToHClip(p.xyz)',
+    include: 'Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl',
+    definition: 'SpaceTransforms.hlsl'
+};
+const hdrp = {
+    package: 'high-definition', version: env.ADA_HDRP_VERSION,
+    symbol: 'GetObjectAbsolutePositionWS', call: 'float4(GetObjectAbsolutePositionWS(), 1.0)',
+    include: 'Packages/com.unity.render-pipelines.high-definition/Runtime/ShaderLibrary/ShaderVariables.hlsl',
+    definition: 'ShaderVariablesFunctions.hlsl'
+};
+const pipeline = [hdrp, urp].find(item => item.version) || builtin;
+const root = path.resolve(__dirname, '../..');
+function write(name, content) {
+    const file = path.join(project, name);
+    fs.mkdirSync(path.dirname(file), {recursive:true});
+    fs.writeFileSync(file, content);
+}
+
+try {
+    write('Assets/Math.hlsl', 'float4 ApplyTransform(float4 p) { return p; }\n');
+    if (env.ADA_EXTERNAL_TEST) {
+        write('Packages/com.example.math/Functions.hlsl', 'float4 ApplyMath(float4 p) { return p; }');
+        write('../external/Bridge.hlsl', '#include "Packages/com.example.math/Functions.hlsl"\nfloat4 Bridge(float4 p) { return ApplyMath(p); }');
+    }
+    if (env.ADA_HOVER_TEST) write('ProjectSettings/GraphicsSettings.asset', 'GraphicsSettings:\n  m_CustomRenderPipeline: {fileID: 0}\n');
+    if (env.ADA_SURFACE_TEST) write('Assets/Legacy.shader', 'Shader "Legacy" { SubShader {\nCGPROGRAM\n#pragma surface surf Standard\nENDCG\n} }');
+    write('Assets/Example.shader', [
+        'Shader "Example" { SubShader { Pass { HLSLPROGRAM', '#pragma vertex vert',
+        '#include "Math.hlsl"', ...(version ? ['#include "' + pipeline.include + '"'] : []),
+        'float4 vert(float4 p : POSITION) : SV_POSITION {',
+        ...(version ? ['p = ' + pipeline.call + ';'] : []),
+        'return ApplyTransform(p);', '}', 'ENDHLSL } } }'
+    ].join('\n'));
+    if (version) {
+        write('ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: ' + version);
+        env.ADA_LIBRARY_SYMBOL = pipeline.symbol;
+        env.ADA_LIBRARY_FILE = pipeline.definition;
+        env.ADA_EDITOR_ROOT ||= '/Applications/Unity/Hub/Editor/' + version + '/';
+    }
+    if (pipeline.version) {
+        const dependencies = {};
+        for (const id of ['core', pipeline.package])
+            dependencies['com.unity.render-pipelines.' + id] = {source:'builtin', version:pipeline.version};
+        write('Packages/packages-lock.json', JSON.stringify({dependencies}));
+    }
+    delete env.ELECTRON_RUN_AS_NODE;
+    const code = env.VSCODE_EXECUTABLE || '/Applications/Visual Studio Code.app/Contents/MacOS/Code';
+    const result = spawnSync(code, [
+        '--user-data-dir=' + path.join(temp, 'profile'), '--extensions-dir=' + path.join(temp, 'extensions'),
+        '--disable-updates', '--disable-extensions', '--disable-workspace-trust',
+        '--extensionDevelopmentPath=' + root, '--extensionTestsPath=' + path.join(__dirname, env.ADA_EXTERNAL_TEST ? 'external.cjs' : env.ADA_HOVER_TEST ? 'hover.cjs' : env.ADA_SURFACE_TEST ? 'surface.cjs' : 'navigation.cjs'), project
+    ], {env, stdio:'inherit', timeout:120000});
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+} finally {
+    fs.rmSync(temp, {recursive:true, force:true, maxRetries:3});
+}
