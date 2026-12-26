@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.28.0 括号检查与 Unity 拼写修复
+
+ShaderLab 和 HLSL 会在 Problems 中定位不匹配的括号。对可以确定来源的 Unity 和 URP 符号，扩展提供拼写提示和快速修复。修复仅替换当前标识符。
+
+[Unity 编译对照](tests/unity-shader-diagnostics/README.md)
+
 ### 0.27.0 Unity 文档与常量缓冲区格式化
 
 悬停可查看常用 Unity 全局变量和宏，以及当前程序包含的 Built-in、URP 或 SRP Core 函数的文档。同名项目函数优先显示自己的源码。
