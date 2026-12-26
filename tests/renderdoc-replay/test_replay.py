@@ -76,7 +76,7 @@ class ReplayProtocolTest(unittest.TestCase):
             self.assertEqual(second['result']['actions'][0]['eventId'], 7)
             self.assertIsNone(second['result']['nextOffset'])
             self.assertEqual(inspect['result']['pipeline']['stages'],
-                             [{'stage':'Pixel','resourceId':'Shader/3','entryPoint':'frag'}])
+                             [{'stage':'Pixel','resourceId':'Shader/3','name':'','entryPoint':'frag'}])
             self.assertEqual([(item['usage'], item['slot'], item['arrayElement'], item['name'])
                               for item in inspect['result']['textures']],
                              [('read-only',4,2,'Local output'),('color-target',1,None,'Local output')])

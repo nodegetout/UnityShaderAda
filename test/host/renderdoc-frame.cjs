@@ -21,7 +21,7 @@ exports.run = async () => {
     const details = await vscode.commands.executeCommand(inspect, 5);
     assert.equal(details.eventId, 5);
     assert.deepEqual(details.pipeline, {graphicsApi: 'D3D11', topology: 'TriangleList',
-        stages: [{stage: 'Pixel', resourceId: 'Shader/3', entryPoint: 'frag'}]});
+        stages: [{stage: 'Pixel', resourceId: 'Shader/3', name: '', entryPoint: 'frag'}]});
     assert.deepEqual(details.textures.map(texture => [texture.usage, texture.slot, texture.arrayElement]),
         [['read-only', 4, 2], ['color-target', 1, null]]);
 
