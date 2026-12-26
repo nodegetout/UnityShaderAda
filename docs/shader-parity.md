@@ -289,3 +289,11 @@
 | HLSL 嵌套字段和数组元素 | 隔离 VS Code 验证链式字段、数组元素和结构体内数组字段的补全、悬停与跨 include 跳转。单元测试覆盖多维数组的精确下标数量、歧义接收器及未决中间字段。Unity 2022.3.62f3、6.7.1f1 与 7.0.0b2 编译 A、B 两个 Pass。函数返回值的成员、成员引用和重命名待验收。 |
 
 [VS Code 结构体字段联测](../tests/hlsl-member-host/run.cjs) · [三个 Unity 版本的编译验证](../tests/unity-hlsl-member/README.md)
+
+## 0.36.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 字段引用与重命名 | 隔离 VS Code 从共享 include 的声明和嵌套数组访问定位 8 处唯一绑定，跨两个 Shader、三个 Pass 应用并保存改名。夹具验证了字段冲突、注释、语义标签和其他结构体的同名字段。单元测试覆盖共享位置绑定不同字段或向量分量、续行注释、宏与不完整 include。Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 导入了 VS Code 写出的版本并编译了 `TintA`、`TintB` 和 `TintC`。隐式方法字段、宏生成字段和函数返回值成员继续待验收。 |
+
+[VS Code 字段重构联测](../tests/hlsl-member-refactor/run.cjs) · [三个 Unity 版本的编译验证](../tests/unity-hlsl-member-refactor/README.md)

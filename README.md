@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.36.0 HLSL 字段引用与重命名
+
+可从结构体字段声明或使用位置在 VS Code 查找引用和重命名。索引覆盖同一 Unity 工程里引用该字段的 Shader Pass 和 include，包括嵌套字段和数组元素。编辑仅作用于能唯一确定的字段；若同一源码位置在不同 Pass 绑定到不同字段或向量分量，UnityShaderAda 会拒绝改名。
+
+[对标和验收记录](docs/shader-parity.md)
+
 ### 0.35.0 HLSL 嵌套字段和数组元素
 
 结构体字段补全、悬停与 F12 支持 `container.inner.position`、`elements[i].position` 和 `container.entries[i].texCoord`。只有接收器类型明确且数组已填写相应维数的下标时，才显示字段建议。
