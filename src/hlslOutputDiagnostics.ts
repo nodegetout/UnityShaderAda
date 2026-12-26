@@ -1,6 +1,7 @@
 import {hlslCallArityMatches, scanHlslDirectives, scanHlslFunctionBindings} from './hlslFunctionBindings';
 import type {HlslMemberSource} from './hlslMemberBindings';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
+import {hlslNumericLiteral, hlslNumericShape} from './hlslNumericTypes';
 import type {Segment} from './shader';
 import {visibleSourceSymbols, type SourceSymbol} from './sourceSymbols';
 
@@ -13,10 +14,6 @@ const intrinsicOutputs = new Map<string, readonly boolean[]>([
 ]);
 const identifier = /^[A-Za-z_]\w*$/;
 const path = /^([A-Za-z_]\w*)((?:\s*(?:\.\s*[A-Za-z_]\w*|\[[^\[\]{};]+\]))*)$/;
-const scalar = '(?:bool|int|uint|dword|float|half|fixed|double|min16float|min10float|min16int|min12int|min16uint|float16_t|int16_t|uint16_t|int64_t|uint64_t)';
-const numeric = new RegExp('^' + scalar + '(?:[1-4](?:x[1-4])?)?$');
-const vector = new RegExp('^(?:' + scalar + '([1-4])|vector<' + scalar + ',([1-4])>)$');
-const literal = /^(?:true|false|[+-]?\s*(?:0[xX][0-9a-fA-F]+[uUlL]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[uUlLhHfF]*))$/;
 
 type Tokens = ReturnType<typeof hlslTokens>;
 
@@ -36,7 +33,7 @@ function temporaryExpression(tokens: Tokens, text: string) {
     const first = tokens[0]?.[0];
     const second = tokens[1]?.[0];
     if (first && identifier.test(first) && second === '(' && closer(tokens, 1) === tokens.length - 1) return true;
-    if (first === '(' && second && numeric.test(second) && tokens[2]?.[0] === ')' && tokens.length > 3) return true;
+    if (first === '(' && second && hlslNumericShape(second) && tokens[2]?.[0] === ')' && tokens.length > 3) return true;
     if (first && /^[!~+-]$/.test(first) &&
         !((first === '+' || first === '-') && second === first && tokens[1].index === tokens[0].index + 1)) return true;
 
@@ -64,18 +61,18 @@ function nonWritable(raw: string, resolve: (name: string) => SourceSymbol | unde
         text = text.slice(1, -1).trim();
         tokens = hlslTokens(text);
     }
-    if (literal.test(text) || /^"(?:\\.|[^"\\])*"$/.test(text)) return 'a literal';
+    if (hlslNumericLiteral(text) || /^"(?:\\.|[^"\\])*"$/.test(text)) return 'a literal';
     const member = path.exec(text);
     if (member) {
         const [, root, tail] = member;
         const value = resolve(root);
         if (!value?.value || macros.has(value.detail)) return;
-        if (value.value.readOnly && !macros.has('const') && (!tail || numeric.test(value.detail))) return 'read-only';
+        const shape = hlslNumericShape(value.detail);
+        if (value.value.readOnly && !macros.has('const') && (!tail || shape)) return 'read-only';
         const swizzle = /^\s*\.\s*([xyzw]{2,4}|[rgba]{2,4})$/.exec(tail)?.[1];
-        const dimension = vector.exec(value.detail);
-        if (!value.value.arrayRank && dimension && swizzle) {
+        if (!value.value.arrayRank && shape?.kind === 'vector' && swizzle) {
             const components = /^[xyzw]/.test(swizzle) ? 'xyzw' : 'rgba';
-            const count = Number(dimension[1] ?? dimension[2]);
+            const count = shape.columns;
             if ([...swizzle].every(component => components.indexOf(component) < count) &&
                 new Set(swizzle).size < swizzle.length) return 'a swizzle with repeated components';
         }
@@ -97,7 +94,8 @@ export function hlslOutputArgumentIssues(program: readonly Segment[], active: Hl
     const issues: (Span & {message: string})[] = [];
     const overlaps = (ranges: readonly Span[], start: number, end: number) =>
         ranges.some(range => range.start < end && start < range.end);
-    const macroArguments = current.scan.calls.filter(call => macros.has(call.name)).flatMap(call => call.arguments);
+    const macroArguments = [...current.scan.calls, ...current.scan.constructors].filter(call => macros.has(call.name))
+        .flatMap(call => call.arguments);
 
     for (const call of current.scan.calls) {
         if (call.qualified || call.conditional || macros.has(call.name) ||

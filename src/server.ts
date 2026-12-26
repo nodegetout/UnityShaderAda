@@ -23,6 +23,7 @@ import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { hlslLocalDiagnostics } from './hlslUnusedLocals';
 import { agreedVariantIssues, hlslVariantDiagnostics } from './hlslVariantDiagnostics';
 import { hlslOutputArgumentIssues } from './hlslOutputDiagnostics';
+import { hlslConstructorIssues } from './hlslConstructorDiagnostics';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
 import { computeKernelContexts, computeKernels, isKernelCompletion } from './computeKernels';
@@ -1526,7 +1527,14 @@ async function unusedLocalsInScope(doc: TextDocument, scopes: Segment[], token: 
         segment, invariant)) ?? invariant;
 }
 
-async function outputArgumentsInScope(doc: TextDocument, scopes: Segment[], token: CancellationToken,
+function hlslCallDiagnostics(program: Segment[], active: HlslMemberSource, sources: HlslMemberSource[], macros?: ReadonlySet<string>) {
+    return [
+        ...hlslOutputArgumentIssues(program, active, sources, macros).map(issue => ({...issue, code: 'hlsl-output-argument'})),
+        ...hlslConstructorIssues(program, active, sources, macros).map(issue => ({...issue, code: 'hlsl-constructor-components'})),
+    ];
+}
+
+async function callDiagnosticsInScope(doc: TextDocument, scopes: Segment[], token: CancellationToken,
     selected: Awaited<ReturnType<typeof diagnosticPreview>>) {
     const active = scopes[0];
     if (!active || !doc.uri.startsWith('file:') || !/\w\s*\(/.test(active.text) || token.isCancellationRequested) return [];
@@ -1541,9 +1549,9 @@ async function outputArgumentsInScope(doc: TextDocument, scopes: Segment[], toke
             const candidate = sources.find(source => source.uri === doc.uri && source.offset === segment.offset &&
                 source.text === segment.text && source.uncertain === view.uncertain);
             return {inactive: view.inactive, issues: candidate ?
-                hlslOutputArgumentIssues(program, candidate, sources, selected.analysis.macroNames) : []};
+                hlslCallDiagnostics(program, candidate, sources, selected.analysis.macroNames) : []};
         }));
-        return agreedVariantIssues(copies, issue => `${issue.start}/${issue.end}/${issue.message}`);
+        return agreedVariantIssues(copies, issue => `${issue.code}/${issue.start}/${issue.end}/${issue.message}`);
     }
     if (isShaderLab(doc) && !/^(?:CG|HLSL)PROGRAM\b/.test(active.text)) return [];
     const cg = /^CGPROGRAM\b/.test(active.text);
@@ -1553,7 +1561,7 @@ async function outputArgumentsInScope(doc: TextDocument, scopes: Segment[], toke
     const sources = await hlslCandidates(doc, [...compiler, ...scopes], undefined, token, {requireComplete: true});
     const candidate = sources.find(source => source.uri === doc.uri && source.offset === active.offset);
     if (!candidate || token.isCancellationRequested) return [];
-    const issues = hlslOutputArgumentIssues(scopes, candidate, sources);
+    const issues = hlslCallDiagnostics(scopes, candidate, sources);
     const file = fileURLToPath(doc.uri);
     if (issues.length && /\.(?:cginc|hlsli?|hlslinc)$/i.test(file)) {
         // An including program can add overloads or macros. Diagnose an
@@ -1632,7 +1640,7 @@ connection.languages.diagnostics.on(async (request, token) => {
             if (token.isCancellationRequested || doc.version !== version) break;
             const selection = diagnosticPreview(doc, scopes, token);
             const analysis = await unusedLocalsInScope(doc, scopes, token, selection);
-            const outputs = await outputArgumentsInScope(doc, scopes, token, await selection);
+            const calls = await callDiagnosticsInScope(doc, scopes, token, await selection);
             if (doc.version !== version || token.isCancellationRequested) break;
             for (const issue of analysis?.locals ?? []) {
                 items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Hint, tags: [DiagnosticTag.Unnecessary],
@@ -1645,9 +1653,9 @@ connection.languages.diagnostics.on(async (request, token) => {
                     source: 'UnityShaderAda', code: unusedAssignmentCode, message: `Value assigned to '${issue.name}' is never read.`,
                     data: {version, contextRevision}});
             }
-            for (const issue of outputs) {
+            for (const issue of calls) {
                 items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
-                    code: 'hlsl-output-argument', message: issue.message});
+                    code: issue.code, message: issue.message});
             }
         }
         if (isShaderLab(doc)) {

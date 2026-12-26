@@ -1,4 +1,5 @@
 import { cleanHlsl, hlslTokens } from './hlslSignatures';
+import { hlslNumericShape } from './hlslNumericTypes';
 import { Segment, withoutComments } from './shader';
 
 interface OffsetRange { start: number; end: number }
@@ -25,6 +26,13 @@ export interface HlslFunctionDeclaration extends Occurrence {
 export interface HlslFunctionCall extends Occurrence {
     arguments: (OffsetRange & {type?: string})[];
     qualified: boolean;
+    close: number;
+}
+
+export interface HlslConstructorCall extends Occurrence {
+    type: string;
+    arguments: HlslFunctionCall['arguments'];
+    close: number;
 }
 
 export interface HlslEntryReference extends Occurrence {
@@ -41,6 +49,7 @@ export interface HlslInclude {
 export interface HlslFunctionBindings {
     declarations: HlslFunctionDeclaration[];
     calls: HlslFunctionCall[];
+    constructors: HlslConstructorCall[];
     entries: HlslEntryReference[];
     includes: HlslInclude[];
     macroNames: string[];
@@ -193,6 +202,7 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
 
     const declarations: HlslFunctionDeclaration[] = [];
     const calls: HlslFunctionCall[] = [];
+    const constructors: HlslConstructorCall[] = [];
     const scopes: boolean[] = [];
     let statement = 0;
     for (let i = 0; i < tokens.length; i++) {
@@ -211,13 +221,15 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
             const tail = source.slice(tokens[i + 1].index);
             if (/^<[^;{}\r\n]+>\s*\(/.test(tail)) parsed.uncertainNames.add(name);
         }
-        if (word(i + 1) !== '(') continue;
-        const end = close.get(i + 1);
+        const generic = (name === 'vector' || name === 'matrix') && word(i + 1) === '<' ? close.get(i + 1) : undefined;
+        const open = generic === undefined ? i + 1 : generic + 1;
+        if (word(open) !== '(') continue;
+        const end = close.get(open);
         if (end === undefined) {
             parsed.uncertainNames.add(name);
             continue;
         }
-        const arguments_ = args(i + 1, end);
+        const arguments_ = args(open, end);
         if (!arguments_) {
             parsed.uncertainNames.add(name);
             continue;
@@ -227,6 +239,22 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
         const occurrence = {name, start, end: start + name.length,
             conditional: parsed.ranges.some(range => range.start <= start && start < range.end),
             qualified: scopes.some(Boolean) || qualifiedBy.includes(word(i - 1))};
+        const numeric = generic === undefined ? name : tokens.slice(i, open).map(token => token[0]).join('');
+        const closingOffset = segment.offset + tokens[end].index + 1;
+        const argumentRanges = () => arguments_.map(([first, last]) => {
+            const left = tokens[first].index;
+            const right = tokens[last - 1].index + word(last - 1).length;
+            const constructor = explicitType.test(word(first)) && word(first + 1) === '(' && close.get(first + 1) === last - 1
+                ? word(first) : undefined;
+            return {start: segment.offset + left, end: segment.offset + right,
+                type: constructor ?? scalarLiteral(source.slice(left, right))};
+        });
+        if (hlslNumericShape(numeric) && !qualifiedBy.includes(word(i - 1))) {
+            constructors.push({name, type: numeric, start, end: generic === undefined ? occurrence.end : segment.offset + tokens[generic].index + 1,
+                conditional: occurrence.conditional, close: closingOffset, arguments: argumentRanges()});
+            if (!occurrence.qualified) continue;
+        }
+        if (generic !== undefined) continue;
         let after = end + 1;
         if (word(after) === ':' && identifier.test(word(after + 1))) after += 2;
 
@@ -252,16 +280,8 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
             continue;
         }
 
-        if (explicitType.test(name) && !occurrence.qualified) continue;
-        calls.push({...occurrence, arguments: arguments_.map(([first, last]) => {
-            const left = tokens[first].index!;
-            const right = tokens[last - 1].index! + word(last - 1).length;
-            const constructor = explicitType.test(word(first)) && word(first + 1) === '(' && close.get(first + 1) === last - 1
-                ? word(first) : undefined;
-            return {start: segment.offset + left, end: segment.offset + right,
-                type: constructor ?? scalarLiteral(source.slice(left, right))};
-        })});
+        calls.push({...occurrence, close: closingOffset, arguments: argumentRanges()});
     }
-    return {declarations, calls, entries: parsed.entries, includes: parsed.includes, macroNames: [...parsed.macroNames],
+    return {declarations, calls, constructors, entries: parsed.entries, includes: parsed.includes, macroNames: [...parsed.macroNames],
         uncertainNames: [...parsed.uncertainNames], balanced};
 }
