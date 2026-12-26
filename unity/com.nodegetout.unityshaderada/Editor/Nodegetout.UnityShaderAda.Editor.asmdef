@@ -1,0 +1,4 @@
+{
+  "name": "Nodegetout.UnityShaderAda.Editor",
+  "includePlatforms": ["Editor"]
+}
