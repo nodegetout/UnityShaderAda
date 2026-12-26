@@ -34,6 +34,7 @@ interface Declaration {
 interface Site {
     occurrence: HlslFieldOccurrence;
     targets: Set<string>;
+    builtin: boolean;
     unresolved: boolean;
 }
 
@@ -47,6 +48,7 @@ interface Unit {
     unsupportedTypes: ReadonlySet<string>;
     inheritedTypes: ReadonlySet<string>;
     pastedMacro: boolean;
+    splicedCode: boolean;
 }
 
 function key(file: string, start: number) {
@@ -54,8 +56,10 @@ function key(file: string, start: number) {
 }
 
 export function hlslFieldSelection(segment: Segment, offset: number): HlslFieldSelection | undefined {
-    const name = /[A-Za-z_0-9]*$/.exec(segment.text.slice(0, offset - segment.offset))![0] +
-        /^[A-Za-z_0-9]*/.exec(segment.text.slice(offset - segment.offset))![0];
+    const cursor = offset - segment.offset;
+    if (cursor < 0 || cursor > segment.text.length) return;
+    const name = /[A-Za-z_0-9]*$/.exec(segment.text.slice(0, cursor))![0] +
+        /^[A-Za-z_0-9]*/.exec(segment.text.slice(cursor))![0];
     if (!/^[A-Za-z_]\w*$/.test(name)) return;
     const access = hlslMemberAccess(segment, offset);
     if (access && access.end > access.start) return {name, start: access.start, end: access.end};
@@ -92,8 +96,8 @@ export async function indexHlslField(selection: HlslFieldSelection, file: string
         const id = key(source.file, range.offset);
         const previous = units.get(id);
         if (previous) return previous;
-        const text = withoutComments(source.text.slice(range.offset, range.offset + range.text.length));
-        const segment = {text, offset: range.offset, uri: source.file};
+        const text = source.text.slice(range.offset, range.offset + range.text.length);
+        const segment = {text: withoutComments(text), offset: range.offset, uri: source.file};
         const directives = scanHlslDirectives(segment);
         const structs = hlslStructs(segment);
         const fields = structs.flatMap(owner => owner.fields.filter(field => field.name === selection.name)
@@ -105,7 +109,9 @@ export async function indexHlslField(selection: HlslFieldSelection, file: string
         const inheritedTypes = new Set([...code.matchAll(/\bstruct\s+[A-Za-z_]\w*\s*:\s*([A-Za-z_]\w*)/g)].map(match => match[1]));
         const unit: Unit = {source, segment: {...segment, structs, uncertain: directives.ranges}, directives, fields,
             sites: hlslMemberSites(segment, selection.name), futureSites: newName ? hlslMemberSites(segment, newName) : [],
-            unsupportedTypes, inheritedTypes, pastedMacro: /^[ \t]*#[ \t]*define\b[^\r\n]*##/m.test(text.replace(/\\\r?\n/g, ''))};
+            unsupportedTypes, inheritedTypes,
+            pastedMacro: /^[ \t]*#[ \t]*define\b[^\r\n]*##/m.test(segment.text.replace(/\\\r?\n/g, '')),
+            splicedCode: /\\(?:\r\n|\r|\n)/.test(code)};
         units.set(id, unit);
         for (const field of fields) declarations.set(key(source.file, field.field.start), field);
         return unit;
@@ -137,7 +143,7 @@ export async function indexHlslField(selection: HlslFieldSelection, file: string
                 {start: unit.segment.offset, end: unit.segment.offset + unit.segment.text.length}
             ]} : unit.segment;
             scope.push({unit, segment});
-            incomplete ||= !unit.directives.balanced;
+            incomplete ||= !unit.directives.balanced || unit.splicedCode;
             for (const directive of unit.directives.includes)
                 await include(unit.source.file, directive.specifier, uncertain || directive.conditional);
         }
@@ -146,13 +152,19 @@ export async function indexHlslField(selection: HlslFieldSelection, file: string
         }
         for (const segment of program.segments) await visit(parse(root, segment), false);
         if (input.cancelled()) return;
-        const macros = new Set<string>();
+        const macros = new Set(['UNITY_VERSION', 'SHADER_TARGET', '__FILE__', '__LINE__']);
         const unsupportedTypes = new Set<string>();
         const inheritedTypes = new Set<string>();
         for (const {unit} of scope) {
             for (const name of unit.directives.macroNames) macros.add(name);
             for (const match of unit.segment.text.matchAll(/^[ \t]*#[ \t]*pragma\s+(?:multi_compile|shader_feature)\w*([^\r\n]*)/gm)) {
                 for (const name of match[1].match(/[A-Za-z_]\w*/g) ?? []) macros.add(name);
+            }
+            for (const match of unit.segment.text.matchAll(/^[ \t]*#[ \t]*pragma\s+kernel\s+[A-Za-z_]\w*([^\r\n]*)/gm)) {
+                for (const option of match[1].trim().split(/\s+/)) {
+                    const name = /^([A-Za-z_]\w*)(?:=.*)?$/.exec(option)?.[1];
+                    if (name) macros.add(name);
+                }
             }
             for (const type of unit.unsupportedTypes) unsupportedTypes.add(type);
             for (const type of unit.inheritedTypes) inheritedTypes.add(type);
@@ -183,8 +195,9 @@ export async function indexHlslField(selection: HlslFieldSelection, file: string
                 const definite = !incomplete && binding && !unsupportedTypes.has(binding.type) && (field || binding.uri === '');
                 const id = key(unit.source.file, site.start);
                 const result = sites.get(id) ?? {occurrence: {source: unit.source, declaration: false, start: site.start, end: site.end},
-                    targets: new Set<string>(), unresolved: false};
+                    targets: new Set<string>(), builtin: false, unresolved: false};
                 if (field && binding) result.targets.add(key(binding.uri, field.start));
+                if (binding?.uri === '') result.builtin = true;
                 if (!definite) {
                     result.unresolved = true;
                     for (const id of ids) unsafe.add(id);
@@ -206,7 +219,7 @@ export async function indexHlslField(selection: HlslFieldSelection, file: string
     const selected = declarations.has(selectedKey) ? selectedKey : undefined;
     const use = sites.get(selectedKey);
     if (!selected && !use) return;
-    if (!selected && (use?.targets.size !== 1 || use.unresolved)) return {ambiguous: true as const};
+    if (!selected && (use?.targets.size !== 1 || use.builtin || use.unresolved)) return {ambiguous: true as const};
     const fieldKey = selected ?? [...(use?.targets ?? [])][0];
     const definition = declarations.get(fieldKey);
     if (!definition) return;
@@ -216,7 +229,7 @@ export async function indexHlslField(selection: HlslFieldSelection, file: string
     let safe = !unsafe.has(fieldKey) && !incompleteSite;
     for (const site of sites.values()) {
         if (!site.targets.has(fieldKey)) continue;
-        if (site.targets.size === 1 && !site.unresolved) occurrences.push(site.occurrence);
+        if (site.targets.size === 1 && !site.builtin && !site.unresolved) occurrences.push(site.occurrence);
         else safe = false;
     }
     return {ambiguous: false as const, occurrences, safe, conflict: conflicts.has(fieldKey)};

@@ -10,7 +10,7 @@ export interface Region {
 
 // Preserve UTF-16 offsets and line endings so LSP locations can use the original buffer.
 export function withoutComments(source: string): string {
-    return source.replace(/"(?:\\.|[^"\\\n])*"|\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)/g,
+    return source.replace(/"(?:\\.|[^"\\\n])*"|\/\/(?:\\(?:\r\n|\r|\n)|[^\r\n])*|\/\*[\s\S]*?(?:\*\/|$)/g,
         token => token.startsWith('"') ? token : token.replace(/[^\r\n]/g, ' '));
 }
 
