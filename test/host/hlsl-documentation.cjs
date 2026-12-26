@@ -7,7 +7,7 @@ exports.run = async () => {
     const assets = vscode.Uri.joinPath(root, 'Assets');
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(assets, 'Documented.shader'));
     const include = vscode.Uri.joinPath(assets, 'Documented.hlsl');
-    await vscode.window.showTextDocument(doc);
+    const editor = await vscode.window.showTextDocument(doc);
     await vscode.extensions.getExtension('nodegetout.unity-shader-ada').activate();
 
     function position(marker, delta) {
@@ -97,5 +97,21 @@ exports.run = async () => {
         assert.ok(hoverText.includes(pass + ' pass helper'));
         assert.ok(!hoverText.includes(other + ' pass helper'));
     }
+    const feature = 'FeatureHelper(0.3)';
+    const caret = position(feature, 1);
+    editor.selection = new vscode.Selection(caret, caret);
+    const selectVariant = choice => vscode.commands.executeCommand('unityShaderAda.selectVariant', choice);
+    assert.equal(await selectVariant({mode: 'default'}), true);
+    const defaults = await signatures(feature);
+    assert.equal(defaults.length, 1);
+    assert.match(defaults[0].documentation, /Default branch returns the input/);
+    assert.match(await hover(feature), /Default branch returns the input/);
+
+    const groupId = JSON.stringify(['multi_compile_local', ['DOCUMENTED_FEATURE'], true]);
+    assert.equal(await selectVariant({groupId, keyword: 'DOCUMENTED_FEATURE'}), true);
+    const enabled = await signatures(feature);
+    assert.equal(enabled.length, 1);
+    assert.match(enabled[0].documentation, /Feature-on branch adds a bias/);
+    assert.match(await hover(feature), /Feature-on branch adds a bias/);
     console.log('ADA_CHECK HLSL documentation hover, plaintext signature fields, overload metadata and Pass isolation');
 };
