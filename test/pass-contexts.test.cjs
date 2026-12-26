@@ -56,6 +56,9 @@ test('discovers direct, inherited and nested include contexts without leaking in
     assert.equal(contexts[0].offset, shader.indexOf('HLSLPROGRAM'));
     assert.match(contexts[0].segments[0].text, /#define FIRST/);
     assert.match(contexts[0].segments[1].text, /#include "bridge.hlsl"/);
+    const shifted = shaderPasses(file('Alpha.shader'), '// unsaved edit before Shader\n' + shader);
+    assert.deepEqual(shifted.slice(0, 2).map(pass => pass.id), contexts.slice(0, 2).map(pass => pass.id));
+    assert.ok(shifted[0].offset > contexts[0].offset);
     assert.equal(reads.get(file('bridge.hlsl')), 1);
     assert.equal(shaderPasses(file('Alpha.shader'), shader).length, 3);
     assert.deepEqual(await findPassContexts(file('ghost.hlsl'), shaders, read, resolve), []);
