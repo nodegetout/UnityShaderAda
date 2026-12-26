@@ -1,7 +1,7 @@
 import { ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { TextDecoder } from 'node:util';
 
-export type RenderDocMethod = 'open' | 'actions' | 'inspect' | 'texture' | 'vertices' | 'debug' | 'close' | 'shutdown';
+export type RenderDocMethod = 'open' | 'actions' | 'inspect' | 'texture' | 'pixel' | 'vertices' | 'debug' | 'close' | 'shutdown';
 export interface RenderDocClientOptions {
     timeoutMs?: number;
     cwd?: string;
@@ -9,7 +9,7 @@ export interface RenderDocClientOptions {
 
 type ObjectRecord = Record<string, unknown>;
 
-const methods = new Set<RenderDocMethod>(['open', 'actions', 'inspect', 'texture', 'vertices', 'debug', 'close', 'shutdown']);
+const methods = new Set<RenderDocMethod>(['open', 'actions', 'inspect', 'texture', 'pixel', 'vertices', 'debug', 'close', 'shutdown']);
 const maxInputBytes = 64 * 1024;
 const maxOutputFrame = 1024 * 1024;
 const utf8 = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});

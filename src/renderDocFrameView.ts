@@ -10,6 +10,7 @@ import {renderDocVertexView, RenderDocVertexSelection} from './renderDocVertexVi
 import {readVertexPage, RenderDocVertexPage} from './renderDocVertices';
 import {readDebugTrace, RenderDocDebugRequest} from './renderDocDebug';
 import {setupRenderDocDebug} from './renderDocDebugAdapter';
+import {readPixel} from './renderDocPixel';
 
 const eventsViewId = 'unityShaderAda.renderDocEvents';
 const detailViewId = 'unityShaderAda.renderDocEventDetails';
@@ -64,6 +65,7 @@ interface CaptureSession {
     selectedEvent?: number;
     eventDetails?: RenderDocEventDetails;
     textureRequest: number;
+    pixelRequest: number;
     texturePreview?: RenderDocTexturePreview;
     vertexRequest: number;
     vertexPage?: RenderDocVertexPage;
@@ -219,7 +221,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
                 await stop(reset());
                 if (token.isCancellationRequested || requested !== openRequest) return;
                 const client = new RenderDocClient(python, ['-B', script], {cwd: path.dirname(script), timeoutMs: 60_000});
-                const next: CaptureSession = {client, queue: Promise.resolve(), busy: false, textureRequest: 0, vertexRequest: 0};
+                const next: CaptureSession = {client, queue: Promise.resolve(), busy: false, textureRequest: 0, pixelRequest: 0, vertexRequest: 0};
                 current = session = next;
                 const cancellation = new AbortController();
                 const listener = token.onCancellationRequested(() => cancellation.abort());
@@ -302,13 +304,41 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
                     mip: selection.mip, slice: selection.slice}), eventId, texture, selection);
                 if (current !== session || session.textureRequest !== requested || session.selectedEvent !== eventId) return;
                 session.texturePreview = result;
-                textures.show(texture, result, change => { void previewTexture(eventId, resourceId, change); },
-                    (x, y) => { void debugPixel(eventId, x, y); },
-                    () => { session.textureRequest++; session.texturePreview = undefined; });
+                textures.show(texture, result, {
+                    select(change) { void previewTexture(eventId, resourceId, change); },
+                    debug(x, y) { void debugPixel(eventId, x, y); },
+                    sample(x, y, sample) { return samplePixel(eventId, x, y, sample); },
+                    close() { session.textureRequest++; session.texturePreview = undefined; }
+                });
                 return result;
             });
         } catch (error) {
             if (session.textureRequest === requested) failed(session, error);
+        }
+    }
+
+    async function samplePixel(eventId: number, x: number, y: number, sample = 0) {
+        const session = current;
+        const preview = session?.texturePreview;
+        if (!session || session.selectedEvent !== eventId || preview?.eventId !== eventId ||
+            ![x, y, sample].every(value => Number.isSafeInteger(value) && value >= 0) ||
+            x >= preview.width || y >= preview.height || sample > 63) return;
+        const {resourceId, mip, slice} = preview;
+        const texture = session.eventDetails?.textures.find(binding => binding.resourceId === resourceId);
+        if (!texture) return;
+        const requested = ++session.pixelRequest;
+        const isCurrent = () => current === session && session.texturePreview === preview && session.pixelRequest === requested;
+        const request = {eventId, resourceId, mip, slice, x, y, sample};
+        try {
+            return await queue(session, async () => {
+                if (!isCurrent()) return;
+                const pixel = readPixel(await session.client.request('pixel', request), request, preview);
+                if (!isCurrent()) return;
+                if (pixel.format !== texture.format) throw new Error('The RenderDoc pixel format changed.');
+                return pixel;
+            });
+        } catch (error) {
+            if (isCurrent()) failed(session, error);
         }
     }
 
@@ -385,6 +415,7 @@ export function setupRenderDocFrameView(context: vscode.ExtensionContext) {
         vscode.commands.registerCommand('unityShaderAda.closeRenderDocCapture', closeCapture),
         vscode.commands.registerCommand(inspectCommand, inspectEvent),
         vscode.commands.registerCommand(textureCommand, previewTexture),
+        vscode.commands.registerCommand('unityShaderAda.sampleRenderDocPixel', samplePixel),
         vscode.commands.registerCommand(verticesCommand, viewVertices),
         vscode.commands.registerCommand('unityShaderAda.debugRenderDocVertex', debugVertex),
         vscode.commands.registerCommand('unityShaderAda.debugRenderDocPixel', debugPixel),

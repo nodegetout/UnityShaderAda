@@ -1,6 +1,14 @@
 import {randomBytes} from 'node:crypto';
 import * as vscode from 'vscode';
 import {BoundTexture, RenderDocTexturePreview, RenderDocTextureSelection, renderDocPreviewMip} from './renderDocFrame';
+import {RenderDocPixel} from './renderDocPixel';
+
+interface TextureActions {
+    select(selection: RenderDocTextureSelection): void;
+    debug(x: number, y: number): void;
+    sample(x: number, y: number, sample: number): Promise<RenderDocPixel | undefined>;
+    close(): void;
+}
 
 function escapeHtml(value: string) {
     return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -26,6 +34,7 @@ function textureHtml(texture: BoundTexture, image: RenderDocTexturePreview, nonc
   p { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
   form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0; }
   label { display: flex; align-items: center; gap: 6px; }
+  [hidden] { display: none; }
   input, select { width: 70px; padding: 4px; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, transparent); }
   button { padding: 5px 10px; border: none; color: var(--vscode-button-foreground); background: var(--vscode-button-background); cursor: pointer; }
   img { display: block; width: min(100%, 720px); height: auto; image-rendering: pixelated; }
@@ -36,34 +45,43 @@ function textureHtml(texture: BoundTexture, image: RenderDocTexturePreview, nonc
 ${controls}
 <img id="image" width="${image.width}" height="${image.height}" src="data:image/png;base64,${image.pngBase64}" alt="${label} texture" tabindex="0">
 <output id="pixel" aria-live="off"></output>
+<form id="sampler" aria-label="GPU pixel">
+<label id="sample-label" hidden>MSAA sample <input id="sample-index" type="number" min="0" max="0" step="1" value="0" required></label>
+<button id="sample" type="submit" disabled>Read GPU pixel</button>
 ${image.outputAttachment ? '<button id="debug" type="button" disabled>Debug pixel</button>' : ''}
+</form>
+<output id="gpu-pixel" aria-live="polite"></output>
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
   const image = document.getElementById('image');
   const debug = document.getElementById('debug');
-  const sample = document.createElement('canvas');
-  const ctx = sample.getContext('2d', {willReadFrequently: true});
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', {willReadFrequently: true});
+  const read = document.getElementById('sample');
+  const sampleIndex = document.getElementById('sample-index');
+  const gpu = document.getElementById('gpu-pixel');
   let x = 0, y = 0;
   let selected = false;
   function pixel(nextX, nextY) {
-    x = Math.min(sample.width - 1, Math.max(0, nextX));
-    y = Math.min(sample.height - 1, Math.max(0, nextY));
+    x = Math.min(canvas.width - 1, Math.max(0, nextX));
+    y = Math.min(canvas.height - 1, Math.max(0, nextY));
     const rgba = Array.from(ctx.getImageData(x, y, 1, 1).data);
     document.getElementById('pixel').textContent = '(' + x + ', ' + y + ') · PNG RGBA(' + rgba.join(', ') + ')' +
       (selected ? ' · Selected' : '');
   }
   function track(event) {
     const box = image.getBoundingClientRect();
-    pixel(Math.floor((event.clientX - box.left) * sample.width / box.width),
-      Math.floor((event.clientY - box.top) * sample.height / box.height));
+    pixel(Math.floor((event.clientX - box.left) * canvas.width / box.width),
+      Math.floor((event.clientY - box.top) * canvas.height / box.height));
   }
   function load() {
     if (!image.naturalWidth || !ctx) return;
-    sample.width = image.naturalWidth;
-    sample.height = image.naturalHeight;
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
     ctx.drawImage(image, 0, 0);
     pixel(0, 0);
     if (debug) debug.disabled = false;
+    read.disabled = false;
     image.addEventListener('pointermove', event => { if (!selected) track(event); });
     image.addEventListener('click', event => { selected = true; track(event); });
     image.addEventListener('keydown', event => {
@@ -77,6 +95,29 @@ ${image.outputAttachment ? '<button id="debug" type="button" disabled>Debug pixe
   if (image.complete) load();
   else image.addEventListener('load', load, {once: true});
   if (debug) debug.addEventListener('click', () => vscode.postMessage({type: 'debug', nonce: '${nonce}', x, y}));
+  document.getElementById('sampler').addEventListener('submit', event => {
+    event.preventDefault();
+    if (read.disabled) return;
+    read.disabled = true;
+    gpu.textContent = 'Reading GPU pixel…';
+    vscode.postMessage({type: 'sample', nonce: '${nonce}', x, y, sample: sampleIndex.valueAsNumber});
+  });
+  window.addEventListener('message', event => {
+    if (event.data?.type !== 'gpu-pixel' || event.data?.nonce !== '${nonce}') return;
+    read.disabled = false;
+    const reading = event.data.reading;
+    if (!reading) {
+      gpu.textContent = 'GPU pixel unavailable';
+      return;
+    }
+    sampleIndex.max = String(reading.sampleCount - 1);
+    document.getElementById('sample-label').hidden = reading.sampleCount === 1;
+    const kind = reading.kind === 'float' ? 'float' : reading.kind === 'uint' ? 'unsigned integer' : 'signed integer';
+    const channels = reading.values.map(value => Object.is(value, -0) ? '-0' : String(value));
+    const location = 'GPU (' + reading.x + ', ' + reading.y + ') · ' + reading.format + ' · ' + kind;
+    const sample = reading.sampleCount > 1 ? ' · Sample ' + reading.sample + ' / ' + (reading.sampleCount - 1) : '';
+    gpu.textContent = location + sample + ' · [' + channels.join(', ') + ']';
+  });
   const form = document.getElementById('view');
   if (form) {
     form.addEventListener('submit', event => {
@@ -91,34 +132,39 @@ ${image.outputAttachment ? '<button id="debug" type="button" disabled>Debug pixe
 export function renderDocTextureView() {
     let panel: vscode.WebviewPanel | undefined;
     let nonce: string | undefined;
-    let request: ((selection: RenderDocTextureSelection) => void) | undefined;
-    let debug: ((x: number, y: number) => void) | undefined;
+    let actions: TextureActions | undefined;
     return {
-        show(texture: BoundTexture, image: RenderDocTexturePreview, onSelect: (selection: RenderDocTextureSelection) => void,
-            onDebug: (x: number, y: number) => void, onClose: () => void) {
+        show(texture: BoundTexture, image: RenderDocTexturePreview, callbacks: TextureActions) {
             if (!panel) {
                 panel = vscode.window.createWebviewPanel('unityShaderAda.renderDocTexture', 'RenderDoc Texture',
                     {viewColumn: vscode.ViewColumn.Beside, preserveFocus: true}, {enableScripts: true, localResourceRoots: []});
                 const listener = panel.webview.onDidReceiveMessage((message: unknown) => {
                     if (!message || typeof message !== 'object') return;
-                    const input = message as {type?: unknown; nonce?: unknown; mip?: number; slice?: number; x?: unknown; y?: unknown};
-                    if (input.nonce !== nonce) return;
+                    const input = message as {
+                        type?: unknown; nonce?: unknown; mip?: number; slice?: number; x?: number; y?: number; sample?: number;
+                    };
+                    const currentNonce = nonce;
+                    if (!actions || input.nonce !== currentNonce) return;
                     if (input.type === 'subresource' && Number.isSafeInteger(input.mip) && Number.isSafeInteger(input.slice))
-                        request?.({mip: input.mip, slice: input.slice});
-                    if (input.type === 'debug' && typeof input.x === 'number' && typeof input.y === 'number' &&
-                        Number.isSafeInteger(input.x) && Number.isSafeInteger(input.y)) debug?.(input.x, input.y);
+                        actions.select({mip: input.mip, slice: input.slice});
+                    if (typeof input.x !== 'number' || typeof input.y !== 'number' ||
+                        !Number.isSafeInteger(input.x) || !Number.isSafeInteger(input.y)) return;
+                    if (input.type === 'debug') actions.debug(input.x, input.y);
+                    if (input.type === 'sample' && typeof input.sample === 'number' && Number.isSafeInteger(input.sample)) {
+                        void actions.sample(input.x, input.y, input.sample).then(reading => {
+                            if (nonce === currentNonce) void panel?.webview.postMessage({type: 'gpu-pixel', nonce, reading});
+                        });
+                    }
                 });
                 panel.onDidDispose(() => {
                     listener.dispose();
                     panel = undefined;
                     nonce = undefined;
-                    request = undefined;
-                    debug = undefined;
-                    onClose();
+                    actions = undefined;
+                    callbacks.close();
                 });
             }
-            request = onSelect;
-            debug = image.outputAttachment ? onDebug : undefined;
+            actions = callbacks;
             nonce = randomBytes(16).toString('hex');
             panel.webview.html = textureHtml(texture, image, nonce);
             panel.reveal(undefined, true);
