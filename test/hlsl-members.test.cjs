@@ -23,14 +23,48 @@ test('identifies direct member edits with full suffix ranges and original offset
     assert.deepEqual(member('value . fi|eld'), {receiver: 'value', receiverOffset: 100, prefix: 'fi', start: 108, end: 113});
 });
 
-test('rejects chains, non-identifier receivers and positions hidden in code trivia', () => {
+test('rejects non-identifier receivers and positions hidden in code trivia', () => {
     for (const source of [
-        'obj.value.|', 'obj -> value.fi|eld', 'ns::value.fi|eld', 'values[2].fi|eld',
+        'obj -> value.fi|eld', 'ns::value.fi|eld', 'ns::value.inner.fi|eld', 'obj->value[i].fi|eld',
         'get().fi|eld', '(value).fi|eld', '2.fi|eld', '123value.fi|eld', '2.0|;', 'value.|.field', 'ordinary|',
         '// value.fi|eld', '/* value.fi|eld */', '"val.value.fi|eld"',
         'value. /* comment | */', '#define M value.fi|eld',
         '#define M \\\r\n value.fi|eld', 'value../* no */|', 'true.fi|eld',
     ]) assert.equal(member(source), undefined, source);
+});
+
+test('parses nested paths, preserving roots, index counts and full UTF-16 suffix ranges', () => {
+    const base = 52;
+    const source = '// 🎨\r\npayload.inner.rows [lookup(i + nested[j])][k].po|sition;';
+    const start = base + source.indexOf('po|');
+    assert.deepEqual(member(source, base), {
+        receiver: 'payload', receiverOffset: base + source.indexOf('payload'),
+        prefix: 'po', start, end: start + 'position'.length,
+        parents: [{name: 'inner', indices: 0}, {name: 'rows', indices: 2}],
+    });
+    assert.deepEqual(member('elements[i][j].f|ield'), {
+        receiver: 'elements', receiverOffset: 100, receiverIndices: 2,
+        prefix: 'f', start: 115, end: 120,
+    });
+    assert.deepEqual(member('payload[i].inner.|;'), {
+        receiver: 'payload', receiverOffset: 100, receiverIndices: 1,
+        prefix: '', start: 117, end: 117, parents: [{name: 'inner', indices: 0}],
+    });
+});
+
+test('rejects incomplete indices and bounds member-chain traversal', () => {
+    for (const source of [
+        'items[].fi|eld', 'items[  ].fi|eld', 'items[i.fi|eld', 'items[i +].fi|eld',
+        'items[(i]].fi|eld', 'items[inner[]].fi|eld', 'items[i; j].fi|eld', 'items["i"].fi|eld',
+        'items[i /* comment */].fi|eld', 'items /* comment */ [i].fi|eld',
+        'payload.inner /* comment */ .fi|eld', 'get()[i].fi|eld', 'get().row[i].fi|eld',
+        'elements' + '[i]'.repeat(5) + '.fi|eld',
+        'payload' + '.parent'.repeat(8) + '.fi|eld',
+        'items[' + 'i+'.repeat(80) + 'i].fi|eld',
+        'items[' + 'i'.repeat(512) + '].fi|eld',
+    ]) assert.equal(member(source), undefined, source);
+    assert.equal(member('payload' + '.parent'.repeat(7) + '.fi|eld').parents.length, 7);
+    assert.equal(member('elements' + '[i]'.repeat(4) + '.fi|eld').receiverIndices, 4);
 });
 
 test('indexes duplicate top-level structs with modifiers, semantics and varying declarators', async () => {
