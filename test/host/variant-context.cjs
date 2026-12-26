@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const vscode = require('vscode');
+const {readFileSync} = require('node:fs');
+const {shaderPasses} = require('../../out/passContexts');
 
 exports.run = async () => {
     const root = vscode.workspace.workspaceFolders[0].uri;
@@ -8,7 +10,8 @@ exports.run = async () => {
     const editor = await vscode.window.showTextDocument(include);
     const extension = vscode.extensions.getExtension('nodegetout.unity-shader-ada');
     await extension.activate();
-    const passes = [...shader.getText().matchAll(/CGPROGRAM/g)].map(match => shader.uri.fsPath + '#' + match.index);
+    const shaderOriginal = shader.getText();
+    const passes = shaderPasses(shader.uri.fsPath, shaderOriginal).map(pass => pass.id);
     assert.equal(passes.length, 2);
     const groupId = JSON.stringify(['multi_compile_local', ['FEATURE_ON'], true]);
 
@@ -48,7 +51,12 @@ exports.run = async () => {
     assert.match(await definition('SelectedVariantColor'), /0, 0, 1/);
     assert.ok(await vscode.commands.executeCommand('unityShaderAda.selectVariant', {mode: 'default'}));
     assert.match(await definition('SelectedVariantColor'), /0, 0, 0/);
+    // The active Pass should survive an edit that shifts all ShaderLab positions.
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(shader.uri, new vscode.Position(0, 0), '// unsaved edit in isolated fixture\n');
+    assert.ok(await vscode.workspace.applyEdit(edit));
+    assert.match(await definition('SelectedPassColor'), /0, 1, 0/);
+    assert.equal(readFileSync(shader.uri.fsPath, 'utf8'), shaderOriginal);
     assert.equal(include.isDirty, false);
-    assert.equal(shader.isDirty, false);
     console.log('ADA_CHECK Pass A/B and FEATURE_ON on/off select the correct shared include definitions and macros');
 };
