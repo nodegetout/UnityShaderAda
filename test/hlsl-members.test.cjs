@@ -26,7 +26,7 @@ test('identifies direct member edits with full suffix ranges and original offset
 test('rejects non-identifier receivers and positions hidden in code trivia', () => {
     for (const source of [
         'obj -> value.fi|eld', 'ns::value.fi|eld', 'ns::value.inner.fi|eld', 'obj->value[i].fi|eld',
-        'get().fi|eld', '(value).fi|eld', '2.fi|eld', '123value.fi|eld', '2.0|;', 'value.|.field', 'ordinary|',
+        'object.get().fi|eld', 'scope::get().fi|eld', 'ptr->get().fi|eld', '(value).fi|eld', '2.fi|eld', '123value.fi|eld', '2.0|;', 'value.|.field', 'ordinary|',
         '// value.fi|eld', '/* value.fi|eld */', '"val.value.fi|eld"',
         'value. /* comment | */', '#define M value.fi|eld',
         '#define M \\\r\n value.fi|eld', 'value../* no */|', 'true.fi|eld',
@@ -57,7 +57,7 @@ test('rejects incomplete indices and bounds member-chain traversal', () => {
         'items[].fi|eld', 'items[  ].fi|eld', 'items[i.fi|eld', 'items[i +].fi|eld',
         'items[(i]].fi|eld', 'items[inner[]].fi|eld', 'items[i; j].fi|eld', 'items["i"].fi|eld',
         'items[i /* comment */].fi|eld', 'items /* comment */ [i].fi|eld',
-        'payload.inner /* comment */ .fi|eld', 'get()[i].fi|eld', 'get().row[i].fi|eld',
+        'payload.inner /* comment */ .fi|eld', 'get()[i].fi|eld', 'get(a[0).fi|eld',
         'elements' + '[i]'.repeat(5) + '.fi|eld',
         'payload' + '.parent'.repeat(8) + '.fi|eld',
         'items[' + 'i+'.repeat(80) + 'i].fi|eld',
@@ -159,9 +159,27 @@ test('indexes explicit member sites once per segment, retaining unresolved recei
     assert.deepEqual(sites.map(({start}) => start), lines.slice(7, 14).map(line =>
         offset + text.indexOf(line) + line.indexOf('field')));
     assert.deepEqual(sites.map(({access}) => access?.receiver), ['payload', 'elements',
-        undefined, undefined, undefined, undefined, undefined]);
+        'build', undefined, undefined, undefined, undefined]);
     assert.deepEqual(sites[0].access.parents, [{name: 'layers', indices: 1}]);
     assert.equal(sites[1].access.receiverIndices, 1);
+    assert.equal(sites[2].access.receiverCall, true);
     assert.equal(sites[0].access.prefix, 'field');
     assert.deepEqual(hlslMemberSites({text, offset}, 'e2'), []);
+});
+
+test('parses bounded, direct call receivers and keeps nested member suffix offsets', () => {
+    const source = '// 🎨\r\nreturn get().row[i].po|sition;';
+    const base = 70;
+    const start = base + source.indexOf('po|');
+    assert.deepEqual(member(source, base), {
+        receiver: 'get', receiverOffset: base + source.indexOf('get'), receiverCall: true,
+        parents: [{name:'row', indices:1}], prefix:'po', start, end:start + 'position'.length,
+    });
+    assert.deepEqual(member('get().|)'), {
+        receiver: 'get', receiverOffset: 100, receiverCall: true, prefix:'', start:106, end:106,
+    });
+    const callWithNestedArguments = member('get(fetch(xs[i]), float3(0,1,2)).fi|eld');
+    assert.equal(callWithNestedArguments.receiver, 'get');
+    assert.equal(callWithNestedArguments.receiverCall, true);
+    assert.equal(member('get(' + 'x'.repeat(1025) + ').fi|eld'), undefined);
 });
