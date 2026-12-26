@@ -1,6 +1,5 @@
 import * as path from 'node:path';
 import {withoutComments} from './shader';
-import {readVariantGroups} from './variantGroups';
 
 export interface HlslSource {
     file: string;
@@ -10,6 +9,7 @@ export interface HlslSource {
 const define = /^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)/gm;
 const include = /^[ \t]*#[ \t]*include(?:_with_pragmas)?\b([^\r\n]*)/gm;
 const kernel = /^[ \t]*#[ \t]*pragma[ \t]+kernel[ \t]+[A-Za-z_]\w*([^\r\n]*)/gm;
+const variants = /^[ \t]*#[ \t]*pragma[ \t]+(?:multi_compile|shader_feature)(?:_local)?(?:_(?:vertex|fragment|geometry|hull|domain|raytracing))?[ \t]+([^\r\n]*)/gm;
 
 export async function hlslRefactorMacros(sources: readonly HlslSource[], read: (file: string) => Promise<string | undefined>,
     resolve: (from: string, specifier: string) => Promise<string | undefined>, cancelled: () => boolean) {
@@ -21,7 +21,9 @@ export async function hlslRefactorMacros(sources: readonly HlslSource[], read: (
         const source = pending.pop()!;
         const text = withoutComments(source.text.replace(/\\\r?\n/g, ''));
         for (const match of text.matchAll(define)) macros.add(match[1]);
-        for (const group of readVariantGroups([text])) for (const keyword of group.keywords) macros.add(keyword);
+        for (const match of text.matchAll(variants)) {
+            for (const keyword of match[1].trim().split(/\s+/)) if (/^[A-Za-z_]\w*$/.test(keyword)) macros.add(keyword);
+        }
         for (const match of text.matchAll(kernel)) {
             for (const name of match[1].trim().split(/\s+/)) {
                 const symbol = /^([A-Za-z_]\w*)(?:=.*)?$/.exec(name);

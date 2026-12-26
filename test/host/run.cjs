@@ -37,7 +37,11 @@ try {
         for (const name of ['HlslLocalRename.shader', 'Shared.hlsl']) {
             write('Assets/' + name, fs.readFileSync(path.join(root, 'tests/unity-hlsl-local-rename/Assets', name), 'utf8'));
         }
-        write('Assets/ExtraConsumer.compute', '#pragma kernel Test RENAMED_BY_COMPUTE=1\n#include "Shared.hlsl"\n');
+        write('Assets/ExtraConsumer.compute', [
+            '#pragma kernel Test RENAMED_BY_COMPUTE=1', '#include "Shared.hlsl"', 'RWStructuredBuffer<uint> Result;',
+            '[numthreads(1, 1, 1)] void Test(uint3 id : SV_DispatchThreadID) {',
+            '    uint oldIndex = id.x;', '    Result[oldIndex] = oldIndex;', '}', ''
+        ].join('\n'));
         write('Assets/Ambiguous.hlsl', 'float Conditional(float value) {\n#if FEATURE\nreturn value;\n#else\nreturn value + 1;\n#endif\n}\n');
     }
     if (env.ADA_UNITY_MACRO_TEST) {

@@ -48,3 +48,17 @@ test('binds local HLSL references by lexical scope and rejects unsafe renames', 
     assert.equal(findLocalBinding(ambiguous, ambiguous.text.indexOf('n;')), undefined);
     assert.equal(findLocalBinding(segment, at('result >'), new Set(['result'])), undefined);
 });
+
+test('a local rename preserves an attribute or namespace with the same spelling', () => {
+    const text = 'float Probe(float unroll, float N) { [unroll] for (int i = 0; i < 2; i++) { N += unroll; } return N + N::Limit; }';
+    const segment = {offset:0, text};
+    const location = anchor => text.indexOf(anchor);
+    const attr = renameLocalBinding(segment, location('unroll,'), 'TextureCoordinate');
+    assert.deepEqual(attr.map(({start}) => start), [location('unroll,'), location('unroll;')]);
+    const namespace = renameLocalBinding(segment, location('N)'), 'total');
+    assert.deepEqual(namespace.map(({start}) => start), [location('N)'), location('N +='), location('N + N::')]);
+    assert.equal(renameLocalBinding(segment, location('N)'), 'Texture2DArray'), undefined);
+    assert.equal(renameLocalBinding(segment, location('N)'), 'operator'), undefined);
+    const invalid = {offset:0, text:'float Probe(float value) { return value); }'};
+    assert.equal(findLocalBinding(invalid, invalid.text.indexOf('value')), undefined);
+});

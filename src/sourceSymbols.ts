@@ -13,7 +13,7 @@ interface Token {
 }
 
 const identifier = /^[A-Za-z_]\w*$/;
-const modifier = /^(?:const|static|uniform|volatile|extern|precise|groupshared|shared|in|out|inout|linear|centroid|nointerpolation|noperspective|sample|row_major|column_major|inline)$/;
+const modifier = /^(?:const|static|uniform|volatile|extern|precise|groupshared|shared|in|out|inout|linear|centroid|nointerpolation|noperspective|sample|row_major|column_major|inline|snorm|unorm)$/;
 const reserved = /^(?:if|else|for|while|do|switch|case|default|break|continue|return|discard|struct|cbuffer|tbuffer|typedef|namespace|register|packoffset|true|false)$/;
 
 function tokenize(segment: Segment): Token[] {
@@ -122,6 +122,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
         for (let index = start; index < limit;) {
             const token = word(index);
             if (token === '[' && closing.has(index)) {
+                if (probe && tokens[index + 1]?.start === offset) probe.nonValue = true;
                 index = closing.get(index)! + 1;
                 continue;
             }
@@ -265,8 +266,8 @@ function localBinding(segment: Segment, offset: number, macroNames: ReadonlySet<
     const selected = tokens.findIndex(token => token.start <= offset && offset < token.end);
     const at = selected >= 0 ? selected : tokens.findIndex(token => token.end === offset && identifier.test(token.text));
     const token = tokens[at];
-    const member = (index: number) => ['.', '::', '->'].includes(tokens[index - 1]?.text);
-    if (!token || !identifier.test(token.text) || member(at)) return;
+    const qualified = (index: number) => ['.', '::', '->'].includes(tokens[index - 1]?.text) || tokens[index + 1]?.text === '::';
+    if (!token || !identifier.test(token.text) || qualified(at)) return;
     const active = probeAt(token);
     if (!active.declaration || !active.kind || !active.function || active.nonValue) return;
     const owner = active.function;
@@ -278,12 +279,14 @@ function localBinding(segment: Segment, offset: number, macroNames: ReadonlySet<
     for (const match of clean.matchAll(/^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)/gm)) allMacros.add(match[1]);
     const functionTokens = tokens.map((item, index) => ({item, index}))
         .filter(({item}) => owner.start <= item.start && item.end <= owner.end);
-    if (allMacros.has(token.text) || functionTokens.some(({item, index}) => !member(index) && allMacros.has(item.text)))
+    const paired = new Set([...closing.keys(), ...closing.values()]);
+    if (functionTokens.some(({item, index}) => /^[()[\]{}]$/.test(item.text) && !paired.has(index))) return;
+    if (allMacros.has(token.text) || functionTokens.some(({item, index}) => !qualified(index) && allMacros.has(item.text)))
         return;
     const declaration = {start: active.declaration.start, end: active.declaration.end};
     const references: IdentifierRange[] = [];
     for (const {item, index} of functionTokens) {
-        if (item.text !== token.text || member(index) || item.start === declaration.start) continue;
+        if (item.text !== token.text || qualified(index) || item.start === declaration.start) continue;
         const binding = probeAt(item);
         if (binding.declaration?.start !== declaration.start || binding.nonValue) continue;
         // A declaration-like use missed by the completion scanner can be a shadowing binding.
@@ -293,7 +296,7 @@ function localBinding(segment: Segment, offset: number, macroNames: ReadonlySet<
     }
     return {binding: {name: token.text, kind: active.kind, declaration, references,
         functionRange: {start: owner.start, end: owner.end}, range: {start: token.start, end: token.end}},
-        allMacros, conflicts: new Set(functionTokens.filter(({index}) => !member(index)).map(({item}) => item.text))};
+        allMacros, conflicts: new Set(functionTokens.filter(({index}) => !qualified(index)).map(({item}) => item.text))};
 }
 
 export function findLocalBinding(segment: Segment, offset: number,
@@ -301,11 +304,26 @@ export function findLocalBinding(segment: Segment, offset: number,
     return localBinding(segment, offset, macroNames)?.binding;
 }
 
-const reservedRename = /^(?:void|typedef|sizeof|asm|class|enum|interface|template|using|register|bool|int|uint|dword|half|fixed|float|double|min16float|min10float|min16int|min12int|min16uint)(?:[1-4](?:x[1-4])?)?$|^(?:SV_|Texture|RWTexture|Sampler|Buffer|RWBuffer|StructuredBuffer|RWStructuredBuffer|ByteAddressBuffer|RWByteAddressBuffer|matrix|vector)/;
+const numericType = /^(?:bool|int|uint|dword|half|fixed|float|double|min16float|min10float|min16int|min12int|min16uint|float16_t|int16_t|uint16_t|int64_t|uint64_t)(?:[1-4](?:x[1-4])?)?$/;
+const textureType = /^(?:RW|RasterizerOrdered)?Texture(?:1D|2D|2DMS|Cube)(?:Array)?$|^(?:RW|RasterizerOrdered)?Texture3D$/;
+const renameKeywords = new Set([
+    'asm', 'asm_fragment', 'auto', 'catch', 'char', 'class', 'compile', 'CompileShader', 'const_cast', 'delete',
+    'dynamic_cast', 'enum', 'explicit', 'export', 'friend', 'goto', 'interface', 'long', 'mutable', 'new', 'operator',
+    'private', 'protected', 'public', 'reinterpret_cast', 'short', 'signed', 'sizeof', 'static_cast', 'string',
+    'template', 'this', 'throw', 'try', 'typename', 'union', 'unsigned', 'using', 'virtual', 'void',
+    'matrix', 'vector', 'texture', 'line', 'lineadj', 'point', 'triangle', 'triangleadj', 'pass',
+    'sampler', 'sampler1D', 'sampler2D', 'sampler3D', 'samplerCUBE', 'sampler_state', 'SamplerState',
+    'SamplerComparisonState', 'Buffer', 'RWBuffer', 'StructuredBuffer', 'RWStructuredBuffer', 'ConstantBuffer',
+    'ByteAddressBuffer', 'RWByteAddressBuffer', 'AppendStructuredBuffer', 'ConsumeStructuredBuffer',
+    'BlendState', 'DepthStencilState', 'RasterizerState', 'DepthStencilView', 'RenderTargetView', 'DomainShader',
+    'GeometryShader', 'HullShader', 'PixelShader', 'VertexShader', 'ComputeShader', 'InputPatch', 'OutputPatch',
+    'PointStream', 'LineStream', 'TriangleStream', 'technique', 'technique10', 'technique11', 'stateblock', 'stateblock_state'
+]);
 
 export function renameLocalBinding(segment: Segment, offset: number, newName: string,
     macroNames: ReadonlySet<string> = new Set()): IdentifierRange[] | undefined {
-    if (!identifier.test(newName) || reserved.test(newName) || modifier.test(newName) || reservedRename.test(newName)) return;
+    if (!identifier.test(newName) || reserved.test(newName) || modifier.test(newName) || renameKeywords.has(newName) ||
+        numericType.test(newName) || textureType.test(newName)) return;
     const result = localBinding(segment, offset, macroNames);
     if (!result || result.allMacros.has(newName)) return;
     const {binding, conflicts} = result;

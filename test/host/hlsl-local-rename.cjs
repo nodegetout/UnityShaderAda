@@ -9,6 +9,7 @@ exports.run = async () => {
     const shader = await open('HlslLocalRename.shader');
     const include = await open('Shared.hlsl');
     const ambiguous = await open('Ambiguous.hlsl');
+    const compute = await open('ExtraConsumer.compute');
     await vscode.window.showTextDocument(shader);
     await vscode.extensions.getExtension('nodegetout.unity-shader-ada').activate();
     const initial = [shader.getText(), include.getText()];
@@ -61,6 +62,10 @@ exports.run = async () => {
     await renameInside(shader, at(shader, 'green = shade;', 'shade'), 'shadowShade', 2);
     await renameInside(shader, at(shader, 'blue += index;', 'index'), 'sampleIndex', 4);
     await renameInside(include, includeUse, 'includeShadeValue', 2);
+    const computeSource = compute.getText();
+    await renameInside(compute, at(compute, 'Result[oldIndex] = oldIndex;', 'oldIndex'), 'resultIndex', 3);
+    assert.match(compute.getText(), /Result\[resultIndex\] = resultIndex/);
+    assert.equal(readFileSync(compute.uri.fsPath, 'utf8'), computeSource);
     assert.match(shader.getText(), /for \(int sampleIndex = 0; sampleIndex < 2; \+\+sampleIndex\)/);
     assert.match(shader.getText(), /float shade;/);
     assert.match(include.getText(), /return includeShadeValue/);
