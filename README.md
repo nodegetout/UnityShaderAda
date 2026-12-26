@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.44.0 随 Pass 和变体切换的 HLSL 诊断
+
+切换共享 include 的 Pass、Shader 关键字、编译目标或 Compute Kernel 时，VS Code 会重新计算未读取局部变量和冗余赋值提示。编译上下文无法确定的分支会保留不确定状态，例如未选择的雾效和色彩空间。删除快速修复仍要求源码在静态检查中能证明可安全删除。
+
+[VS Code 切换与 Unity 实机验证](tests/unity-hlsl-variant-diagnostics/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.43.0 HLSL 冗余赋值
 
 当局部数值变量后来有读取，但某次初始化或赋值在所有可达路径上都未被读取时，VS Code 会标出该次写入。分析覆盖 `if`/`else`、循环和提前返回。简单字面量初始化可清除初值并保留声明，独立的字面量赋值语句可删除。带函数调用等潜在副作用的写入只显示提示。

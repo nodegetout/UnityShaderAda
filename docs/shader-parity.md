@@ -365,3 +365,13 @@
 覆盖单个函数内可完整追踪的数值局部变量写入。跨函数副作用推导、`switch`、条件编译内的赋值流和 Windows 原生 RenderDoc 调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-unused-assignments/README.md) · [Rider 冗余赋值检查](https://www.jetbrains.com/help/rider/RedundantAssignment.html)
+
+## 0.44.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 变体上下文中的 HLSL 诊断 | 隔离 VS Code 在同一个共享 include 中切换 `First`、`Second` 和 `DIAG_ALT`，实时更新未读取变量及冗余赋值提示。测试还覆盖内嵌 ShaderLab 程序、Compute Kernel 切换、返回静态模式以及保留跨上下文可证明的快速修复。雾效与 Gamma 状态未知时保留可能路径。Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 均实测两个 Pass 的四种颜色及两个 Kernel 的读回 `[0.25, 0.75]`。切换编辑器上下文时，夹具文档版本和源文件一致。 |
+
+已解析的 Shader 关键字、宏和 Kernel 参与检查。动态 include、未解析的依赖和未知分支使用静态诊断或保留不确定状态。跨函数赋值流和 Windows 原生 RenderDoc 仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-variant-diagnostics/README.md) · [Unity 隐式快捷关键字](https://docs.unity3d.com/cn/2021.3/Manual/SL-MultipleProgramVariants.html) · [Unity 编译器内置宏](https://docs.unity.com/en-us/engine/6000.0/script-reference/unityengine/rendering/builtinshaderdefine)
