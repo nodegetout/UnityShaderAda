@@ -10,7 +10,7 @@ import { TextDocument } from 'vscode-languageserver-textdocument';
 import { shaderOutline } from './outline';
 import { macEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
-import { missingLocalEntries } from './entries';
+import { shaderEntries } from './entries';
 import { compatibilityIssues } from './compatibility';
 import { readEditorVersion } from './editor';
 import { completeInclude } from './includeCompletion';
@@ -97,28 +97,49 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
     while (end < source.length && /\w/.test(source[end])) end++;
     const name = source.slice(start, end);
     if (!name || !segments[0].text.slice(start - segments[0].offset, end - segments[0].offset).trim()) return;
-    const visited = new Set([doc.uri]);
+    return (await findFunction(doc, segments, name, resolve, token)).location;
+}
+
+type Resolve = (document: TextDocument, specifier: string) => Promise<string | undefined>;
+
+async function findFunction(document: TextDocument, segments: Segment[], name: string, resolve: Resolve,
+    token: CancellationToken): Promise<{ location?: Location; incomplete: boolean }> {
+    const visited = new Set([document.uri]);
+    let incomplete = false;
+
     async function find(file: TextDocument, visible: Segment[]): Promise<Location | undefined> {
+        if (token.isCancellationRequested) return;
         for (const segment of visible) {
             const pos = functionOffset(segment, name);
             if (pos !== undefined) return at(file, pos, name.length);
         }
         for (const segment of visible) {
+            // The static resolver cannot evaluate a filename supplied by a macro.
+            if (/^[ \t]*#\s*include(?:_with_pragmas)?\b[ \t]*(?![ \t]*["<])[A-Za-z_]/m.test(segment.text))
+                incomplete = true;
             for (const inc of segment.text.matchAll(includes)) {
                 if (token.isCancellationRequested) return;
                 const resolved = await resolve(file, inc[1]);
-                if (!resolved) continue;
+                if (!resolved) {
+                    incomplete = true;
+                    continue;
+                }
                 const uri = pathToFileURL(resolved).href;
                 if (visited.has(uri)) continue;
                 visited.add(uri);
                 const dep = await loadDocument(resolved);
-                if (!dep) continue;
+                if (!dep) {
+                    incomplete = true;
+                    continue;
+                }
                 const location = await find(dep, visibleSegments(dep.getText(), 0, false));
                 if (location) return location;
             }
         }
     }
-    return find(doc, segments);
+
+    const location = await find(document, segments);
+    return {location, incomplete};
 }
 
 connection.onDefinition(async (request, token) => {
@@ -192,18 +213,29 @@ connection.onCompletion(async request => {
         : ['Shader', 'SubShader', 'Properties', 'Pass', 'Tags', 'HLSLPROGRAM', 'HLSLINCLUDE'];
     return words.map(label => ({ label, kind: CompletionItemKind.Keyword }));
 });
-connection.languages.diagnostics.on(async request => {
+connection.languages.diagnostics.on(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     const items = [];
     if (doc) {
         const env = await environment(doc);
         const source = withoutComments(doc.getText());
         if (doc.languageId === 'shaderlab') {
-            for (const entry of missingLocalEntries(doc.getText())) {
+            const resolve = (file: TextDocument, spec: string) =>
+                resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes);
+            const results = new Map<number, boolean>();
+            for (const entry of shaderEntries(doc.getText())) {
+                if (token.isCancellationRequested) break;
+                const definition = await findFunction(doc, entry.visible, entry.name, resolve, token);
+                const missing = !definition.location && !definition.incomplete;
+                results.set(entry.offset, (results.get(entry.offset) ?? true) && missing);
+            }
+            for (const [offset, missing] of results) {
+                if (!missing || token.isCancellationRequested) continue;
+                const name = /^[A-Za-z_]\w*/.exec(source.slice(offset))![0];
                 items.push({
-                    range: at(doc, entry.offset, entry.name.length).range,
+                    range: at(doc, offset, name.length).range,
                     severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
-                    message: 'Entry function not found in this program: ' + entry.name
+                    message: 'Entry function not found in this program: ' + name
                 });
             }
         }
