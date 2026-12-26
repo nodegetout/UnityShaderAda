@@ -27,6 +27,7 @@ interface CompileSelection {
     materialAssetPath?: string;
     mesh?: MeshChoice;
     camera?: UnityLiveCamera;
+    meshLabel?: string;
 }
 
 interface PreviewTarget {
@@ -44,6 +45,7 @@ interface PreviewRecipe extends PreviewTarget {
     materialAssetPath?: string;
     mesh?: MeshChoice;
     camera?: UnityLiveCamera;
+    meshLabel?: string;
 }
 
 export async function savedHash(file: string) {
@@ -287,14 +289,14 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
             });
 
             const show = (result: UnityLiveResponse, label: string, details: Pick<PreviewRecipe,
-                'passIndex' | 'passName' | 'mesh' | 'meshPath' | 'camera' | 'keywords'>, inputLabel?: string) => {
+                'passIndex' | 'passName' | 'mesh' | 'meshPath' | 'camera' | 'keywords' | 'meshLabel'>, inputLabel?: string) => {
                 if (!result.preview || (refresh && (!preview.open || recipe !== refresh))) return;
                 const next: PreviewRecipe = {uri, shaderPath: uri.fsPath, projectRoot: project, materialPath,
                     materialAssetPath, ...details};
                 recipe = refresh ? Object.assign(refresh, next) : next;
                 watchAssets(materialPath, details.meshPath);
                 previewRevision++;
-                preview.show(assetPath, label, result.preview, result.keywords, !refresh, inputLabel);
+                preview.show(assetPath, label, result.preview, result.keywords, !refresh, inputLabel, Boolean(details.mesh));
             };
 
             if (meshPreview && chosenMesh) {
@@ -312,7 +314,7 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
                     meshPath = path.join(project, ...modelPath.split('/'));
                     if (rendering) rendering.meshPath = meshPath;
                     let {localId, subMeshIndex} = chosenMesh;
-                    label = path.basename(modelPath);
+                    label = refresh?.meshLabel ?? options.meshLabel ?? path.basename(modelPath);
                     if (localId === undefined || subMeshIndex === undefined) {
                         const catalog = await run({operation: 'meshes', mesh: meshSource});
                         if (!catalog.ok) {
@@ -349,7 +351,7 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
                     const inputLabel = (materialAssetPath ?? 'Shader defaults') +
                         ` · Camera ${camera.azimuth}° / ${camera.elevation}° · FOV ${camera.fieldOfView}°`;
                     show(result, `${label} · Submesh ${rendered.subMeshIndex + 1}`, {
-                        mesh: rendered, meshPath, camera, keywords: options.keywords
+                        mesh: rendered, meshPath, camera, keywords: options.keywords, meshLabel: label
                     }, inputLabel);
                 } else {
                     reportFailure(result.error || 'Unity could not render the Mesh.', refresh);
@@ -441,7 +443,7 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         }
         if (!isUnityLiveCamera(camera)) return;
         return requestPass('renderMesh', {uri: current.uri, mesh: current.mesh, camera,
-            keywords: current.keywords, materialAssetPath: current.materialAssetPath});
+            keywords: current.keywords, materialAssetPath: current.materialAssetPath, meshLabel: current.meshLabel});
     }
 
     const reportEventError = (error: unknown) => output.appendLine(error instanceof Error ? error.message : String(error));
