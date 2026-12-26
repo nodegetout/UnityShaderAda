@@ -27,6 +27,38 @@ async function main() {
             '}',
             '',
         ].join('\n'));
+        writeFileSync(join(workspace, 'Assets', 'VariantOutput.hlsl'), [
+            '#ifndef ADA_VARIANT_OUTPUT_INCLUDED',
+            '#define ADA_VARIANT_OUTPUT_INCLUDED',
+            '#if defined(OUTPUT_REQUIRED)',
+            'void ChooseLocal(out float target) { target = 1.0; }',
+            '#else',
+            'void ChooseLocal(float target) {}',
+            '#endif',
+            '#endif',
+            '',
+        ].join('\n'));
+        writeFileSync(join(workspace, 'Assets', 'VariantOutput.shader'), [
+            'Shader "Hidden/UnityShaderAda/VariantOutput" {',
+            '    SubShader {',
+            '        Pass {',
+            '            Name "OutputVariant"',
+            '            HLSLPROGRAM',
+            '            #pragma vertex vert',
+            '            #pragma fragment frag',
+            '            #pragma multi_compile_local _ OUTPUT_REQUIRED',
+            '            #include "VariantOutput.hlsl"',
+            '            float4 vert(float4 position : POSITION) : SV_Position { return position; }',
+            '            float4 frag() : SV_Target {',
+            '                ChooseLocal(0.25);',
+            '                return float4(1, 0, 0, 1);',
+            '            }',
+            '            ENDHLSL',
+            '        }',
+            '    }',
+            '}',
+            '',
+        ].join('\n'));
         await runLiveHost(workspace, 'hlsl-output-arguments.cjs', extension);
     } finally {
         rmSync(workspace, {recursive: true, force: true});
