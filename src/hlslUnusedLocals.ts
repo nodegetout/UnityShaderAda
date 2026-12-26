@@ -13,7 +13,6 @@ export interface HlslUnusedLocal extends Span {
 }
 
 const identifier = /^[A-Za-z_]\w*$/;
-const intentional = /^(?:_+$|_?unused(?:$|[A-Z_0-9]))/;
 const numeric = '(?:bool|int|uint|dword|float|half|fixed|double|min16float|min10float|min16int|min12int|min16uint)(?:[1-4](?:x[1-4])?)?';
 const literal = '(?:true|false|[+-]?[ \\t]*(?:0[xX][0-9a-fA-F]+[uU]?|(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?[fFhHlLuU]?))';
 const simpleDeclaration = new RegExp('^[ \\t]*(?:const[ \\t]+)?' + numeric + '[ \\t]+([A-Za-z_]\\w*)' +
@@ -55,7 +54,7 @@ export function hlslUnusedLocals(segment: Segment, macros: ReadonlySet<string> =
             const previous = tokens[index - 1]?.[0] ?? '';
             if (start <= fn.body || !/^[=;,\[:]$/.test(tokens[index + 1]?.[0] ?? '') ||
                 !(identifier.test(previous) || previous === ',' || previous === '>') ||
-                !isHlslIdentifierForRename(name) || intentional.test(name)) continue;
+                !isHlslIdentifierForRename(name)) continue;
             const local = probe(name, start);
             if (local.kind !== 'variable' || local.declaration?.start !== start || local.nonValue) continue;
             const boundary = index - (tokens[index - 2]?.[0] === 'const' ? 3 : 2);
