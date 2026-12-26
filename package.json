@@ -14,38 +14,16 @@
   ],
   "main": "./out/extension.js",
   "activationEvents": [
+    "onLanguage:shaderlab",
     "onLanguage:hlsl"
   ],
   "contributes": {
     "languages": [
       {
-        "id": "shaderlab",
-        "aliases": [
-          "Unity ShaderLab"
-        ],
-        "extensions": [
-          ".shader"
-        ]
-      },
-      {
         "id": "hlsl",
-        "aliases": [
-          "HLSL"
-        ],
         "extensions": [
-          ".hlsl",
-          ".cginc",
-          ".hlslinc",
-          ".hlsli",
-          ".compute"
+          ".hlslinc"
         ]
-      }
-    ],
-    "grammars": [
-      {
-        "language": "shaderlab",
-        "scopeName": "source.shaderlab",
-        "path": "./syntaxes/shaderlab.json"
       }
     ],
     "configuration": {
