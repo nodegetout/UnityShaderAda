@@ -62,6 +62,17 @@
           "scope": "resource",
           "description": "Indent the contents of paired Unity CBUFFER macros when formatting."
         },
+        "unityShaderAda.formatting.braceStyle": {
+          "type": "string",
+          "enum": ["preserve", "allman"],
+          "enumDescriptions": [
+            "Keep opening braces on their original lines.",
+            "Move attached opening braces at the end of a line to their own line."
+          ],
+          "default": "preserve",
+          "scope": "resource",
+          "description": "Control the placement of opening braces when formatting ShaderLab and HLSL."
+        },
         "unityShaderAda.formatting.preprocessorStyle": {
           "type": "string",
           "enum": ["hierarchy", "followCode", "flushLeft", "preservePreprocessor"],

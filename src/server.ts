@@ -1023,21 +1023,38 @@ connection.languages.semanticTokens.on((request, token) => {
 async function formattingEdits(uri: string, options: FormattingOptions, selection?: Range): Promise<TextEdit[]> {
     const doc = documents.get(uri);
     if (!doc || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return [];
-    const [collapseTags, indentCbuffer, preprocessorSetting] = await connection.workspace.getConfiguration([
+    const [collapseTags, indentCbuffer, preprocessorSetting, braceStyle] = await connection.workspace.getConfiguration([
         {scopeUri: doc.uri, section: 'unityShaderAda.formatting.tagsSingleLine'},
         {scopeUri: doc.uri, section: 'unityShaderAda.formatting.indentCbuffer'},
-        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.preprocessorStyle'}
+        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.preprocessorStyle'},
+        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.braceStyle'}
     ]);
     const current = doc.getText();
     const startLine = selection?.start.line;
     const endLine = selection && selection.end.line - Number(selection.end.character === 0);
     const preprocessorStyles: readonly ShaderPreprocessorStyle[] = ['hierarchy', 'followCode', 'flushLeft', 'preservePreprocessor'];
     const preprocessorStyle = preprocessorStyles.includes(preprocessorSetting) ? preprocessorSetting : 'hierarchy';
-    const formatted = formatShader(current, {...options, shaderlab: isShaderLab(doc), startLine, endLine,
-        indentCbuffer: indentCbuffer === true, preprocessorStyle});
-    const tags = isShaderLab(doc) && collapseTags === true ? shaderTagsFormattingEdits(current) : [];
+    const shaderlab = isShaderLab(doc);
+    const formatOptions = {...options, shaderlab, startLine, endLine, indentCbuffer: indentCbuffer === true, preprocessorStyle};
+    const tags = shaderlab && collapseTags === true ? shaderTagsFormattingEdits(current) : [];
     const selected = selection ? tags.filter(edit =>
         edit.start >= doc.offsetAt(selection.start) && edit.end <= doc.offsetAt(selection.end)) : tags;
+    if (braceStyle === 'allman') {
+        const tagEdits = selected.map(edit => TextEdit.replace(sourceRange(doc, edit), edit.text));
+        const removedLines = tagEdits.reduce((count, edit) => count + edit.range.end.line - edit.range.start.line, 0);
+        const withTags = TextDocument.applyEdits(doc, tagEdits);
+        const formatted = formatShader(withTags, {...formatOptions, braceStyle,
+            endLine: endLine === undefined ? undefined : endLine - removedLines});
+        if (formatted === current) return [];
+
+        // Both transforms are confined to the selected lines, but may change their count.
+        const start = startLine === undefined ? 0 : doc.offsetAt(Position.create(startLine, 0));
+        const end = endLine === undefined ? current.length : doc.offsetAt(Position.create(endLine + 1, 0));
+        const text = formatted.slice(start, formatted.length - (current.length - end));
+        return [TextEdit.replace(sourceRange(doc, {start, end}), text)];
+    }
+
+    const formatted = formatShader(current, formatOptions);
     if (current === formatted && !selected.length) return [];
     const lines = current.split(/\r\n|\n|\r/);
     const edits: TextEdit[] = [];
