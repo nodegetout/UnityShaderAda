@@ -33,6 +33,15 @@ export interface RenderDocActionPage {
     nextOffset: number | null;
 }
 
+export interface RenderDocActionFilter {
+    readonly query: string;
+    readonly drawsOnly: boolean;
+}
+
+export interface RenderDocFilteredActionPage extends RenderDocActionPage, RenderDocActionFilter {
+    readonly matchCount: number;
+}
+
 interface PipelineStage {
     stage: ShaderStage;
     resourceId: string;
@@ -183,6 +192,48 @@ export class RenderDocActionPages {
         this.actions.push(...page.actions);
         this.offset = page.nextOffset;
         return page;
+    }
+}
+
+const filteredPageFields = ['query', 'drawsOnly', 'actions', 'total', 'matchCount', 'nextOffset'] as const;
+
+export function renderDocActionFilter(filter: RenderDocActionFilter): RenderDocActionFilter {
+    const query = string(filter.query, 'filter.query', 256, true);
+    if (typeof filter.drawsOnly !== 'boolean') return invalid('filter.drawsOnly');
+    // After control characters are excluded, Unicode White_Space matches Python's strip().
+    const trimmed = query.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+    return Object.freeze({query: trimmed, drawsOnly: filter.drawsOnly});
+}
+
+export class RenderDocFilterPages {
+    readonly filter: RenderDocActionFilter;
+    private accepted?: {pages: RenderDocActionPages; total: number; matchCount: number};
+
+    constructor(private readonly captureActionCount: number, filter: RenderDocActionFilter) {
+        integer(captureActionCount, 'capture.actionCount', 0, maximumActionCount);
+        this.filter = renderDocActionFilter(filter);
+    }
+
+    get rows(): readonly RenderDocAction[] { return this.accepted?.pages.rows ?? []; }
+    get nextOffset(): number | null { return this.accepted ? this.accepted.pages.nextOffset : 0; }
+    get total(): number | undefined { return this.accepted?.total; }
+    get matchCount(): number | undefined { return this.accepted?.matchCount; }
+
+    append(value: unknown, limit = 250): RenderDocFilteredActionPage {
+        const data = object(value, 'filtered action page');
+        if (Object.getPrototypeOf(data) !== Object.prototype ||
+            Object.keys(data).length !== filteredPageFields.length ||
+            !filteredPageFields.every(field => Object.hasOwn(data, field))) return invalid('filtered action page');
+        if (data.query !== this.filter.query || data.drawsOnly !== this.filter.drawsOnly) return invalid('page filter');
+        const total = integer(data.total, 'filtered page.total', 0, this.captureActionCount);
+        const matchCount = integer(data.matchCount, 'filtered page.matchCount', total ? 1 : 0, total);
+        if (this.accepted && (this.accepted.total !== total || this.accepted.matchCount !== matchCount))
+            return invalid('filtered page counts changed');
+
+        const pages = this.accepted?.pages ?? new RenderDocActionPages(total);
+        const page = pages.append(data, limit);
+        this.accepted ??= {pages, total, matchCount};
+        return {...page, ...this.filter, matchCount};
     }
 }
 
