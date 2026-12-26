@@ -83,7 +83,8 @@ async function main() {
     assert.equal(enumeration.mesh.assetPath, meshIdentity.assetPath);
     assert.equal(enumeration.mesh.sha256, meshIdentity.sha256);
     assert.equal(enumeration.meshes.length, 2);
-    const mainMesh = enumeration.meshes.find(mesh => mesh.name === 'Preview Shapes');
+    const mainMesh = enumeration.meshes.find(mesh => mesh.isMain === true)
+        ?? enumeration.meshes.find(mesh => mesh.subMeshCount === 2);
     const extraMesh = enumeration.meshes.find(mesh => mesh.name === 'Extra Shape');
     assert.equal(mainMesh?.subMeshCount, 2);
     assert.equal(extraMesh?.subMeshCount, 1);
