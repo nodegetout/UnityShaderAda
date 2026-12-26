@@ -1,4 +1,4 @@
-const {copyFileSync, cpSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync} = require('node:fs');
+const {copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 const {runLiveHost} = require('../unity-live-host.cjs');
@@ -10,6 +10,10 @@ async function main() {
     const extension = resolve(process.env.ADA_EXTENSION_ROOT || join(__dirname, '../..'));
     try {
         cpSync(join(__dirname, '../unity-hlsl-return-members/Assets'), join(workspace, 'Assets'), {recursive: true});
+        mkdirSync(join(workspace, 'ProjectSettings'));
+        mkdirSync(join(workspace, 'Packages'));
+        writeFileSync(join(workspace, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: 6000.7.1f1\n');
+        writeFileSync(join(workspace, 'Packages', 'manifest.json'), '{"dependencies":{}}\n');
         writeFileSync(join(workspace, 'Assets', 'RejectedReturnMembers.hlsl'), [
             '#include "ReturnPayload.hlsl"',
             'float4 Rejected() {',
