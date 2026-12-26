@@ -10,6 +10,7 @@ exports.run = async () => {
     const root = vscode.workspace.workspaceFolders[0].uri;
     const uri = vscode.Uri.joinPath(root, 'Assets', 'PreviewMesh.shader');
     const assetPath = 'Assets/Shapes.asset';
+    const importedPath = 'Assets/Single.obj';
     const materialAssetPath = 'Assets/Cyan.mat';
     const read = path => readFileSync(vscode.Uri.joinPath(root, ...path.split('/')).fsPath);
     const expectedMainId = process.env.ADA_UNITY_MESH_MAIN_LOCAL_ID;
@@ -18,6 +19,7 @@ exports.run = async () => {
     assert.match(extraId ?? '', /^-?\d+$/);
     assert.notEqual(expectedMainId, extraId);
     const originalMesh = read(assetPath);
+    const originalImported = read(importedPath);
     const originalMaterial = read(materialAssetPath);
     const originalShader = read('Assets/PreviewMesh.shader');
     const red = [255, 0, 0, 255];
@@ -53,6 +55,12 @@ exports.run = async () => {
     assert.equal(builtin.mesh.primitive, 'cube');
     assert.equal(builtin.mesh.subMeshIndex, 0);
 
+    const imported = successful(await preview({mesh: {assetPath: importedPath, subMeshIndex: 0}, camera}), red);
+    assert.equal(imported.mesh.assetPath, importedPath);
+    assert.equal(imported.mesh.sha256, sha256(originalImported));
+    assert.equal(imported.mesh.subMeshIndex, 0);
+    assert.match(String(imported.mesh.localId), /^-?[1-9]\d*$/);
+
     const extra = successful(await preview({
         mesh: {assetPath, localId: extraId, subMeshIndex: 0}, camera
     }), red);
@@ -86,7 +94,7 @@ exports.run = async () => {
     assert.equal(badSubMesh?.ok, false, JSON.stringify(badSubMesh));
     assert.equal(badSubMesh.preview, undefined);
 
-    const known = [read(assetPath), read(materialAssetPath), read('Assets/PreviewMesh.shader')];
-    assert.deepEqual(known, [originalMesh, originalMaterial, originalShader]);
+    const known = [read(assetPath), read(importedPath), read(materialAssetPath), read('Assets/PreviewMesh.shader')];
+    assert.deepEqual(known, [originalMesh, originalImported, originalMaterial, originalShader]);
     console.log('ADA_CHECK Unity mesh preview rendered a primitive, a saved mesh with two submeshes and a second subasset, camera changes, and a persisted material');
 };
