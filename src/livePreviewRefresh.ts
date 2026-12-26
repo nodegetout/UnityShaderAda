@@ -3,6 +3,7 @@ import * as path from 'node:path';
 export interface LivePreviewSource {
     shaderPath: string;
     projectRoot: string;
+    materialPath?: string;
 }
 
 export interface SavedShaderSource {
@@ -42,5 +43,7 @@ export function shouldRefreshLivePreview(preview: LivePreviewSource, saved: Save
     if (saved.projectRoot !== undefined && owner !== root) return false;
 
     if (file === shader) return true;
+    if (preview.materialPath && owner === root && file === absolute(preview.materialPath) &&
+        paths.extname(file).toLowerCase() === '.mat' && inside(root, file)) return true;
     return owner === root && includeExtensions.has(paths.extname(file).toLowerCase()) && inside(root, file);
 }

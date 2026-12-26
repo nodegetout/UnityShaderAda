@@ -1,6 +1,6 @@
 {
   "name": "com.nodegetout.unityshaderada",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "displayName": "UnityShaderAda Live Testing",
   "description": "Provides project-local Shader inspection, compilation, material queries, and pass previews to UnityShaderAda.",
   "unity": "6000.7"

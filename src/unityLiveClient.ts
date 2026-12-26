@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
 import { lstat, open, realpath, rename, unlink, writeFile } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import * as path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isPreviewPng } from './previewPng';
@@ -11,6 +11,8 @@ export interface UnityLiveRequest {
     passIndex?: number;
     keywords?: string[];
     sourceSha256?: string;
+    materialAssetPath?: string;
+    materialSha256?: string;
 }
 
 export interface UnityLiveMaterial {
@@ -35,6 +37,8 @@ export interface UnityLiveResponse {
     keywords?: string[];
     materials?: UnityLiveMaterial[];
     preview?: UnityLivePreview;
+    materialAssetPath?: string;
+    materialSha256?: string;
     diagnostics?: {file: string; line: number; message: string; severity: 'warning' | 'error'}[];
 }
 
@@ -63,6 +67,12 @@ function index(value: unknown): value is number {
 
 function assetParts(parts: string[]): boolean {
     return parts.length >= 2 && parts.every(part => part && part !== '.' && part !== '..' && !/[\\:\u0000-\u001f]/.test(part));
+}
+
+export function isUnityLiveMaterialPath(value: unknown): value is string {
+    if (typeof value !== 'string' || value.length > 1024 || !/\.mat$/i.test(value)) return false;
+    const parts = value.split('/');
+    return parts[0] === 'Assets' && assetParts(parts) && parts.every(part => !/[. ]$/.test(part));
 }
 
 function names(value: unknown): value is string[] {
@@ -94,13 +104,13 @@ async function childDirectory(root: string, ...parts: string[]): Promise<string>
     return directory;
 }
 
-async function readRegularJson(file: string): Promise<unknown> {
+async function readRegularFile(file: string, maximum: number): Promise<Buffer> {
     const entry = await lstat(file);
     if (!entry.isFile() || entry.isSymbolicLink()) throw new Error('Unsafe Unity bridge file: ' + path.basename(file));
     const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     try {
         const info = await handle.stat();
-        if (!info.isFile() || entry.ino !== info.ino || entry.dev !== info.dev || info.size > maxBytes)
+        if (!info.isFile() || entry.ino !== info.ino || entry.dev !== info.dev || info.size > maximum)
             throw new Error('Invalid Unity bridge file: ' + path.basename(file));
         const bytes = Buffer.alloc(info.size);
         let length = 0;
@@ -109,10 +119,30 @@ async function readRegularJson(file: string): Promise<unknown> {
             if (!bytesRead) break;
             length += bytesRead;
         }
-        return JSON.parse(bytes.toString('utf8', 0, length));
+        if (length !== info.size || (await handle.stat()).size !== info.size)
+            throw new Error('Unity bridge file changed while being read: ' + path.basename(file));
+        return bytes;
     } finally {
         await handle.close();
     }
+}
+
+async function readRegularJson(file: string): Promise<unknown> {
+    return JSON.parse((await readRegularFile(file, maxBytes)).toString('utf8'));
+}
+
+async function localMaterial(root: string, assetPath: string) {
+    if (!isUnityLiveMaterialPath(assetPath)) throw new Error('Invalid Unity material path.');
+    const parts = assetPath.split('/');
+    const parent = await childDirectory(root, ...parts.slice(0, -1));
+    const filename = path.join(parent, parts.at(-1)!);
+    if (!(await lstat(filename)).isFile()) throw new Error('Unsafe Unity material asset.');
+    return filename;
+}
+
+export async function unityLiveMaterialHash(root: string, assetPath: string) {
+    const file = await localMaterial(root, assetPath);
+    return createHash('sha256').update(await readRegularFile(file, 4 * maxBytes)).digest('hex');
 }
 
 async function status(directory: string): Promise<string> {
@@ -152,6 +182,11 @@ function response(data: unknown, id: string, session: string, request: UnityLive
         throw new Error('Invalid Unity bridge diagnostic list.');
     }
     if (request.operation === 'render' && data.ok && data.compiled !== true) throw new Error('Invalid Unity bridge render result.');
+    if (data.ok && request.materialAssetPath !== undefined &&
+        (data.materialAssetPath !== request.materialAssetPath || data.materialSha256 !== request.materialSha256))
+        throw new Error('Invalid Unity bridge material result. Check that the UnityShaderAda Live Testing package supports material previews.');
+    if (data.ok && request.materialAssetPath === undefined &&
+        (data.materialAssetPath || data.materialSha256)) throw new Error('Unexpected material in Unity bridge result.');
     const preview = request.operation === 'render' && data.ok ? renderPreview(data.preview) : undefined;
     return {
         ok: data.ok, error: data.error as string | undefined, assetPath: request.assetPath,
@@ -161,6 +196,8 @@ function response(data: unknown, id: string, session: string, request: UnityLive
         keywords: data.keywords as string[] | undefined,
         materials: (materials as UnityLiveMaterial[] | undefined)?.map(({name, assetPath, keywords}) =>
             ({name, assetPath, keywords})),
+        ...(data.ok && request.materialAssetPath !== undefined
+            ? {materialAssetPath: request.materialAssetPath, materialSha256: request.materialSha256} : {}),
         preview,
         diagnostics: (diagnostics as UnityLiveResponse['diagnostics'])?.map(({file, line, message, severity}) =>
             ({file, line, message, severity}))
@@ -172,9 +209,12 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
     signal?.throwIfAborted();
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('Invalid Unity bridge timeout.');
     const assets = request.assetPath.split('/');
+    const hasMaterial = request.materialAssetPath !== undefined || request.materialSha256 !== undefined;
     if (assets[0] !== 'Assets' || !assetParts(assets) || !/\.shader$/i.test(request.assetPath) ||
         !['inspect', 'compile', 'materials', 'render'].includes(request.operation) ||
         (request.operation === 'render' && (request.passIndex === undefined || request.sourceSha256 === undefined)) ||
+        (hasMaterial && (request.operation !== 'render' || !isUnityLiveMaterialPath(request.materialAssetPath) ||
+            typeof request.materialSha256 !== 'string' || !hashPattern.test(request.materialSha256))) ||
         (request.passIndex !== undefined && !index(request.passIndex)) ||
         (request.keywords !== undefined && !names(request.keywords)) ||
         (request.sourceSha256 !== undefined && !hashPattern.test(request.sourceSha256))) {
@@ -183,6 +223,7 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
     const root = await realpath(project);
     const parent = await childDirectory(root, ...assets.slice(0, -1));
     if (!(await lstat(path.join(parent, assets.at(-1)!))).isFile()) throw new Error('Unsafe shader asset.');
+    if (request.materialAssetPath) await localMaterial(root, request.materialAssetPath);
     const parts = ['Temp', 'UnityShaderAda', 'v1'];
     const directory = await childDirectory(root, ...parts);
     const incoming = await childDirectory(root, ...parts, 'requests');
@@ -197,9 +238,9 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
     const deadline = performance.now() + timeoutMs;
 
     try {
-        const {assetPath, operation, passIndex, keywords, sourceSha256} = request;
+        const {assetPath, operation, passIndex, keywords, sourceSha256, materialAssetPath, materialSha256} = request;
         await writeFile(staged, JSON.stringify({
-            protocol: 1, id, session, assetPath, operation, passIndex, keywords, sourceSha256
+            protocol: 1, id, session, assetPath, operation, passIndex, keywords, sourceSha256, materialAssetPath, materialSha256
         }), {flag: 'wx', mode: 0o600});
         await childDirectory(root, ...parts, 'requests');
         signal?.throwIfAborted();

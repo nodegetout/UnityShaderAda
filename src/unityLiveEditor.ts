@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type {LanguageClient} from 'vscode-languageclient/node';
 import {compilerDiagnostics, unityProjectForUri} from './unityDiagnostics';
-import {requestUnityLive, UnityLiveResponse} from './unityLiveClient';
+import {isUnityLiveMaterialPath, requestUnityLive, unityLiveMaterialHash, UnityLiveResponse} from './unityLiveClient';
 import {selectedVariantMacros} from './variantGroups';
 import {VariantState, variantRequests} from './variantProtocol';
 import {unityShaderPreview} from './unityShaderPreview';
@@ -17,18 +17,21 @@ interface CompileSelection {
     uri?: vscode.Uri;
     passIndex?: number;
     keywords?: string[];
+    materialAssetPath?: string;
 }
 
 interface PreviewTarget {
     shaderPath: string;
     projectRoot: string;
+    materialPath?: string;
 }
 
 interface PreviewRecipe extends PreviewTarget {
     uri: vscode.Uri;
     passIndex: number;
     passName: string;
-    keywords: string[];
+    keywords?: string[];
+    materialAssetPath?: string;
 }
 
 export async function savedHash(file: string) {
@@ -55,6 +58,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
     let previewRevision = 0;
     let pending: PreviewRecipe | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let materialWatcher: vscode.FileSystemWatcher | undefined;
+    let watchedMaterial: string | undefined;
 
     function cancelRefresh() {
         pending = undefined;
@@ -65,6 +70,7 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
     const preview = unityShaderPreview(() => {
         previewRevision++;
         recipe = undefined;
+        watchMaterial(undefined);
         cancelRefresh();
         if (rendering) active?.abort();
     });
@@ -81,7 +87,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
     }
 
     async function changed(uri: vscode.Uri) {
-        if (uri.scheme !== 'file' || !shaderSource.test(uri.fsPath)) return;
+        const isShaderSource = shaderSource.test(uri.fsPath);
+        if (uri.scheme !== 'file' || (!isShaderSource && !/\.mat$/i.test(uri.fsPath))) return;
         const displayed = recipe;
         const revision = previewRevision;
         const inFlight = rendering;
@@ -90,10 +97,11 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         const root = (displayed || inFlight) && await unityProjectForUri(uri);
         const change = {filePath: uri.fsPath, projectRoot: root};
         if (displayed && displayed === recipe && revision === previewRevision && shouldRefreshLivePreview(displayed, change)) {
-            preview.invalidate(autoRefreshEnabled(displayed) ? 'Save the changed shader source to refresh the preview.' : undefined);
+            preview.invalidate(autoRefreshEnabled(displayed) && !isShaderSource ? 'The preview material changed.' :
+                autoRefreshEnabled(displayed) ? 'Save the changed shader source to refresh the preview.' : undefined);
         }
         if (inFlight && inFlight === rendering && shouldRefreshLivePreview(inFlight, change)) clear();
-        if (!inFlight && !rendering && request === active && folder && folder === projectFolder) {
+        if (isShaderSource && !inFlight && !rendering && request === active && folder && folder === projectFolder) {
             const relative = path.relative(folder, uri.fsPath);
             if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) clear();
         }
@@ -110,12 +118,30 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
 
     async function saved(uri: vscode.Uri) {
         const next = recipe;
-        if (!next || !preview.open || !autoRefreshEnabled(next) || uri.scheme !== 'file' || !shaderSource.test(uri.fsPath)) return;
+        if (!next || !preview.open || !autoRefreshEnabled(next) || uri.scheme !== 'file' ||
+            (!shaderSource.test(uri.fsPath) && !/\.mat$/i.test(uri.fsPath))) return;
         const projectRoot = await unityProjectForUri(uri);
         if (recipe !== next || !preview.open || !shouldRefreshLivePreview(next, {filePath: uri.fsPath, projectRoot})) return;
         cancelRefresh();
         pending = next;
         timer = setTimeout(() => { timer = undefined; refreshIfReady(); }, 200);
+    }
+
+    function watchMaterial(filename: string | undefined) {
+        if (filename === watchedMaterial) return;
+        materialWatcher?.dispose();
+        materialWatcher = undefined;
+        watchedMaterial = filename;
+        if (!filename) return;
+        const pattern = new vscode.RelativePattern(vscode.Uri.file(path.dirname(filename)), path.basename(filename));
+        const watcher = materialWatcher = vscode.workspace.createFileSystemWatcher(pattern);
+        const update = (uri: vscode.Uri) => {
+            if (watcher !== materialWatcher) return;
+            void changed(uri).then(() => watcher === materialWatcher && saved(uri)).catch(reportEventError);
+        };
+        watcher.onDidChange(update);
+        watcher.onDidCreate(update);
+        watcher.onDidDelete(update);
     }
 
     function reportFailure(message: string, refresh?: PreviewRecipe) {
@@ -126,7 +152,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         }
     }
 
-    async function requestPass(action: 'compile' | 'render', options: CompileSelection = {}, refresh?: PreviewRecipe) {
+    async function requestPass(action: 'compile' | 'render', options: CompileSelection = {}, refresh?: PreviewRecipe,
+        useMaterialSelection = false) {
         const verb = action === 'render' ? 'preview' : 'compile';
         const editor = vscode.window.activeTextEditor;
         const uri = options.uri ?? editor?.document.uri;
@@ -140,7 +167,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         const operation = new AbortController();
         active = operation;
         const signal = operation.signal;
-        const title = action === 'render' ? 'Preview Shader Pass in Unity' : 'Compile Shader Pass in Unity';
+        const title = useMaterialSelection ? 'Preview Shader Pass with Unity Material'
+            : action === 'render' ? 'Preview Shader Pass in Unity' : 'Compile Shader Pass in Unity';
         const requestOptions = {signal, timeoutMs: 60000};
         try {
             const {project, root, assetPath, doc} = await liveShader(uri);
@@ -150,13 +178,40 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
             const version = doc.version;
             const sha = await savedHash(uri.fsPath);
             const position = editor?.document === doc ? editor.selection.active : undefined;
+            let materialAssetPath = action === 'render' ? refresh?.materialAssetPath ?? options.materialAssetPath : undefined;
+            let materialSha256: string | undefined;
+            let materialPath: string | undefined;
             const checked = async (result: UnityLiveResponse) => {
                 signal.throwIfAborted();
                 if (doc.isDirty || doc.version !== version || sha !== await savedHash(uri.fsPath) ||
                     (result.sourceSha256 && result.sourceSha256 !== sha))
                     throw new Error('The shader source changed before Unity returned its result.');
+                if (materialAssetPath && materialSha256 !== await unityLiveMaterialHash(root, materialAssetPath))
+                    throw new Error('The Material changed before Unity returned its result.');
                 signal.throwIfAborted();
             };
+            if (useMaterialSelection && materialAssetPath === undefined) {
+                const selected = await requestUnityLive(root, {operation: 'materials', assetPath, sourceSha256: sha}, requestOptions);
+                await checked(selected);
+                if (!selected.ok) throw new Error(selected.error || 'Unity could not read the selected Materials.');
+                const candidates = new Map((selected.materials ?? []).filter(item => isUnityLiveMaterialPath(item.assetPath))
+                    .map(item => [item.assetPath, {label: item.name || path.basename(item.assetPath), description: item.assetPath}]));
+                if (!candidates.size) throw new Error('Select a saved Material under Assets that uses this Shader, or an object using that Material.');
+                const choices = [...candidates.values()];
+                materialAssetPath = (choices.length === 1 ? choices[0] : await vscode.window.showQuickPick(choices,
+                    {placeHolder: 'Choose a Material from the Unity selection'}))?.description;
+                if (!materialAssetPath) return;
+            }
+            if (materialAssetPath !== undefined) {
+                try {
+                    materialSha256 = await unityLiveMaterialHash(root, materialAssetPath);
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('The saved Material is unavailable.');
+                    throw error;
+                }
+                materialPath = path.join(project, ...materialAssetPath.split('/'));
+                if (rendering) rendering.materialPath = materialPath;
+            }
             const report = async (result: UnityLiveResponse) => {
                 const entries = result.diagnostics ?? [];
                 const grouped = await compilerDiagnostics(entries, root, source, true);
@@ -172,7 +227,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
             const send = async (passIndex?: number, keywords?: string[]) => {
                 const result = await requestUnityLive(root, {
                     operation: passIndex === undefined ? 'inspect' : action,
-                    assetPath, sourceSha256: sha, passIndex, keywords
+                    assetPath, sourceSha256: sha, passIndex, keywords,
+                    ...(passIndex === undefined ? {} : {materialAssetPath, materialSha256})
                 }, requestOptions);
                 await checked(result);
                 return result;
@@ -209,7 +265,7 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
 
             let keywords = options.keywords;
             const passName = selected.name.toUpperCase();
-            if (keywords === undefined && position && passName &&
+            if (!materialAssetPath && keywords === undefined && position && passName &&
                 passes.filter(pass => pass.name.toUpperCase() === passName).length === 1) {
                 const variant = await client.sendRequest<VariantState>(variantRequests.state, {
                     uri: uri.toString(), position
@@ -228,10 +284,12 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
                 if (!result.preview) void vscode.window.showInformationMessage(message);
                 else if (!refresh || (preview.open && recipe === refresh)) {
                     const next = {uri, shaderPath: uri.fsPath, projectRoot: project, passIndex: selected.index,
-                        passName: selected.name, keywords: result.keywords ?? keywords ?? []};
+                        passName: selected.name, keywords: materialAssetPath ? keywords : result.keywords ?? keywords ?? [],
+                        materialPath, materialAssetPath};
                     recipe = refresh ? Object.assign(refresh, next) : next;
+                    watchMaterial(materialPath);
                     previewRevision++;
-                    preview.show(assetPath, selected.label, result.preview, result.keywords, !refresh);
+                    preview.show(assetPath, selected.label, result.preview, result.keywords, !refresh, materialAssetPath);
                 }
             } else {
                 reportFailure(result.error || `Unity could not ${verb} the selected pass.`, refresh);
@@ -254,13 +312,15 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
     }
 
     const reportEventError = (error: unknown) => output.appendLine(error instanceof Error ? error.message : String(error));
-    context.subscriptions.push({dispose() { cancelRefresh(); clear(); }}, diagnostics, output, preview,
+    context.subscriptions.push({dispose() { watchMaterial(undefined); cancelRefresh(); clear(); }}, diagnostics, output, preview,
         vscode.workspace.onDidChangeTextDocument(event => {
             if (event.contentChanges.length) void changed(event.document.uri).catch(reportEventError);
         }),
         vscode.workspace.onDidSaveTextDocument(doc => { void saved(doc.uri).catch(reportEventError); }),
         vscode.commands.registerCommand('unityShaderAda.compileShaderPass', (options?: CompileSelection) => requestPass('compile', options)),
-        vscode.commands.registerCommand('unityShaderAda.previewShaderPass', (options?: CompileSelection) => requestPass('render', options))
+        vscode.commands.registerCommand('unityShaderAda.previewShaderPass', (options?: CompileSelection) => requestPass('render', options)),
+        vscode.commands.registerCommand('unityShaderAda.previewShaderPassWithMaterial',
+            (options?: CompileSelection) => requestPass('render', options, undefined, true))
     );
     return clear;
 }

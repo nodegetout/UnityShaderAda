@@ -246,6 +246,10 @@
       {
         "command": "unityShaderAda.previewShaderPass",
         "title": "UnityShaderAda: Preview Shader Pass in Unity"
+      },
+      {
+        "command": "unityShaderAda.previewShaderPassWithMaterial",
+        "title": "UnityShaderAda: Preview Shader Pass with Unity Material"
       }
     ],
     "snippets": [

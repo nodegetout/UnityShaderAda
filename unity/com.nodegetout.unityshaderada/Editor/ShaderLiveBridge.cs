@@ -48,6 +48,8 @@ namespace Nodegetout.UnityShaderAda
             public int passIndex;
             public string[] keywords;
             public string sourceSha256;
+            public string materialAssetPath;
+            public string materialSha256;
         }
 
         [Serializable]
@@ -66,6 +68,8 @@ namespace Nodegetout.UnityShaderAda
             public Diagnostic[] diagnostics;
             public SelectedMaterial[] materials;
             public Preview preview;
+            public string materialAssetPath;
+            public string materialSha256;
         }
 
         [Serializable]
@@ -190,9 +194,9 @@ namespace Nodegetout.UnityShaderAda
 
         private static void Execute(Request request, Response response)
         {
-            if (!Validate(request, out var source))
+            if (!Validate(request, out var source, out var materialSource))
             {
-                response.error = "Invalid operation, pass, keywords, SHA-256, or project-local .shader path.";
+                response.error = "Invalid operation, pass, keywords, SHA-256, or project-local Shader or Material path.";
                 return;
             }
 
@@ -217,7 +221,37 @@ namespace Nodegetout.UnityShaderAda
                 return;
             }
             response.diagnostics = Messages(shader, request.assetPath);
-            var material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            Material savedMaterial = null;
+            if (materialSource != null)
+            {
+                if (!MatchesSource(materialSource, request.materialSha256))
+                {
+                    response.error = "The saved Material changed after the request was created.";
+                    return;
+                }
+                savedMaterial = AssetDatabase.LoadAssetAtPath<Material>(request.materialAssetPath);
+                if (savedMaterial != null && EditorUtility.IsDirty(savedMaterial))
+                {
+                    response.error = "Save the Material in Unity before previewing it.";
+                    return;
+                }
+                AssetDatabase.ImportAsset(request.materialAssetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                savedMaterial = AssetDatabase.LoadAssetAtPath<Material>(request.materialAssetPath);
+                if (savedMaterial == null || savedMaterial.shader != shader)
+                {
+                    response.error = "The saved Material does not use the requested Shader.";
+                    return;
+                }
+                if (EditorUtility.IsDirty(savedMaterial) || !MatchesSource(materialSource, request.materialSha256))
+                {
+                    response.error = "The Material changed while Unity was importing it.";
+                    return;
+                }
+                response.materialAssetPath = request.materialAssetPath;
+                response.materialSha256 = request.materialSha256;
+            }
+            var material = savedMaterial == null ? new Material(shader) : new Material(savedMaterial);
+            material.hideFlags = HideFlags.HideAndDontSave;
             try
             {
                 var passes = new List<Pass>();
@@ -236,6 +270,9 @@ namespace Nodegetout.UnityShaderAda
                     return;
                 }
 
+                if (savedMaterial != null && request.keywords != null)
+                    foreach (var keyword in material.enabledKeywords)
+                        material.DisableKeyword(keyword);
                 foreach (var name in request.keywords ?? Array.Empty<string>())
                 {
                     var keyword = shader.keywordSpace.FindKeyword(name);
@@ -256,24 +293,30 @@ namespace Nodegetout.UnityShaderAda
                     return;
                 }
                 if (request.operation == "render")
-                    response.preview = RenderPreview(material, request.passIndex);
+                {
+                    var input = savedMaterial != null && material.HasProperty("_MainTex")
+                        ? material.GetTexture("_MainTex") : null;
+                    response.preview = RenderPreview(material, request.passIndex, input ?? Texture2D.whiteTexture);
+                }
                 response.ok = true;
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(material);
-                if (!IsSafePath(source) || response.sourceSha256 != Hash(source))
+                var shaderCurrent = MatchesSource(source, response.sourceSha256);
+                if (!shaderCurrent || (savedMaterial != null &&
+                    (EditorUtility.IsDirty(savedMaterial) || !MatchesSource(materialSource, request.materialSha256))))
                 {
                     response.ok = false;
                     response.compiled = false;
-                    response.error = "The Shader source changed during the request.";
+                    response.error = shaderCurrent ? "The Material changed during the request." : "The Shader source changed during the request.";
                     response.diagnostics = null;
                     response.preview = null;
                 }
             }
         }
 
-        private static Preview RenderPreview(Material material, int passIndex)
+        private static Preview RenderPreview(Material material, int passIndex, Texture input)
         {
             const int size = 128;
             const int maxPngBytes = 128 * 1024;
@@ -293,7 +336,7 @@ namespace Nodegetout.UnityShaderAda
                 RenderTexture.active = target;
                 GL.sRGBWrite = QualitySettings.activeColorSpace == ColorSpace.Linear;
                 GL.Clear(false, true, Color.clear);
-                Graphics.Blit(Texture2D.whiteTexture, target, material, passIndex);
+                Graphics.Blit(input, target, material, passIndex);
 
                 RenderTexture.active = target;
                 pixels = new Texture2D(size, size, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
@@ -405,21 +448,39 @@ namespace Nodegetout.UnityShaderAda
             return true;
         }
 
-        private static bool Validate(Request request, out string source)
+        private static bool IsProjectAssetPath(string asset, string extension)
+        {
+            if (!IsPublicAssetPath(asset) || !asset.StartsWith("Assets/", StringComparison.Ordinal) ||
+                !asset.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+                return false;
+            foreach (var character in asset)
+                if (character < 32)
+                    return false;
+            foreach (var part in asset.Split('/'))
+                if (part.EndsWith(".") || part.EndsWith(" "))
+                    return false;
+            return true;
+        }
+
+        private static bool Validate(Request request, out string source, out string materialSource)
         {
             source = null;
+            materialSource = null;
             var asset = request.assetPath;
             if ((request.operation != "inspect" && request.operation != "compile" &&
                  request.operation != "materials" && request.operation != "render") ||
-                request.passIndex < 0 || request.passIndex >= MaxPasses ||
-                asset == null || asset.Length > 1024 || !asset.StartsWith("Assets/", StringComparison.Ordinal) ||
-                !asset.EndsWith(".shader", StringComparison.OrdinalIgnoreCase) ||
-                asset.IndexOfAny(new[] { '\\', ':', '\0', '\r', '\n' }) >= 0)
+                request.passIndex < 0 || request.passIndex >= MaxPasses || !IsProjectAssetPath(asset, ".shader"))
                 return false;
 
-            foreach (var part in asset.Split('/'))
-                if (part == "" || part == "." || part == ".." || part.EndsWith(".") || part.EndsWith(" "))
+            if (request.materialAssetPath != null || request.materialSha256 != null)
+            {
+                if (request.operation != "render" || !IsProjectAssetPath(request.materialAssetPath, ".mat") ||
+                    !HashPattern.IsMatch(request.materialSha256 ?? ""))
                     return false;
+                materialSource = Path.Combine(Project, request.materialAssetPath);
+                if (!IsSafePath(materialSource) || !File.Exists(materialSource))
+                    return false;
+            }
 
             var hash = request.sourceSha256 ?? "";
             if ((request.operation == "compile" || request.operation == "render" || hash.Length > 0) && !HashPattern.IsMatch(hash))
@@ -500,6 +561,16 @@ namespace Nodegetout.UnityShaderAda
         {
             using (var digest = SHA256.Create())
                 return BitConverter.ToString(digest.ComputeHash(ReadBounded(file, SourceBytes))).Replace("-", "").ToLowerInvariant();
+        }
+
+        private static bool MatchesSource(string file, string expected)
+        {
+            try
+            {
+                return IsSafePath(file) && expected == Hash(file);
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         private static void Publish(string path, object data)
