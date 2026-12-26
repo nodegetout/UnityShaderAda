@@ -71,6 +71,10 @@
       {
         "command": "unityShaderAda.compileShaderPass",
         "title": "UnityShaderAda: Compile Shader Pass in Unity"
+      },
+      {
+        "command": "unityShaderAda.previewShaderPass",
+        "title": "UnityShaderAda: Preview Shader Pass in Unity"
       }
     ],
     "snippets": [
