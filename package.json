@@ -2,7 +2,7 @@
   "name": "unity-shader-ada",
   "displayName": "UnityShaderAda",
   "description": "Unity project-aware ShaderLab and HLSL navigation",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "publisher": "nodegetout",
   "license": "MIT",
   "repository": "https://github.com/nodegetout/UnityShaderAda",
@@ -55,6 +55,12 @@
           "default": false,
           "scope": "resource",
           "description": "Collapse complete ShaderLab Tags blocks to a single line when formatting."
+        },
+        "unityShaderAda.formatting.indentCbuffer": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "description": "Indent the contents of paired Unity CBUFFER macros when formatting."
         },
         "unityShaderAda.renderDoc.pythonExecutable": {
           "type": "string",
