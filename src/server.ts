@@ -5,14 +5,15 @@ import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
     Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity,
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification,
-    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat
+    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat,
+    SemanticTokensBuilder, SemanticTokenTypes, SemanticTokenModifiers
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
 import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
 import { csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName } from './csharpShaderNames';
 import { activeHlslCall, hlslSignatures } from './hlslSignatures';
-import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, HlslBuiltinReference } from './hlslBuiltinReference';
+import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
@@ -41,7 +42,7 @@ import { readEditorVersion } from './editor';
 import { unityVersionMacro } from './unityVersionMacro';
 import { completeInclude } from './includeCompletion';
 import { resolveInclude } from './includes';
-import { regions, visibleSegments, functionOffset, withoutComments, Segment } from './shader';
+import { regions, shaderProgramScopes, visibleSegments, functionOffset, withoutComments, Segment } from './shader';
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
@@ -61,6 +62,13 @@ const includes = /^\s*#\s*include(?:_with_pragmas)?\s*["<]([^">\r\n]+)[">]/gm;
 
 let workspaceRoots: string[] = [];
 let supportsWatchers = false;
+const semanticKinds = {
+    intrinsic: SemanticTokenTypes.function,
+    semantic: SemanticTokenTypes.enumMember,
+    unityGlobal: SemanticTokenTypes.variable,
+    unityMacro: SemanticTokenTypes.macro
+};
+const semanticLegend = {tokenTypes: Object.values(semanticKinds), tokenModifiers: [SemanticTokenModifiers.defaultLibrary]};
 connection.onInitialize(params => {
     supportsWatchers = params.capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
     const folders = params.workspaceFolders?.map(folder => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
@@ -73,6 +81,7 @@ connection.onInitialize(params => {
             documentFormattingProvider: true, documentRangeFormattingProvider: true,
             signatureHelpProvider: {triggerCharacters: ['(', ','], retriggerCharacters: [',']},
             completionProvider: { triggerCharacters: ['"', '/', '\\'] }, hoverProvider: true,
+            semanticTokensProvider: {legend: semanticLegend, full: true},
             diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
         }
     };
@@ -820,16 +829,47 @@ connection.onFoldingRanges(request => {
         startLine: doc.positionAt(block.start).line, endLine: doc.positionAt(block.end).line
     })).filter(range => range.endLine > range.startLine);
 });
+connection.languages.semanticTokens.on((request, token) => {
+    const builder = new SemanticTokensBuilder();
+    const doc = documents.get(request.textDocument.uri);
+    if (!doc || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return builder.build();
+    const source = doc.getText();
+    const programs = isShaderLab(doc) ? shaderProgramScopes(source).map(scope => scope.segments) : [[{text: source, offset: 0}]];
+    for (const segments of programs) {
+        if (token.isCancellationRequested) break;
+        const active = segments[0];
+        const end = active.offset + active.text.length;
+        const macros = macroDeclarations(segments);
+        const declared = new Set(macros);
+        for (const symbol of visibleSourceSymbols(segments, end)) declared.add(symbol.name);
+        const checkedIntrinsics = new Set<string>();
+        const spans = hlslSemanticSpans(source.slice(active.offset, end), declared);
+        for (const span of spans) {
+            if (token.isCancellationRequested) break;
+            if (span.kind === 'intrinsic' && !checkedIntrinsics.has(span.builtinName)) {
+                checkedIntrinsics.add(span.builtinName);
+                if (hlslSignatures(segments, span.builtinName).length) declared.add(span.builtinName);
+            }
+            if (span.kind !== 'semantic' && declared.has(span.builtinName)) continue;
+            const offset = active.offset + span.start;
+            if (span.kind === 'unityGlobal' && findLocalBinding(active, offset, macros)) continue;
+            const position = doc.positionAt(offset);
+            builder.push(position.line, position.character, span.end - span.start, semanticLegend.tokenTypes.indexOf(semanticKinds[span.kind]), 1);
+        }
+    }
+    return builder.build();
+});
+
 async function formattingEdits(uri: string, options: FormattingOptions, selection?: Range): Promise<TextEdit[]> {
     const doc = documents.get(uri);
     if (!doc || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return [];
+    const collapseTags = isShaderLab(doc) && await connection.workspace.getConfiguration({
+        scopeUri: doc.uri, section: 'unityShaderAda.formatting.tagsSingleLine'
+    });
     const current = doc.getText();
     const startLine = selection?.start.line;
     const endLine = selection && selection.end.line - Number(selection.end.character === 0);
     const formatted = formatShader(current, {...options, shaderlab: isShaderLab(doc), startLine, endLine});
-    const collapseTags = isShaderLab(doc) && await connection.workspace.getConfiguration({
-        scopeUri: doc.uri, section: 'unityShaderAda.formatting.tagsSingleLine'
-    });
     const tags = collapseTags === true ? shaderTagsFormattingEdits(current) : [];
     const selected = selection ? tags.filter(edit =>
         edit.start >= doc.offsetAt(selection.start) && edit.end <= doc.offsetAt(selection.end)) : tags;
@@ -1079,8 +1119,8 @@ connection.languages.diagnostics.on(async (request, token) => {
                 });
             }
         }
-        const programs = isShaderLab(doc) ? regions(source).filter(block => block.name === 'HLSLPROGRAM')
-            .map(block => visibleSegments(source, block.start, true)) : isCompute(doc) ? [[{text: source, offset: 0}]] : [];
+        const programs = isShaderLab(doc) ? shaderProgramScopes(source).filter(scope => scope.block.name === 'HLSLPROGRAM')
+            .map(scope => scope.segments) : isCompute(doc) ? [[{text: source, offset: 0}]] : [];
         for (const segments of programs) {
             if (token.isCancellationRequested) break;
             for (const issue of hlslArgumentIssues(segments)) {
