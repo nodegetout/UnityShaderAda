@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.27.0 Unity 文档与常量缓冲区格式化
+
+悬停可查看常用 Unity 全局变量和宏，以及当前程序包含的 Built-in、URP 或 SRP Core 函数的文档。同名项目函数优先显示自己的源码。
+
+启用 `unityShaderAda.formatting.indentCbuffer` 后，格式化会缩进已配对的 `CBUFFER_START` 和 `CBUFFER_END` 内部。该选项默认关闭。[常量缓冲区 Unity 实测](tests/unity-cbuffer-format/README.md)
+
 ### 0.26.0 Compute Kernel 上下文
 
 在 `.compute` 文件中运行 **UnityShaderAda: Select Compute Kernel**，可以按对应的 `#pragma kernel` 宏查看分支、补全和定义。变体选择按 Kernel 保存。切换到 **All kernels** 时，编辑器保留由 Kernel 宏决定的候选分支。

@@ -214,3 +214,12 @@
 | Compute Kernel 上下文 | 隔离 VS Code 验证两组 Kernel 的布尔宏、数值宏、F12、独立变体选择和组合计数。Unity 6.7.1f1 和 2022.3.62f3 Metal 均逐个 Dispatch 两个 Kernel。关闭 `FEATURE_ON` 时读回 1 和 2，开启后读回 11 和 12。 |
 
 [Compute Kernel 实机验证](../tests/unity-compute-variants/README.md)
+
+## 0.27.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| Unity 与 URP 快速文档 | 扩充 30 个 Unity、Built-in、URP 和 SRP Core 符号。隔离 VS Code 验证悬停范围、官方文档链接、当前程序 include 的适用范围和同名自定义函数的优先级。 |
+| CBUFFER 缩进 | VS Code 验证选项默认关闭和启用后只缩进缓冲区内部，单元测试覆盖嵌入式程序、选区与无效边界。Unity 6.7.1f1 编译 VS Code 保存的版本，并以材质的 `_Tint` 渲染出品红色像素。 |
+
+[CBUFFER 实机验收](../tests/unity-cbuffer-format/README.md)
