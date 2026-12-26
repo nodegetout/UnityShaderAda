@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.48.0 HLSL 内联局部变量
+
+在数值局部变量的声明或读取处，使用 VS Code 的 **Refactor → Inline local** 可将稳定、无副作用的初始化表达式替换到各读取点。替换保留声明的类型转换和运算优先级。变量被写入、传给 `out` 或 `inout`、依赖可能改变，或受未解析的宏影响时，编辑器会隐藏该操作。
+
+[VS Code 与 Unity 验证](tests/unity-hlsl-inline-local/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.47.0 HLSL 分量访问检查
 
 VS Code 会标记越界、命名规则混用、超过四个分量以及重复写入的 swizzle。合法的重复读取仍可用于复制分量。共享 include 按所选 Pass 和关键字重新检查。

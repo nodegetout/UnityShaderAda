@@ -405,3 +405,14 @@
 检查按可确定的接收器类型和宏状态发出诊断。任意表达式的完整类型推导、其他图形后端和 Windows 原生 RenderDoc 调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-swizzles/README.md) · [Microsoft HLSL 分量运算](https://learn.microsoft.com/windows/win32/direct3dhlsl/dx-graphics-hlsl-per-component-math)
+
+## 0.48.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 内联局部变量 | 隔离 VS Code 在嵌入的 Shader 程序、共享 include 和 Compute 源文件中提供内联操作。宿主验证从声明和使用处发起重构、替换同一作用域内的所有读取，以及其他作用域同名变量的隔离。替换保留数值类型转换，`uint lane = 1.75` 内联后仍匹配 `Choose(uint)`。 |
+| Unity 实机 | 原始夹具与 VS Code 保存的重构版本均在 Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 Metal 上编译运行。Shader 中心像素均为 `[0, 255, 0, 255]`，Compute 读回均为 `1.0`。 |
+
+覆盖单声明的数值局部变量、稳定的局部依赖和可验证的只读使用。任意函数调用初始化、全局依赖、提取变量、修改函数签名和 Windows 原生 RenderDoc 调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-inline-local/README.md) · [Rider HLSL 重构](https://www.jetbrains.com/help/rider/Unreal_Engine__HLSL_Shaders.html)
