@@ -66,10 +66,19 @@ exports.run = async () => {
         ['input + 0.5', '&& (input + 0.5) > 1.0'],
         ['target.xy', 'WriteOutput(target.xy)'],
         ['target.yx', 'target.yx = float2(1, 0)'],
-        ['0.5 + 0.5', 'ChangeInput(input) + (0.5 + 0.5)'],
+        ['0.5f + 0.5f', 'ChangeInput(input) + (0.5f + 0.5f)'],
+        ['input + 2.0f', 'return input + 2.0f;'],
     ]) {
         const results = await actions(controls, expression, anchor);
         assert.ok(!results.some(item => item.kind?.value === kind && item.edit), 'Unsafe extraction: ' + anchor);
+    }
+
+    for (const expression of ['input + 3.0f', 'input * 2']) {
+        const available = await actions(controls, expression);
+        const positive = available.find(action => action.title === title('extractedValue'));
+        assert.ok(positive?.edit, 'Expected a typed extraction: ' + expression);
+        const edits = positive.edit.entries().flatMap(([, changes]) => changes);
+        assert.ok(edits.some(edit => edit.newText.includes('const float extractedValue = ' + expression + ';')));
     }
 
     await vscode.window.showTextDocument(embedded);
