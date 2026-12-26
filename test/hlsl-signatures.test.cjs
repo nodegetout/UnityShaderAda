@@ -1,6 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {activeHlslCall, hlslSignatures} = require('../out/hlslSignatures');
+const {visibleSegments} = require('../out/shader');
 
 test('recognizes HLSL overloads, nested calls and precise argument spans', () => {
     const declaration = `HLSLPROGRAM
@@ -20,4 +21,38 @@ test('recognizes HLSL overloads, nested calls and precise argument spans', () =>
         ['sample(value, // sample(', undefined],
         ['if (test > x', undefined],
     ]) assert.deepEqual(activeHlslCall(expression,expression.length),expected);
+});
+
+test('maps source documentation to the selected definition and preserves argument spans', () => {
+    const source = [
+        'Shader "Fixture" { SubShader { Pass { HLSLPROGRAM',
+        '/// Select the data.',
+        '/// @param values All values.',
+        '/// @param count Active count.',
+        '/// @return Selected value.',
+        '[inline]',
+        'float readValue(in float values[4], int count) { return values[count]; }',
+        'ENDHLSL } } }'
+    ].join('\r\n');
+    const definition = source.indexOf('readValue');
+    const segments = visibleSegments(source, definition, true).map(segment => ({...segment, originalText: source}));
+    const [signature] = hlslSignatures(segments, 'readValue', definition);
+    assert.deepEqual(signature.documentation, {
+        summary: 'Select the data.', returns: 'Selected value.', parameters: ['All values.', 'Active count.']
+    });
+    assert.deepEqual(signature.parameters.map(([start, end]) => signature.label.slice(start, end)),
+        ['in float values[4]', 'int count']);
+    assert.equal(hlslSignatures(segments, 'readValue', definition + 1).length, 0);
+});
+
+test('keeps documentation for matching prototypes and withholds conflicting descriptions', () => {
+    const plain = 'float choose(float input) { return input; }';
+    const prototype = '/// @param input Candidate value.\nfloat choose(float input);';
+    const conflicting = '/// An unrelated description.\n' + plain;
+    const segment = text => ({text, offset: 0, originalText: text});
+    const [documented] = hlslSignatures([segment(plain), segment(prototype)], 'choose');
+    assert.deepEqual(documented.documentation.parameters, ['Candidate value.']);
+    const [ambiguous] = hlslSignatures([segment(plain), segment(prototype), segment(conflicting), segment(prototype)], 'choose');
+    assert.equal(ambiguous.label, documented.label);
+    assert.equal(ambiguous.documentation, undefined);
 });
