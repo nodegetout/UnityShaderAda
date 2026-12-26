@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 
@@ -18,7 +19,8 @@ public static class PragmaIncludeVersionProbe
 
             bool valid = shader.keywordSpace.FindKeyword("FEATURE_ON").isValid;
             Debug.Log("UNITY_PRAGMA_PROBE_SHADER case=" + probe + " version=" + Application.unityVersion +
-                " api=" + SystemInfo.graphicsDeviceType + " localKeywordValid=" + valid);
+                " api=" + SystemInfo.graphicsDeviceType + " localKeywordValid=" + valid +
+                " cachingShaderPreprocessor=" + CachingPreprocessor());
 
             var material = new Material(shader);
             var previous = RenderTexture.active;
@@ -26,7 +28,7 @@ public static class PragmaIncludeVersionProbe
             var pixel = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
             try
             {
-                string[] expectedPasses = probe == "ordinary-only" ? new[] { "B" } :
+                string[] expectedPasses = IsSinglePass(probe) ? new[] { "B" } :
                     probe == "reversed" ? new[] { "B", "A" } : new[] { "A", "B" };
                 foreach (bool on in new[] { false, true })
                 {
@@ -86,6 +88,26 @@ public static class PragmaIncludeVersionProbe
         {
             Debug.LogException(exception);
             EditorApplication.Exit(1);
+        }
+    }
+
+    private static bool IsSinglePass(string probe)
+    {
+        return probe == "ordinary-only" || probe == "nested-ordinary" || probe == "nested-mixed";
+    }
+
+    private static string CachingPreprocessor()
+    {
+        try
+        {
+            var setting = typeof(EditorSettings).GetProperty(
+                "cachingShaderPreprocessor", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            return setting?.GetValue(null) is bool enabled ? (enabled ? "true" : "false") : "unavailable";
+        }
+        catch (Exception exception)
+        {
+            Debug.Log("UNITY_PRAGMA_PROBE_SETTING_ERROR " + exception.GetType().Name);
+            return "unavailable";
         }
     }
 }

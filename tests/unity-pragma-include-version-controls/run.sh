@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 || $# -gt 3 || ! -x "$1" || ! "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+[abfp][0-9]+$ ]]; then
-    echo "Usage: $0 /path/to/Unity VERSION [mixed|ordinary-only|different-file|reversed]" >&2
+    echo "Usage: $0 /path/to/Unity VERSION [mixed|ordinary-only|different-file|reversed|nested-ordinary|nested-mixed]" >&2
     exit 2
 fi
 
@@ -10,10 +10,10 @@ editor="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 version="$2"
 fixture="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 shared="$fixture/../unity-pragma-include/Assets/Shared.hlsl"
-cases=(mixed ordinary-only different-file reversed)
+cases=(mixed ordinary-only different-file reversed nested-ordinary nested-mixed)
 if [[ $# -eq 3 ]]; then
     case "$3" in
-        mixed|ordinary-only|different-file|reversed) cases=("$3") ;;
+        mixed|ordinary-only|different-file|reversed|nested-ordinary|nested-mixed) cases=("$3") ;;
         *) printf 'Unknown probe: %s\n' "$3" >&2; exit 2 ;;
     esac
 fi
@@ -56,6 +56,14 @@ for probe in "${cases[@]}"; do
                 emit_pass A include_with_pragmas Shared.hlsl
                 emit_pass B include OrdinaryCopy.hlsl
                 ;;
+            nested-ordinary)
+                printf '#include "Shared.hlsl"\n' > "$project/Assets/Wrapper.hlsl"
+                emit_pass B include Wrapper.hlsl
+                ;;
+            nested-mixed)
+                printf '#include_with_pragmas "Shared.hlsl"\n' > "$project/Assets/Wrapper.hlsl"
+                emit_pass B include Wrapper.hlsl
+                ;;
             reversed)
                 emit_pass B include Shared.hlsl
                 emit_pass A include_with_pragmas Shared.hlsl
@@ -66,8 +74,11 @@ for probe in "${cases[@]}"; do
 
     log="$project/Editor.log"
     printf 'Case: %s\nLog: %s\n' "$probe" "$log"
-    if "$editor" -batchmode -projectPath "$project" \
-        -executeMethod PragmaIncludeVersionProbe.Run -logFile "$log" &&
+    editor_args=(-batchmode -projectPath "$project" -executeMethod PragmaIncludeVersionProbe.Run -logFile "$log")
+    if [[ "${UNITY_PRAGMA_NO_UPM:-}" == 1 ]]; then
+        editor_args+=(-noUpm -quit)
+    fi
+    if "$editor" "${editor_args[@]}" &&
         grep -Fxq "UNITY_PRAGMA_PROBE_PASS $version $probe" "$log"; then
         grep '^UNITY_PRAGMA_PROBE_' "$log"
     else
