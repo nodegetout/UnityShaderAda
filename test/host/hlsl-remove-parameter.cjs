@@ -63,9 +63,9 @@ exports.run = async () => {
     const root = vscode.workspace.workspaceFolders[0].uri;
     const open = name => vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, 'Assets', name));
     await vscode.extensions.getExtension('nodegetout.unity-shader-ada').activate();
-    const [shader, compute, prototype, definition, controls, controlShader] = await Promise.all([
+    const [shader, compute, prototype, definition, controls, singleShader] = await Promise.all([
         'RemoveParameter.shader', 'RemoveParameter.compute', 'ParameterPrototype.hlsl', 'ParameterDefinition.hlsl',
-        'ParameterControls.hlsl', 'ParameterControls.shader',
+        'ParameterControls.hlsl', 'SingleParameter.shader',
     ].map(open));
     const originals = new Map([shader, prototype, definition, compute].map(doc => [doc, doc.getText()]));
     const computeBytes = readFileSync(compute.uri.fsPath);
@@ -107,10 +107,10 @@ exports.run = async () => {
         assert.ok(!rejected.some(action => action.title === title && action.edit), 'Unsafe removal offered at ' + anchor);
     }
 
-    const originalSingle = controlShader.getText();
-    const single = await remove(controlShader, 'float Single(float spare)', 'spare');
+    const originalSingle = singleShader.getText();
+    const single = await remove(singleShader, 'float Single(float spare)', 'spare');
     await apply(single, 'Single');
-    assert.equal(controlShader.getText(), originalSingle.replace('Single(float spare)', 'Single()').replace('Single(1.0f)', 'Single()'));
+    assert.equal(singleShader.getText(), originalSingle.replace('Single(float spare)', 'Single()').replace('Single(1.0f)', 'Single()'));
     assert.equal(controls.isDirty, false);
     console.log('ADA_CHECK unused-parameter removal from prototype, definition and argument, default omission, only parameter and safety refusals');
 };
