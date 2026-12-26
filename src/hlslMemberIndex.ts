@@ -1,6 +1,7 @@
 import {bindHlslMember, HlslMemberSource} from './hlslMemberBindings';
 import {scanHlslDirectives} from './hlslFunctionBindings';
-import {hlslMemberAccess, hlslMemberSites, hlslStructs, HlslStruct, HlslStructField} from './hlslMembers';
+import {hlslMemberAccess, hlslMemberSites, hlslMethodAt, hlslStructs, HlslStruct, HlslStructField} from './hlslMembers';
+import {hlslImplicitAccess, hlslImplicitSites} from './hlslMethodFields';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
 import type {ShaderPassContext} from './passContexts';
 import {withoutComments, type Segment} from './shader';
@@ -64,7 +65,12 @@ export function hlslFieldSelection(segment: Segment, offset: number): HlslFieldS
     const access = hlslMemberAccess(segment, offset);
     if (access && access.end > access.start) return {name, start: access.start, end: access.end};
     if (!segment.text.includes('struct')) return;
-    const field = hlslStructs(segment).flatMap(struct => struct.fields)
+    const structs = hlslStructs(segment);
+    const method = hlslMethodAt(segment, offset, structs);
+    const implicit = method && hlslImplicitAccess(method, offset);
+    if (method && implicit && !implicit.shadowed && method.owner.fields.some(field => field.name === name))
+        return {name, start: implicit.start, end: implicit.end};
+    const field = structs.flatMap(struct => struct.fields)
         .find(field => field.start <= offset && offset <= field.end);
     return field && {name: field.name, start: field.start, end: field.end};
 }
@@ -91,6 +97,16 @@ export async function indexHlslField(selection: HlslFieldSelection, file: string
     const unsafe = new Set<string>();
     const conflicts = new Set<string>();
     let incompleteSite = false;
+
+    function record(source: SourceSnapshot, start: number, end: number, target?: string, builtin = false, unresolved = false) {
+        const id = key(source.file, start);
+        const site = sites.get(id) ?? {occurrence: {source, declaration: false, start, end},
+            targets: new Set<string>(), builtin: false, unresolved: false};
+        if (target) site.targets.add(target);
+        site.builtin ||= builtin;
+        site.unresolved ||= unresolved;
+        sites.set(id, site);
+    }
 
     function parse(source: SourceSnapshot, range: Segment) {
         const id = key(source.file, range.offset);
@@ -180,11 +196,20 @@ export async function indexHlslField(selection: HlslFieldSelection, file: string
 
         for (const {field: {source, field, owner}, segment} of fields) {
             const id = key(source.file, field.start);
-            if (incomplete || unsafeMacro || owner.hasMethods || typeCounts.get(owner.type) !== 1 ||
-                unsupportedTypes.has(owner.type) || inheritedTypes.has(owner.type) ||
-                segment.uncertain?.some(span => span.start <= field.start && field.start < span.end)) unsafe.add(id);
-            if (newName && (owner.fields.some(candidate => candidate.name === newName) || macros.has(newName)))
+            const uncertain = (offset: number) => segment.uncertain?.some(span => span.start <= offset && offset < span.end);
+            const ambiguousOwner = typeCounts.get(owner.type) !== 1 || unsupportedTypes.has(owner.type) ||
+                inheritedTypes.has(owner.type) || owner.fields.filter(candidate => candidate.name === field.name).length !== 1;
+            const implicit = hlslImplicitSites(segment, owner, field.name, macros, newName);
+            if (incomplete || unsafeMacro || owner.unparsedMembers || ambiguousOwner || uncertain(field.start) || implicit.unsafe)
+                unsafe.add(id);
+            if (newName && (owner.fields.some(candidate => candidate.name === newName) ||
+                owner.methods?.some(method => method.name === newName) || macros.has(newName) || implicit.conflict))
                 conflicts.add(id);
+            for (const site of implicit.sites) {
+                const unresolved = incomplete || unsafeMacro || ambiguousOwner || site.unresolved ||
+                    Boolean(uncertain(field.start) || uncertain(site.start));
+                record(source, site.start, site.end, unresolved ? undefined : id, false, unresolved);
+            }
         }
 
         for (const {unit, segment} of scope) {
@@ -193,18 +218,13 @@ export async function indexHlslField(selection: HlslFieldSelection, file: string
                 const binding = site.access && bindHlslMember(program, segment.uri, sources, site.access, macros, true);
                 const field = binding?.fields.find(field => field.name === selection.name);
                 const definite = !incomplete && binding && !unsupportedTypes.has(binding.type) && (field || binding.uri === '');
-                const id = key(unit.source.file, site.start);
-                const result = sites.get(id) ?? {occurrence: {source: unit.source, declaration: false, start: site.start, end: site.end},
-                    targets: new Set<string>(), builtin: false, unresolved: false};
-                if (field && binding) result.targets.add(key(binding.uri, field.start));
-                if (binding?.uri === '') result.builtin = true;
+                record(unit.source, site.start, site.end, field && binding ? key(binding.uri, field.start) : undefined,
+                    binding?.uri === '', !definite);
                 if (!definite) {
-                    result.unresolved = true;
                     for (const id of ids) unsafe.add(id);
                     // A missing include can hide the selected type from this program.
                     incompleteSite ||= incomplete;
                 }
-                sites.set(id, result);
             }
             if (newName && ids.length) for (const site of unit.futureSites) {
                 const binding = site.access && bindHlslMember(program, segment.uri, sources, site.access, macros);

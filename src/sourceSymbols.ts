@@ -272,6 +272,17 @@ export interface LocalBinding {
 
 interface IdentifierRange { start: number; end: number }
 
+/** Probe a parsed function for declarations and identifier roles at exact source offsets. */
+export function hlslLocalProbe(segment: Segment) {
+    const tokens = tokenize(segment);
+    const closing = closingTokens(tokens);
+    return (name: string, offset: number) => {
+        const probe: LocalProbe = {name};
+        readSymbols(segment, offset, new Map(), new Map(), false, probe, tokens, closing);
+        return probe;
+    };
+}
+
 function localBinding(segment: Segment, offset: number, macroNames: ReadonlySet<string>) {
     const tokens = tokenize(segment);
     const closing = closingTokens(tokens);

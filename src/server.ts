@@ -13,7 +13,8 @@ import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapsh
 import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
 import { csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName } from './csharpShaderNames';
 import { activeHlslCall, cleanHlsl, hlslSignatures, hlslTokens, HlslSignatureSegment } from './hlslSignatures';
-import { hlslMemberAccess, HlslMemberAccess } from './hlslMembers';
+import { hlslMemberAccess, hlslMethodAt, HlslMemberAccess } from './hlslMembers';
+import { hlslImplicitAccess } from './hlslMethodFields';
 import { bindHlslMember, HlslMemberSource } from './hlslMemberBindings';
 import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
@@ -444,7 +445,12 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
     if (view?.inactive.some(range => offset >= range.start && offset < range.end)) return;
     const segments = view?.segments ?? visibleSegments(source, offset, isShader);
     if (!segments.length) return;
-    const member = hlslMemberAccess(segments[0], offset);
+    const explicit = hlslMemberAccess(segments[0], offset);
+    const method = !explicit && hlslMethodAt(segments[0], offset);
+    const implicit = method && hlslImplicitAccess(method, offset);
+    const member = explicit ?? (method && implicit && !implicit.shadowed &&
+        method.owner.fields.some(field => field.name === implicit.name) ?
+        {receiver: 'this', receiverOffset: offset, ...implicit} : undefined);
     if (member && member.start < member.end) {
         if (inCommentOrString(source.slice(segments[0].offset, offset))) return;
         const binding = await hlslMemberBinding(doc, segments, evaluated, member, token);
@@ -573,7 +579,8 @@ async function localShaderBinding(doc: TextDocument, offset: number, token: Canc
     const segments = visibleSegments(source, offset, isShaderLab(doc));
     const first = segments[0];
     if (!first) return;
-    const segment = {offset: first.offset, text: source.slice(first.offset, first.offset + first.text.length)};
+    const program = {offset: first.offset, text: source.slice(first.offset, first.offset + first.text.length)};
+    const segment = hlslMethodAt(program, offset)?.segment ?? program;
     if (!findLocalBinding(segment, offset)) return;
     const env = await environment(doc);
     const reads = new Map<string, string | undefined>([[file, source]]);
@@ -1253,6 +1260,18 @@ connection.onCompletion(async (request, token) => {
         }
     }
     const {items, useLanguageKeywords} = programCompletion(source, embedded, offset, variant);
+    const method = active && hlslMethodAt(active, offset);
+    const locals = method ? visibleSourceSymbols([method.segment], offset).filter(symbol => symbol.value) : [];
+    const merged = new Map(items.map(item => [item.name, item]));
+    for (const local of locals) if (merged.get(local.name)?.kind !== 'macro') merged.set(local.name, local);
+    const implicit = useLanguageKeywords && method && hlslImplicitAccess(method, offset);
+    const fields = implicit && await hlslMemberBinding(doc, embedded, evaluated,
+        {receiver: 'this', receiverOffset: offset, ...implicit}, token);
+    const fieldItems = fields && implicit ? fields.fields.filter(field => field.name.startsWith(implicit.prefix) &&
+        !locals.some(local => local.name === field.name)).map(field => ({label: field.name,
+            kind: CompletionItemKind.Field, detail: field.type,
+            textEdit: TextEdit.replace(sourceRange(doc, implicit), field.name)})) : [];
+    for (const {label} of fieldItems) merged.delete(label);
     const kinds = {
         variable: CompletionItemKind.Variable,
         parameter: CompletionItemKind.Variable,
@@ -1261,11 +1280,11 @@ connection.onCompletion(async (request, token) => {
         macro: CompletionItemKind.Constant,
         keyword: CompletionItemKind.Keyword
     };
-    const completions = items.map(({name, kind, detail}) => ({label: name, kind: kinds[kind], detail}));
+    const completions = [...fieldItems, ...[...merged.values()].map(({name, kind, detail}) => ({label: name, kind: kinds[kind], detail}))];
     if (!useLanguageKeywords) return completions;
     const words = isShaderLab(doc) ? shaderKeywords(source, offset)
         : ['float', 'float2', 'float3', 'float4', 'half', 'SV_POSITION', 'SV_Target'];
-    const known = new Set(items.map(item => item.name));
+    const known = new Set(completions.map(item => item.label));
     const builtinOptions = active
         ? hlslBuiltinCompletions(source.slice(active.offset, active.offset + active.text.length), offset - active.offset) : [];
     const definedMacros = builtinOptions[0]?.kind === 'intrinsic' ? macroDeclarations(embedded) : undefined;

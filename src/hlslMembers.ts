@@ -19,13 +19,22 @@ export interface HlslStructField {
     end: number;
 }
 
+export interface HlslStructMethod {
+    name: string;
+    start: number;
+    body: number;
+    end: number;
+    static: boolean;
+}
+
 export interface HlslStruct {
     type: string;
     start: number;
     end: number;
     fields: HlslStructField[];
-    /** Potential methods may access fields without a receiver. */
     hasMethods?: true;
+    methods?: HlslStructMethod[];
+    unparsedMembers?: true;
 }
 
 export interface HlslMemberSite {
@@ -256,31 +265,46 @@ function parseFieldStatement(tokens: Tokens, pairs: ReadonlyMap<number, number>,
 }
 
 function fieldsIn(tokens: Tokens, pairs: ReadonlyMap<number, number>, from: number,
-    end: number, segmentOffset: number): Pick<HlslStruct, 'fields' | 'hasMethods'> {
+    end: number, segmentOffset: number): Pick<HlslStruct, 'fields' | 'hasMethods' | 'methods' | 'unparsedMembers'> {
     const fields: HlslStructField[] = [];
+    const methods: HlslStructMethod[] = [];
     let hasMethods = false;
+    let unparsedMembers = false;
     let start = from;
-    let method = false;
+    let parameters: number | undefined;
     for (let index = from; index < end; index++) {
         const token = tokens[index][0];
         if (token === ';') {
-            for (const field of parseFieldStatement(tokens, pairs, segmentOffset, start, index)) fields.push(field);
+            const declarations = parseFieldStatement(tokens, pairs, segmentOffset, start, index);
+            fields.push(...declarations);
+            if (start < index && (!declarations.length || tokens.slice(start, index).some(item => item[0] === 'static')))
+                unparsedMembers = true;
             start = index + 1;
-            method = false;
+            parameters = undefined;
         } else if (pairs.has(index)) {
             const close = pairs.get(index)!;
             if (token === '(') {
-                method = true;
+                parameters ??= index;
                 hasMethods = true;
             }
-            index = close;
-            if (token === '{' && method) {
+            if (token === '{') {
+                const name = parameters === undefined ? undefined : tokens[parameters - 1];
+                const prefix = name && tokens.slice(start, parameters! - 1).map(item => item[0]);
+                const tail = parameters === undefined ? [] : tokens.slice(pairs.get(parameters)! + 1, index).map(item => item[0]);
+                if (name && identifier.test(name[0]) && prefix?.length && prefix.every(word => identifier.test(word)) &&
+                    (!tail.length || (tail.length === 2 && tail[0] === ':' && identifier.test(tail[1])))) {
+                    methods.push({name: name[0], start: segmentOffset + tokens[start].index,
+                        body: segmentOffset + tokens[index].index, end: segmentOffset + tokens[close].index + 1,
+                        static: prefix.includes('static')});
+                } else unparsedMembers = true;
                 start = close + 1;
-                method = false;
+                parameters = undefined;
             }
+            index = close;
         }
     }
-    return {fields, ...(hasMethods ? {hasMethods: true} : {})};
+    return {fields, ...(hasMethods ? {hasMethods: true} : {}), ...(methods.length ? {methods} : {}),
+        ...(unparsedMembers ? {unparsedMembers: true} : {})};
 }
 
 /** Index complete top-level struct definitions. The caller resolves scope and ambiguity. */
@@ -308,4 +332,14 @@ export function hlslStructs(segment: Segment, type?: string): HlslStruct[] {
         }
     }
     return result;
+}
+
+export function hlslMethodAt(segment: Segment, offset: number, structs?: readonly HlslStruct[]) {
+    if (!structs && !segment.text.includes('struct')) return;
+    for (const owner of structs ?? hlslStructs(segment)) {
+        if (offset < owner.start || offset >= owner.end) continue;
+        const method = owner.methods?.find(method => method.start <= offset && offset < method.end);
+        if (method) return {owner, method, segment: {offset: method.start,
+            text: segment.text.slice(method.start - segment.offset, method.end - segment.offset)}};
+    }
 }

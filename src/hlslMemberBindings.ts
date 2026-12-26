@@ -1,5 +1,5 @@
 import {hlslCallArityMatches, hlslExactCallTypes, scanHlslFunctionBindings} from './hlslFunctionBindings';
-import {hlslStructs, HlslMemberAccess, HlslStruct} from './hlslMembers';
+import {hlslMethodAt, hlslStructs, HlslMemberAccess, HlslStruct} from './hlslMembers';
 import {Segment} from './shader';
 import {SourceSymbol, visibleSourceSymbols} from './sourceSymbols';
 
@@ -122,6 +122,9 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
     };
     const visible = (scope: readonly Segment[], name: string, offset: number) =>
         visibleSourceSymbols(scope, offset).find(symbol => symbol.name === name);
+    const active = sources.find(source => source.uri === uri && source.offset === program[0]?.offset);
+    const method = active && hlslMethodAt(active, access.receiverOffset, active.structs);
+    const methodLocal = (name: string, offset: number) => method && visible([method.segment], name, offset);
     function declaredValue(symbol: SourceSymbol | undefined, source: HlslMemberSource | undefined) {
         if (!symbol?.value || symbol.value.ambiguous || !source || isUncertain(source, symbol.value.declarationStart)) return;
         return symbol;
@@ -131,6 +134,8 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
         .map(source => ({source, symbol: visible([source], name, source.offset + source.text.length + 1)}))
         .filter(({symbol}) => symbol?.value);
     function valueAt(name: string, offset: number) {
+        const scoped = methodLocal(name, offset);
+        if (scoped?.value) return declaredValue(scoped, active);
         const local = visible(program, name, offset);
         if (local) return declaredValue(local,
             sources.find(source => source.uri === uri && source.offset === local.value?.segmentOffset));
@@ -140,13 +145,24 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
     }
 
     let receiverType: string | undefined;
+    const owner = method && active && !method.method.static && access.receiverOffset > method.method.body &&
+        !isUncertain(active, method.method.start) && !isUncertain(active, access.receiverOffset) ? method.owner : undefined;
     if (access.receiverCall) {
-        if (visible(program, access.receiver, access.receiverOffset)?.value || includedValues(access.receiver).length) return;
-        const active = sources.find(source => source.uri === uri && source.offset === program[0]?.offset);
+        if (methodLocal(access.receiver, access.receiverOffset)?.value || visible(program, access.receiver, access.receiverOffset)?.value ||
+            includedValues(access.receiver).length) return;
         if (active) receiverType = callReceiverType(active, sources, access, isUncertain, valueAt, macros);
+    } else if (access.receiver === 'this') {
+        if (!access.receiverIndices) receiverType = owner?.type;
     } else {
-        const receiver = valueAt(access.receiver, access.receiverOffset);
-        if (receiver?.value?.arrayRank === (access.receiverIndices ?? 0)) receiverType = receiver?.detail;
+        const rank = access.receiverIndices ?? 0;
+        const ownerFields = owner?.fields.filter(field => field.name === access.receiver) ?? [];
+        if (ownerFields.length && !methodLocal(access.receiver, access.receiverOffset)?.value) {
+            const [field] = ownerFields;
+            if (active && ownerFields.length === 1 && !isUncertain(active, field.start)) receiverType = fieldElementType(field.type, rank);
+        } else {
+            const receiver = valueAt(access.receiver, access.receiverOffset);
+            if (receiver?.value?.arrayRank === rank) receiverType = receiver?.detail;
+        }
     }
     if (!receiverType) return;
 
