@@ -7,9 +7,23 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'unityshaderada-vscode-'));
 const project = path.join(temp, 'project');
 const env = {...process.env};
 const version = env.ADA_UNITY_VERSION;
-const pkg = env.ADA_URP_VERSION;
-const symbol = pkg ? 'TransformObjectToHClip' : 'UnityObjectToClipPos';
-const specifier = pkg ? 'Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl' : 'UnityCG.cginc';
+const builtin = {
+    symbol: 'UnityObjectToClipPos', call: 'UnityObjectToClipPos(p.xyz)',
+    include: 'UnityCG.cginc', definition: 'UnityShaderUtilities.cginc'
+};
+const urp = {
+    package: 'universal', version: env.ADA_URP_VERSION,
+    symbol: 'TransformObjectToHClip', call: 'TransformObjectToHClip(p.xyz)',
+    include: 'Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl',
+    definition: 'SpaceTransforms.hlsl'
+};
+const hdrp = {
+    package: 'high-definition', version: env.ADA_HDRP_VERSION,
+    symbol: 'GetObjectAbsolutePositionWS', call: 'float4(GetObjectAbsolutePositionWS(), 1.0)',
+    include: 'Packages/com.unity.render-pipelines.high-definition/Runtime/ShaderLibrary/ShaderVariables.hlsl',
+    definition: 'ShaderVariablesFunctions.hlsl'
+};
+const pipeline = [hdrp, urp].find(item => item.version) || builtin;
 const root = path.resolve(__dirname, '../..');
 function write(name, content) {
     const file = path.join(project, name);
@@ -27,21 +41,21 @@ try {
     if (env.ADA_SURFACE_TEST) write('Assets/Legacy.shader', 'Shader "Legacy" { SubShader {\nCGPROGRAM\n#pragma surface surf Standard\nENDCG\n} }');
     write('Assets/Example.shader', [
         'Shader "Example" { SubShader { Pass { HLSLPROGRAM', '#pragma vertex vert',
-        '#include "Math.hlsl"', ...(version ? ['#include "' + specifier + '"'] : []),
+        '#include "Math.hlsl"', ...(version ? ['#include "' + pipeline.include + '"'] : []),
         'float4 vert(float4 p : POSITION) : SV_POSITION {',
-        ...(version ? ['p = ' + symbol + '(p.xyz);'] : []),
+        ...(version ? ['p = ' + pipeline.call + ';'] : []),
         'return ApplyTransform(p);', '}', 'ENDHLSL } } }'
     ].join('\n'));
     if (version) {
         write('ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: ' + version);
-        env.ADA_LIBRARY_SYMBOL = symbol;
-        env.ADA_LIBRARY_FILE = pkg ? 'SpaceTransforms.hlsl' : 'UnityShaderUtilities.cginc';
+        env.ADA_LIBRARY_SYMBOL = pipeline.symbol;
+        env.ADA_LIBRARY_FILE = pipeline.definition;
         env.ADA_EDITOR_ROOT ||= '/Applications/Unity/Hub/Editor/' + version + '/';
     }
-    if (pkg) {
+    if (pipeline.version) {
         const dependencies = {};
-        for (const id of ['core','universal'])
-            dependencies['com.unity.render-pipelines.' + id] = {source:'builtin', version:pkg};
+        for (const id of ['core', pipeline.package])
+            dependencies['com.unity.render-pipelines.' + id] = {source:'builtin', version:pipeline.version};
         write('Packages/packages-lock.json', JSON.stringify({dependencies}));
     }
     delete env.ELECTRON_RUN_AS_NODE;
