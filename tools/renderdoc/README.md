@@ -30,6 +30,7 @@ Send one UTF-8 JSON object per line, using `id` (a nonempty string of up to 128 
 | `actions` | Optional `offset` and `limit`. Defaults are 0 and 100, with a limit of 250. | Flat pre-order `actions` with `eventId`, `actionId`, `parentEventId`, `depth`, `name`, `flags`, `indexCount`, `instanceCount`; plus `total` and nullable `nextOffset`. |
 | `inspect` | `eventId` from an action in the open capture | `eventId`, `pipeline` (API, topology and bound shader stage IDs and entry points), `textures` (used shader textures and bound color/depth outputs), `truncated`. |
 | `texture` | `eventId`, bound `resourceId`, optional zero-based `mip` and `slice`. | `eventId`, `resourceId`, actual `mip` and `slice`, `width`, `height`, `outputAttachment`, and `pngBase64`. |
+| `pixel` | Bound `eventId` and `resourceId`, zero-based `mip`, `slice`, `x`, `y`, optional `sample` (default 0). | The echoed selection, `sampleCount`, native mip `width` and `height`, `format`, numeric `kind`, and one to four `values`. |
 | `vertices` | `eventId`, optional zero-based `instance`, `view`, and `offset` (default 0), and `limit` (default 100, max 128). | `eventId`, `instance`, `view`, `stage: "vs-out"`, `indexed`, `offset`, `total`, nullable `nextOffset`, and `rows`. |
 | `debug` | `eventId`, `stage`, `selection`, and optional `maxSteps` (default 128, max 512). | `eventId`, `stage`, `steps`, `inputs`, `complete`, `truncated`, `sourceMapping`, and optional `reason`. |
 | `close` | None | Closes the capture and replay controller. |
@@ -41,7 +42,11 @@ The texture request replays the specified event and checks the requested resourc
 
 Vertex output replays the selected event and uses `GetPostVSData` for the requested draw instance and broadcast view. Each row contains the zero-based mesh `element`, the raw post-VS `index` (null for non-indexed output), the resulting post-VS buffer `vertex` after applying `baseVertex`, and the clip-space `position` as XYZW. The position is the reflected float32x4 system position stored at the beginning of each vertex. A missing or unsupported position, primitive restart marker, invalid buffer range, or non-finite position returns a capability error. This operation leaves the capture file intact. [RenderDoc v1.43 mesh decoding example](https://contextqmd.com/libraries/renderdoc/versions/1.43/pages/docs/python_api/examples/renderdoc/decode_mesh) · [RenderDoc v1.43 replay API](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/renderdoc_replay.h)
 
+Pixel sampling calls `ReplayController.PickPixel` for one bound color texel at a time. Coordinates are relative to the selected mip and use a top-left origin. Multisampled textures read the chosen sample individually. The supported formats are regular 2D typed color layouts with 1–4 components, including array slices and cubemap faces. The result reads the matching RenderDoc `PixelValue` union member as `float`, `uint`, or `sint`. Normalized and sRGB formats use the interpreted values from replay. Non-finite floats are represented by `"NaN"`, `"Infinity"`, or `"-Infinity"`. Packed, compressed, typeless, depth/stencil, and volume formats return capability errors. [RenderDoc v1.43 PickPixel specification](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/renderdoc_replay.h) · [Subresource and PixelValue declarations](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/data_types.h)
+
 ## Verification
+
+Pixel sampling mock tests check event bindings, coordinates and selected samples, typed components, and replay failures. Native Windows pixel sampling remains unverified.
 
 ```sh
 python -B -m unittest discover -s tests/renderdoc-replay
