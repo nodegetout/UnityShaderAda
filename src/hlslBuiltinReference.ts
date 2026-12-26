@@ -36,7 +36,7 @@ const intrinsics: Record<string, Intrinsic> = {
     step: ['Returns 1 for each component where x meets or exceeds the edge, and 0 otherwise.', ['T', 'T edge', 'T x']],
     frac: ['Keeps the nonnegative fractional part of each component, below 1.', ['T', 'T x']],
     pow: ['Raises each base component to its corresponding exponent.', ['T', 'T base', 'T exponent']],
-    dot: ['Sums the componentwise products of two vectors.', ['scalar', 'vector x', 'vector y']],
+    dot: ['Computes the dot product by summing the componentwise products of two vectors.', ['scalar', 'vector x', 'vector y']],
     cross: ['Computes the perpendicular cross product of two three-component vectors.', ['float3', 'float3 x', 'float3 y']],
     normalize: ['Scales a vector to unit length. A zero-length vector has an undefined result.', ['vector', 'vector x']],
     length: ['Returns a vector’s Euclidean length.', ['float', 'vector x']],

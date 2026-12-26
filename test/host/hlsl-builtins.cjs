@@ -33,6 +33,14 @@ exports.run = async () => {
     const dot = await signature(good, 'float2(3.0, 4.0)');
     assert.match(dot.signatures[dot.activeSignature].label, /\bdot\(/);
     assert.equal(dot.activeParameter, 1);
+    const complete = (doc, caret) => vscode.commands.executeCommand('vscode.executeCompletionItemProvider', doc.uri, caret, undefined, 50);
+    const label = item => typeof item.label === 'string' ? item.label : item.label.label;
+    const semantics = await complete(good, where(good, 'SV_Target', 6));
+    const target = semantics.items.find(item => label(item) === 'SV_Target0');
+    assert.ok(target, 'A render-target index should be offered in a semantic slot');
+    assert.equal(good.getText(target.range?.replacing ?? target.range), 'SV_Target');
+    const existingCall = await complete(good, where(good, 'lerp(', 3));
+    assert.equal(existingCall.items.find(item => label(item) === 'lerp')?.insertText, 'lerp');
 
     const {doc: bad} = await open('BuiltinBad');
     const intrinsicWarning = doc => vscode.languages.getDiagnostics(doc.uri).filter(diagnostic =>
@@ -58,11 +66,8 @@ exports.run = async () => {
     const {doc, editor} = await open('BuiltinFixed');
     const prefix = 'ler;';
     const caret = where(doc, prefix, prefix.length - 1);
-    const completion = await vscode.commands.executeCommand(
-        'vscode.executeCompletionItemProvider', doc.uri, caret, undefined, 50);
-    const snippet = completion.items.find(item =>
-        (typeof item.label === 'string' ? item.label : item.label.label) === 'lerp' &&
-        item.insertText instanceof vscode.SnippetString);
+    const completion = await complete(doc, caret);
+    const snippet = completion.items.find(item => label(item) === 'lerp' && item.insertText instanceof vscode.SnippetString);
     assert.ok(snippet, 'lerp should expose a snippet completion');
     const replace = snippet.range?.replacing ?? snippet.range;
     assert.equal(doc.getText(replace), 'ler');

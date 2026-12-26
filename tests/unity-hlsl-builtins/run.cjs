@@ -3,7 +3,8 @@ const {cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} = re
 const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 
-const extension = resolve(__dirname, '../..');
+const repository = resolve(__dirname, '../..');
+const extension = process.env.ADA_EXTENSION_ROOT || repository;
 const code = process.env.VSCODE_EXECUTABLE ||
     (process.platform === 'darwin' ? '/Applications/Visual Studio Code.app/Contents/MacOS/Code' : 'code');
 const unity = process.argv[2] && resolve(process.argv[2]);
@@ -33,7 +34,7 @@ try {
         '--disable-updates',
         '--disable-workspace-trust',
         '--extensionDevelopmentPath=' + extension,
-        '--extensionTestsPath=' + join(extension, 'test/host/hlsl-builtins.cjs'),
+        '--extensionTestsPath=' + join(repository, 'test/host/hlsl-builtins.cjs'),
         project
     ], 120000);
     if (unity) {

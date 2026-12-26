@@ -6,7 +6,7 @@ Shader "Hidden/UnityShaderAda/BuiltinShadow"
         {
             Name "IntrinsicSmoke"
             Cull Off
-            CGPROGRAM
+            HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
 
@@ -23,7 +23,7 @@ Shader "Hidden/UnityShaderAda/BuiltinShadow"
                 float scale = dot(float2(1.0, 2.0), float2(3.0, 4.0));
                 return float4(value, scale, 0.0, 1.0);
             }
-            ENDCG
+            ENDHLSL
         }
     }
 }
