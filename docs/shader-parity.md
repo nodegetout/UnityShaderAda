@@ -335,3 +335,13 @@
 本机的 Unity 2019.4.41f2 Editor 为 Intel 架构，启动时被 arm64 macOS 拒绝，该版本仍待实机编译。
 
 [VS Code 与 Unity 编译复现](../tests/unity-hlsl-return-members/README.md)
+
+## 0.41.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 结构体内联方法字段 | 隔离 VS Code 验证隐式字段补全、悬停、跳转和跨两个 Pass 的引用。参数和块级局部变量的同名用法跳转到各自的声明，字段重命名更新共八处，包含声明及绑定到它的访问。Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 分别编译原始 Shader 和 VS Code 保存的改名版本，两个 Pass 均通过。单元测试覆盖条件方法、同名全局变量、`for` 作用域、嵌套字段和名称捕获。 |
+
+覆盖解析得到的内联实例方法。结构体外定义的方法、继承成员与宏生成的成员仍待验收。
+
+[VS Code 与 Unity 编译复现](../tests/unity-hlsl-method-fields/README.md) · [HLSL 成员访问规范](https://hlsl-tc57.github.io/tc57/spec/8-Expr.html)

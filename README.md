@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.41.0 HLSL 结构体方法内的字段
+
+在结构体的内联实例方法里直接使用字段名时，VS Code 支持补全、悬停、F12、查找引用和重命名。参数和块级局部变量优先绑定到自己的声明。字段改名会更新共享 include 中的隐式引用及各 Pass 中的显式引用。遇到条件编译造成的绑定歧义，或新名称会改变方法内其他名称的绑定时，扩展会拒绝该次重命名。
+
+[VS Code 与 Unity 编译验证](tests/unity-hlsl-method-fields/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.40.0 HLSL 函数返回值成员
 
 对于 `BuildPayload(1.0).inner.tint` 一类访问，VS Code 可以补全字段、显示类型、跳转到定义并查找引用。字段重命名覆盖能够在所有引用它的 Pass 中唯一绑定的访问，包括在共享 include 中声明的结构体。重载使用实参类型区分。当实参类型无法确定时，只有所有可能匹配的重载都返回同一类型，才提供字段结果。
