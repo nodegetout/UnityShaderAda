@@ -34,7 +34,7 @@ export function regions(source: string): Region[] {
             program = { name: word, start, end: source.length, program: true,
                 shared: word.endsWith('INCLUDE'), parent: stack.at(-1) };
             result.push(program);
-        } else if (/^(Shader|SubShader|Properties|Pass|Tags)$/.test(word)) {
+        } else if (/^(Shader|SubShader|Properties|Pass|Tags|Stencil)$/.test(word)) {
             pending = { name: word, start, end: source.length, parent: stack.at(-1) };
         } else if (word === '{') {
             const region = pending ?? { name: '', start, end: source.length, parent: stack.at(-1) };
