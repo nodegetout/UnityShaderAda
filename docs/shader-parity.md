@@ -281,3 +281,11 @@
 | HLSL 结构体直接字段 | 隔离 VS Code 验证变量和参数的字段补全、完整字段替换、跨 include 的 F12 和悬停，同时覆盖共享代码块、局部变量遮蔽、Pass 隔离和变体切换。Unity 2022.3.62f3 与 6.7.1f1 编译 A、B 两个 Pass。链式表达式、数组元素、成员引用和重命名继续待验收。 |
 
 [VS Code 结构体字段联测](../tests/hlsl-member-host/run.cjs) · [Unity 编译验证](../tests/unity-hlsl-member/run.cjs)
+
+## 0.35.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 嵌套字段和数组元素 | 隔离 VS Code 验证链式字段、数组元素和结构体内数组字段的补全、悬停与跨 include 跳转。单元测试覆盖多维数组的精确下标数量、歧义接收器及未决中间字段。Unity 2022.3.62f3、6.7.1f1 与 7.0.0b2 编译 A、B 两个 Pass。函数返回值的成员、成员引用和重命名待验收。 |
+
+[VS Code 结构体字段联测](../tests/hlsl-member-host/run.cjs) · [三个 Unity 版本的编译验证](../tests/unity-hlsl-member/README.md)

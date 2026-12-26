@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.35.0 HLSL 嵌套字段和数组元素
+
+结构体字段补全、悬停与 F12 支持 `container.inner.position`、`elements[i].position` 和 `container.entries[i].texCoord`。只有接收器类型明确且数组已填写相应维数的下标时，才显示字段建议。
+
+[对标和验收记录](docs/shader-parity.md)
+
 ### 0.34.0 HLSL 结构体字段补全与跳转
 
 对用户定义的 HLSL `struct`，在变量或参数后键入点号可补全其直接字段。字段定义可位于当前 Pass、共享代码块或已解析的 include。悬停显示声明，F12 跳转到字段。建议随接收器的词法作用域、当前 Pass 和选中的变体更新。
