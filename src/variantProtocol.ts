@@ -1,7 +1,7 @@
 import type { Position, Range } from 'vscode-languageserver-types';
 import type { FilteredVariantGroup } from './variantGroups';
 import type { VariantCombinationCount } from './variantCombinations';
-import type { GraphicsApi, ShaderStage, VariantEnvironment } from './variantEnvironment';
+import type { GraphicsApi, PlatformClass, ShaderStage, VariantEnvironment } from './variantEnvironment';
 
 export const variantRequests = {
     passes: 'unityShaderAda/passContexts',
@@ -43,4 +43,5 @@ export interface VariantState {
 export interface VariantTargetSelection {
     graphicsApi?: GraphicsApi | null;
     stage?: ShaderStage | null;
+    platformClass?: PlatformClass | null;
 }

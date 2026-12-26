@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
 import { PassOption, ShaderLocation, VariantState, VariantTargetSelection, variantRequests } from './variantProtocol';
-import { graphicsApis } from './variantEnvironment';
+import { graphicsApis, platformClasses, shaderStages } from './variantEnvironment';
 import type { VariantCombinationCount } from './variantCombinations';
 import { selectUnityMaterialCommand, selectUnityMaterialVariant } from './unityMaterialVariant';
 
@@ -11,6 +11,7 @@ const selectVariantCommand = 'unityShaderAda.selectVariant';
 const selectTargetCommand = 'unityShaderAda.selectVariantTarget';
 const showCombinationsCommand = 'unityShaderAda.showVariantCombinations';
 const apiLabels = {d3d11: 'Direct3D 11', glcore: 'OpenGL Core', gles3: 'OpenGL ES 3', metal: 'Metal', vulkan: 'Vulkan'};
+const platformLabels = {desktop: 'Desktop', mobile: 'Mobile'};
 const stageLabels = {
     vertex: 'Vertex', fragment: 'Fragment', compute: 'Compute',
     geometry: 'Geometry', hull: 'Hull', domain: 'Domain',
@@ -87,6 +88,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 const selected = state.groups.map(group =>
                     state.selections[group.id] ?? (group.allowsNone ? '' : group.keywords[0])).filter(Boolean);
                 const target = [state.target?.graphicsApi && apiLabels[state.target.graphicsApi],
+                    state.target?.platformClass && platformLabels[state.target.platformClass],
                     state.target?.stage && stageLabels[state.target.stage]].filter(Boolean);
                 const label = state.incomplete ? 'Partial' : state.analyzing ? selected.join(', ') || 'Default' : 'Static';
                 const stripped = state.groups.some(group => group.stripped);
@@ -186,7 +188,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             const choices: (vscode.QuickPickItem & {mode?: 'static' | 'default'; groupId?: string; command?: string})[] = [
                 {label: 'Static source', description: 'Show all branches', mode: 'static'},
                 {label: 'Default variant', description: 'Reset keyword choices', mode: 'default'},
-                {label: 'Select graphics API or shader stage…', command: selectTargetCommand},
+                {label: 'Select graphics API, platform or shader stage…', command: selectTargetCommand},
                 ...(isComputeEditor(editor) ? [] : [{label: 'Use selected Unity material…', command: selectUnityMaterialCommand}]),
                 ...(state.combinations ? [{label: 'Show declared combinations', description: describeCombinations(state.combinations),
                     command: showCombinationsCommand}] : []),
@@ -252,9 +254,15 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                         label: apiLabels[graphicsApi], selection: {graphicsApi},
                         description: state.target?.graphicsApi === graphicsApi ? 'Current' : undefined
                     })),
+                    {label: 'Platform class', kind: vscode.QuickPickItemKind.Separator},
+                    {label: 'Automatic', selection: {platformClass: null}, description: !state.target?.platformClass ? 'Current' : undefined},
+                    ...platformClasses.map(platformClass => ({
+                        label: platformLabels[platformClass], selection: {platformClass},
+                        description: state.target?.platformClass === platformClass ? 'Current' : undefined
+                    })),
                     {label: 'Shader stage', kind: vscode.QuickPickItemKind.Separator},
                     {label: 'Automatic', selection: {stage: null}, description: !state.target?.stage ? 'Current' : undefined},
-                    ...(isComputeEditor(editor) ? ['compute'] as const : ['vertex', 'fragment'] as const).map(stage => ({
+                    ...shaderStages.filter(stage => isComputeEditor(editor) === (stage === 'compute')).map(stage => ({
                         label: stageLabels[stage], selection: {stage},
                         description: state.target?.stage === stage ? 'Current' : undefined
                     })),

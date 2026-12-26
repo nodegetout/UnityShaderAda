@@ -28,7 +28,7 @@ import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selec
 import { countVariantCombinations } from './variantCombinations';
 import { readPassVariantGroups } from './variantPragmaIncludes';
 import { variantRequests, ShaderLocation, VariantState, VariantTargetSelection } from './variantProtocol';
-import { graphicsApis, shaderStages, VariantEnvironment } from './variantEnvironment';
+import { graphicsApis, platformClasses, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
 import { unknownMacro } from './preprocessor';
 import { inCommentOrString, shaderKeywords } from './shaderCompletion';
@@ -36,7 +36,7 @@ import { shaderLabDocumentation } from './shaderLabDocumentation';
 import { renderStateCompletion } from './shaderRenderStateCompletion';
 import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
 import { shaderOutline } from './outline';
-import { formatShader } from './shaderFormat';
+import { formatShader, ShaderPreprocessorStyle } from './shaderFormat';
 import { shaderDelimiterIssues } from './shaderDelimiterDiagnostics';
 import { shaderTagsFormattingEdits } from './shaderTagsFormatting';
 import { macEditorIncludes, windowsEditorIncludes } from './hub';
@@ -329,15 +329,17 @@ connection.onRequest(variantRequests.selectTarget, async (request: ShaderLocatio
     if (!doc) return false;
     const pass = await currentPass(doc, doc.offsetAt(request.position));
     if (!pass) return false;
-    const {graphicsApi, stage} = request;
+    const {graphicsApi, stage, platformClass} = request;
     if ((graphicsApi != null && !graphicsApis.includes(graphicsApi)) ||
+        (platformClass != null && !platformClasses.includes(platformClass)) ||
         (stage != null && (!shaderStages.includes(stage) || (isCompute(doc) && stage !== 'compute')))) return false;
     const target = variantTargets.get(pass.id);
     const updated = {
         graphicsApi: graphicsApi === undefined ? target?.graphicsApi : graphicsApi ?? undefined,
         stage: stage === undefined ? target?.stage : stage ?? undefined,
+        platformClass: platformClass === undefined ? target?.platformClass : platformClass ?? undefined,
     };
-    if (updated.graphicsApi || updated.stage) {
+    if (updated.graphicsApi || updated.stage || updated.platformClass) {
         variantTargets.set(pass.id, updated);
         if (!variantSelections.get(pass.id)) variantSelections.set(pass.id, {});
     } else {
@@ -1021,15 +1023,18 @@ connection.languages.semanticTokens.on((request, token) => {
 async function formattingEdits(uri: string, options: FormattingOptions, selection?: Range): Promise<TextEdit[]> {
     const doc = documents.get(uri);
     if (!doc || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return [];
-    const [collapseTags, indentCbuffer] = await connection.workspace.getConfiguration([
+    const [collapseTags, indentCbuffer, preprocessorSetting] = await connection.workspace.getConfiguration([
         {scopeUri: doc.uri, section: 'unityShaderAda.formatting.tagsSingleLine'},
-        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.indentCbuffer'}
+        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.indentCbuffer'},
+        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.preprocessorStyle'}
     ]);
     const current = doc.getText();
     const startLine = selection?.start.line;
     const endLine = selection && selection.end.line - Number(selection.end.character === 0);
+    const preprocessorStyles: readonly ShaderPreprocessorStyle[] = ['hierarchy', 'followCode', 'flushLeft', 'preservePreprocessor'];
+    const preprocessorStyle = preprocessorStyles.includes(preprocessorSetting) ? preprocessorSetting : 'hierarchy';
     const formatted = formatShader(current, {...options, shaderlab: isShaderLab(doc), startLine, endLine,
-        indentCbuffer: indentCbuffer === true});
+        indentCbuffer: indentCbuffer === true, preprocessorStyle});
     const tags = isShaderLab(doc) && collapseTags === true ? shaderTagsFormattingEdits(current) : [];
     const selected = selection ? tags.filter(edit =>
         edit.start >= doc.offsetAt(selection.start) && edit.end <= doc.offsetAt(selection.end)) : tags;
