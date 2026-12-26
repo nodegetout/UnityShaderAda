@@ -131,3 +131,11 @@
 | RenderDoc 绑定纹理预览 | macOS 模拟回放模块与隔离 VS Code 验证了纹理 PNG 回传、默认与指定 mip/切片、预览面板打开及不同子资源的实际 PNG 通道值。README 记录了 PNG 上限、二维纹理范围和临时文件清理。指针或键盘可在面板中读取 PNG 像素。Windows 原生捕获、原始 GPU 像素、顶点数据和 Unity 源码调试均继续待验收。 |
 
 [纹理预览联测步骤](../tools/renderdoc/README.md)
+
+## 0.17.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| Unity 保存后自动预览 | Unity 6.7.1f1 Metal 与隔离 VS Code 联测，保存 include 后真实中心像素由蓝变绿，保存 Shader 后变为品红。未保存编辑、无关 Shader 和关闭面板后的保存均没有新渲染请求。相似目录名、嵌套工程及 Windows 路径边界由单元测试覆盖。 |
+
+[自动预览联测步骤](../tests/unity-live-render/README.md)

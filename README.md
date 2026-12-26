@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.17.0 保存时刷新 Unity Shader 预览
+
+启用 `unityShaderAda.livePreview.autoRefresh` 后，保存当前预览的 Shader 或同一 Unity 工程中的 CG/HLSL include，会让已打开的预览重新渲染。刷新沿用所选 Pass 和变体关键字，预览开关默认关闭。
+
+[自动预览实机测试](tests/unity-live-render/README.md)
+
 ### 0.16.0 RenderDoc 纹理与 PNG 像素预览
 
 从 RenderDoc 事件的绑定列表选择一个二维纹理，可在侧边打开 PNG 预览。面板显示实际 mip 和切片，支持选择其他可预览的子资源，并显示指针所在像素的 PNG RGBA 值。纹理只在当前事件中查找，导出使用临时文件。
