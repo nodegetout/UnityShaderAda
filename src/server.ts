@@ -6,7 +6,7 @@ import {
     Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity, DiagnosticTag,
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification,
     Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, LSPErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat,
-    SemanticTokensBuilder, SemanticTokenTypes, SemanticTokenModifiers, Diagnostic, CodeAction, CodeActionKind
+    SemanticTokensBuilder, SemanticTokenTypes, SemanticTokenModifiers, Diagnostic, CodeAction, CodeActionKind, CodeActionTriggerKind
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
@@ -21,6 +21,7 @@ import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans
 import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { hlslLocalDiagnostics } from './hlslUnusedLocals';
+import { inlineHlslLocal } from './hlslInlineLocal';
 import { agreedVariantIssues, hlslVariantDiagnostics } from './hlslVariantDiagnostics';
 import { hlslOutputArgumentIssues } from './hlslOutputDiagnostics';
 import { hlslNumericIssues } from './hlslNumericDiagnostics';
@@ -28,7 +29,7 @@ import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCat
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
 import { computeKernelContexts, computeKernels, isKernelCompletion } from './computeKernels';
 import { findLocalBinding, isHlslIdentifierForRename, renameLocalBinding, visibleSourceSymbols } from './sourceSymbols';
-import { hlslRefactorMacros, HlslSource } from './hlslRefactorMacros';
+import { hlslRefactorContext, HlslSource } from './hlslRefactorMacros';
 import { hlslFunctionSelection, hlslPrograms, indexHlslFunction } from './hlslFunctionIndex';
 import { analyzeVariant } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
@@ -101,7 +102,7 @@ connection.onInitialize(params => {
             signatureHelpProvider: {triggerCharacters: ['(', ','], retriggerCharacters: [',']},
             completionProvider: { triggerCharacters: ['"', '/', '\\', '.'] }, hoverProvider: true,
             semanticTokensProvider: {legend: semanticLegend, full: true},
-            codeActionProvider: {codeActionKinds: [CodeActionKind.QuickFix]},
+            codeActionProvider: {codeActionKinds: [CodeActionKind.QuickFix, CodeActionKind.RefactorInline]},
             diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
         }
     };
@@ -681,9 +682,9 @@ async function localMacroContext(doc: TextDocument, offset: number, segments: Se
             if (pass) add(pass.file, pass.segments);
         }
     }
-    const macros = await hlslRefactorMacros(sources, read, resolve, cancelled);
-    if (!macros || cancelled()) return;
-    return {macros, env, file, version};
+    const context = await hlslRefactorContext(sources, read, resolve, cancelled);
+    if (!context || cancelled()) return;
+    return {...context, env, file, version};
 }
 
 async function shaderReferenceMatches(request: ShaderRefactorRequest, token: CancellationToken) {
@@ -1580,8 +1581,27 @@ async function expressionDiagnosticsInScope(doc: TextDocument, scopes: Segment[]
 
 connection.onCodeAction(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
-    if (!doc || (request.context.only && !request.context.only.some(kind => kind === CodeActionKind.QuickFix))) return [];
+    if (!doc) return [];
+    const only = request.context.only;
     const actions: CodeAction[] = [];
+    const wantsInline = !only || only.some(kind => kind === CodeActionKind.Refactor || kind === CodeActionKind.RefactorInline);
+    if (wantsInline && request.context.triggerKind !== CodeActionTriggerKind.Automatic) {
+        const version = doc.version;
+        const offset = doc.offsetAt(request.range.start);
+        const local = await localShaderBinding(doc, offset, token, true);
+        if (local?.binding.kind === 'variable' && doc.offsetAt(request.range.end) <= local.binding.range.end &&
+            (!local.env.version || await canRenameShaderSource(local.env.root, local.file))) {
+            const plan = inlineHlslLocal(local.segment, local.binding, local.sources, local.macros);
+            if (plan && doc.version === version && !token.isCancellationRequested) {
+                const edits = [TextEdit.del(sourceRange(doc, plan.removal)),
+                    ...plan.replacements.map(span => TextEdit.replace(sourceRange(doc, span), plan.text))];
+                const edit = TextDocumentEdit.create({uri: doc.uri, version}, edits);
+                actions.push({title: `Inline local '${local.binding.name}'`, kind: CodeActionKind.RefactorInline,
+                    edit: {documentChanges: [edit]}});
+            }
+        }
+    }
+    if (only && !only.includes(CodeActionKind.QuickFix)) return actions;
     const unused = new Map<number, ReturnType<typeof unusedLocalsInScope>>();
     for (const diagnostic of request.context.diagnostics) {
         if (token.isCancellationRequested) return [];

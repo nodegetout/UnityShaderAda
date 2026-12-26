@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {hlslRefactorMacros} = require('../out/hlslRefactorMacros');
+const {hlslRefactorContext} = require('../out/hlslRefactorMacros');
 
 test('collects potential macro collisions through shader and compute include chains', async () => {
     const dependencies = new Map([
@@ -13,11 +13,12 @@ test('collects potential macro collisions through shader and compute include cha
         '#pragma kernel Simulate STEP=2', '#pragma multi_compile _ MODE_ON', '#include \\', ' "A.hlsl"',
         '// #include "not-a-dependency.hlsl"', '/* #define NOT_A_MACRO 1 */'
     ].join('\n')};
-    const macros = await hlslRefactorMacros([source], read, resolve, () => false);
+    const {macros, sources} = await hlslRefactorContext([source], read, resolve, () => false);
+    assert.deepEqual(sources.map(item => item.file), [source.file, '/Shader/A.hlsl', '/Shader/B.hlsl']);
     assert.ok(['UNITY_VERSION', 'STEP', 'MODE_ON', 'VARIABLE_MACRO', 'CONDITIONAL_FEATURE', 'WRAP']
         .every(name => macros.has(name)));
     assert.ok(!macros.has('NOT_A_MACRO'));
     for (const text of ['#include NAME', '#include "missing.hlsl"']) {
-        assert.equal(await hlslRefactorMacros([{...source, text}], read, resolve, () => false), undefined);
+        assert.equal(await hlslRefactorContext([{...source, text}], read, resolve, () => false), undefined);
     }
 });

@@ -11,14 +11,16 @@ const include = /^[ \t]*#[ \t]*include(?:_with_pragmas)?\b([^\r\n]*)/gm;
 const kernel = /^[ \t]*#[ \t]*pragma[ \t]+kernel[ \t]+[A-Za-z_]\w*([^\r\n]*)/gm;
 const variants = /^[ \t]*#[ \t]*pragma[ \t]+(?:multi_compile|shader_feature)(?:_local)?(?:_(?:vertex|fragment|geometry|hull|domain|raytracing))?[ \t]+([^\r\n]*)/gm;
 
-export async function hlslRefactorMacros(sources: readonly HlslSource[], read: (file: string) => Promise<string | undefined>,
+export async function hlslRefactorContext(sources: readonly HlslSource[], read: (file: string) => Promise<string | undefined>,
     resolve: (from: string, specifier: string) => Promise<string | undefined>, cancelled: () => boolean) {
     const visited = new Set<string>();
     const macros = new Set(['UNITY_VERSION', 'SHADER_TARGET', '__FILE__', '__LINE__']);
     const pending = [...sources];
+    const resolvedSources: HlslSource[] = [];
     while (pending.length) {
         if (cancelled()) return;
         const source = pending.pop()!;
+        resolvedSources.push(source);
         const text = withoutComments(source.text.replace(/\\\r?\n/g, ''));
         for (const match of text.matchAll(define)) macros.add(match[1]);
         for (const match of text.matchAll(variants)) {
@@ -45,5 +47,5 @@ export async function hlslRefactorMacros(sources: readonly HlslSource[], read: (
             pending.push({file, text: dependency});
         }
     }
-    return macros;
+    return {macros, sources: resolvedSources};
 }
