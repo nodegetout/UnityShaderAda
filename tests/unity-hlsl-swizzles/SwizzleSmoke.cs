@@ -14,7 +14,7 @@ public static class SwizzleSmoke
             VerifyCompute();
             foreach (string name in new[] {
                 "BadVectorBounds", "BadVectorMixed", "BadVectorLong",
-                "BadMatrixBounds", "BadMatrixMixed", "BadRepeatedWrite"
+                "BadMatrixBounds", "BadMatrixMixed", "BadRepeatedWrite", "BadMatrixRepeatedWrite"
             })
             {
                 if (SwizzleAccepted(name))
@@ -22,7 +22,8 @@ public static class SwizzleSmoke
                 Debug.Log("UNITY_HLSL_SWIZZLES_REJECTED " + name);
             }
             foreach (string name in new[] {
-                "ProbeScalarReplicate", "ProbeScalarY", "ProbeMatrixSingleRow", "ProbeMatrixSingleRowBounds"
+                "ProbeScalarReplicate", "ProbeScalarY", "ProbeMatrixSingleRow", "ProbeMatrixSingleRowBounds",
+                "ProbeChainWriteRepeated", "ProbeChainWriteSingle", "ProbeParenthesizedWriteRepeated"
             })
             {
                 Debug.Log("UNITY_HLSL_SWIZZLES_PROBE " + name +
@@ -133,7 +134,9 @@ public static class SwizzleSmoke
             if (!string.Equals(message.severity.ToString(), "Error", StringComparison.OrdinalIgnoreCase))
                 continue;
             Debug.Log(name + " compiler line " + message.line + ": " + message.message);
-            if (Math.Abs(message.line - markerLine) <= 1 && invalidSwizzle.IsMatch(message.message))
+            bool probeSyntax = name.StartsWith("Probe", StringComparison.Ordinal) &&
+                Regex.IsMatch(message.message, @"syntax|unexpected", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (Math.Abs(message.line - markerLine) <= 1 && (invalidSwizzle.IsMatch(message.message) || probeSyntax))
                 return false;
         }
         throw new InvalidOperationException("Expected a swizzle diagnostic at " + path + ":" + markerLine);
