@@ -89,6 +89,12 @@ async function cachedPackageRoot(
   return roots.length === 1 ? roots[0] : undefined;
 }
 
+export function builtInPackageDirectories(editorIncludes: string): string[] {
+  const editorData = path.dirname(editorIncludes);
+  return [editorData, path.join(editorData, 'Resources')]
+    .map(root => path.join(root, 'PackageManager', 'BuiltInPackages'));
+}
+
 export async function packageRoot(
   projectRoot: string,
   name: string,
@@ -113,9 +119,12 @@ export async function packageRoot(
     if (!editorIncludes || typeof locked.version !== 'string') {
       return undefined;
     }
-    const root = path.resolve(editorIncludes, '..', 'PackageManager', 'BuiltInPackages', name);
-    const manifest = await readJson<{ name?: string; version?: string }>(path.join(root, 'package.json'));
-    return manifest?.name === name && manifest.version === locked.version ? root : undefined;
+    for (const directory of builtInPackageDirectories(editorIncludes)) {
+      const root = path.join(directory, name);
+      const manifest = await readJson<{ name?: string; version?: string }>(path.join(root, 'package.json'));
+      if (manifest?.name === name && manifest.version === locked.version) return root;
+    }
+    return undefined;
   }
   if (locked) {
     return cachedPackageRoot(projectRoot, name, locked);
