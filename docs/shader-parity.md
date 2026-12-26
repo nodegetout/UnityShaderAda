@@ -273,3 +273,11 @@
 | HLSL 源码文档 | 隔离 VS Code 验证四种 Doxygen 注释、include 跳转和悬停、签名帮助中的参数及返回值、重载和同名 Pass 函数的文档隔离。选择变体后，悬停和签名帮助读取活动分支。Unity 2022.3.62f3 与 6.7.1f1 导入注释夹具并编译 A、B 两个 Pass。 |
 
 [VS Code 文档联测](../tests/hlsl-documentation-host/run.cjs) · [Unity 编译验证](../tests/unity-hlsl-documentation/run.cjs)
+
+## 0.34.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 结构体直接字段 | 隔离 VS Code 验证变量和参数的字段补全、完整字段替换、跨 include 的 F12 和悬停，同时覆盖共享代码块、局部变量遮蔽、Pass 隔离和变体切换。Unity 2022.3.62f3 与 6.7.1f1 编译 A、B 两个 Pass。链式表达式、数组元素、成员引用和重命名继续待验收。 |
+
+[VS Code 结构体字段联测](../tests/hlsl-member-host/run.cjs) · [Unity 编译验证](../tests/unity-hlsl-member/run.cjs)

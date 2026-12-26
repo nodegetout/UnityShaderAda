@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.34.0 HLSL 结构体字段补全与跳转
+
+对用户定义的 HLSL `struct`，在变量或参数后键入点号可补全其直接字段。字段定义可位于当前 Pass、共享代码块或已解析的 include。悬停显示声明，F12 跳转到字段。建议随接收器的词法作用域、当前 Pass 和选中的变体更新。
+
+[对标和验收记录](docs/shader-parity.md)
+
 ### 0.33.0 HLSL 源码文档
 
 悬停自定义 HLSL 函数或打开签名帮助时，可以查看声明旁的 Doxygen 注释。支持 `///`、`//!`、`/** */` 和 `/*! */`，以及 `@brief`、`@param`、`@return`。文档关联到当前 Pass、变体和重载，也可从已解析的 include 读取。
