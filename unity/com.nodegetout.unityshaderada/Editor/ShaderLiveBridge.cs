@@ -1,0 +1,358 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using UnityEditor;
+using UnityEngine;
+
+namespace Nodegetout.UnityShaderAda
+{
+    [InitializeOnLoad]
+    internal static class ShaderLiveBridge
+    {
+        private const int Protocol = 1;
+        private const int RequestBytes = 16 * 1024;
+        private const int SourceBytes = 4 * 1024 * 1024;
+        private const int MaxPasses = 256;
+        private static readonly string Session = Guid.NewGuid().ToString("N");
+        private static readonly string Project = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+        private static readonly string Queue = Path.Combine(Project, "Temp", "UnityShaderAda", "v1");
+        private static readonly string Requests = Path.Combine(Queue, "requests");
+        private static readonly string Responses = Path.Combine(Queue, "responses");
+        private static readonly Regex IdPattern = new Regex(@"\A[0-9a-f]{32}\z");
+        private static readonly Regex HashPattern = new Regex(@"\A[0-9a-f]{64}\z");
+        private static readonly Regex KeywordPattern = new Regex(@"\A[A-Za-z_][A-Za-z0-9_]{0,127}\z");
+        private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
+        private static double nextPoll;
+        private static double nextHeartbeat;
+        private static double nextCleanup;
+
+        [Serializable]
+        private sealed class Heartbeat
+        {
+            public int protocol = Protocol;
+            public string session = Session;
+            public long time;
+        }
+
+        [Serializable]
+        private sealed class Request
+        {
+            public int protocol;
+            public string id;
+            public string session;
+            public string assetPath;
+            public string operation;
+            public int passIndex;
+            public string[] keywords;
+            public string sourceSha256;
+        }
+
+        [Serializable]
+        private sealed class Response
+        {
+            public int protocol = Protocol;
+            public string id;
+            public string session = Session;
+            public bool ok;
+            public string error;
+            public string assetPath;
+            public string sourceSha256;
+            public Pass[] passes;
+            public bool compiled;
+            public Diagnostic[] diagnostics;
+        }
+
+        [Serializable]
+        private sealed class Pass
+        {
+            public int index;
+            public string name;
+        }
+
+        [Serializable]
+        private sealed class Diagnostic
+        {
+            public string file;
+            public int line;
+            public string message;
+            public string severity;
+        }
+
+        static ShaderLiveBridge()
+        {
+            EditorApplication.update += Poll;
+        }
+
+        private static void Poll()
+        {
+            var now = EditorApplication.timeSinceStartup;
+            if (now < nextPoll || EditorApplication.isCompiling || EditorApplication.isUpdating)
+                return;
+            nextPoll = now + 0.25;
+            try
+            {
+                if (!IsSafePath(Requests) || !IsSafePath(Responses))
+                    return;
+                Directory.CreateDirectory(Requests);
+                Directory.CreateDirectory(Responses);
+                if (now >= nextHeartbeat)
+                {
+                    Publish(Path.Combine(Queue, "status.json"), new Heartbeat { time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
+                    nextHeartbeat = now + 1;
+                }
+                if (now >= nextCleanup)
+                {
+                    RemoveExpiredResponses();
+                    nextCleanup = now + 30;
+                }
+                foreach (var file in Directory.EnumerateFiles(Requests, "*.json"))
+                {
+                    if (!IdPattern.IsMatch(Path.GetFileNameWithoutExtension(file)) || !IsSafePath(file))
+                        continue;
+                    ProcessRequest(file);
+                    break;
+                }
+            }
+            catch (IOException)
+            {
+                // The queue can disappear while the Editor or its Temp directory closes.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // A queue outside the current user's permissions is unavailable.
+            }
+        }
+
+        private static void ProcessRequest(string file)
+        {
+            var id = Path.GetFileNameWithoutExtension(file);
+            Request request;
+            try
+            {
+                var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(file);
+                if (age.TotalSeconds > 120 || age.TotalSeconds < -5)
+                    return;
+                var json = Utf8.GetString(ReadBounded(file, RequestBytes));
+                request = JsonUtility.FromJson<Request>(json);
+            }
+            catch (ArgumentException) { return; }
+            catch (IOException) { return; }
+            finally
+            {
+                if (IsSafePath(file))
+                    File.Delete(file);
+            }
+
+            if (request == null || request.protocol != Protocol || request.session != Session || request.id != id)
+                return;
+            var response = new Response { id = id, assetPath = request.assetPath };
+            try
+            {
+                Execute(request, response);
+            }
+            catch (Exception error)
+            {
+                response.error = "Unity could not process the Shader request: " + error.Message;
+            }
+            Publish(Path.Combine(Responses, id + ".json"), response);
+        }
+
+        private static void Execute(Request request, Response response)
+        {
+            if (!Validate(request, out var source))
+            {
+                response.error = "Invalid operation, pass, keywords, SHA-256, or project-local .shader path.";
+                return;
+            }
+
+            response.sourceSha256 = Hash(source);
+            if (!string.IsNullOrEmpty(request.sourceSha256) && request.sourceSha256 != response.sourceSha256)
+            {
+                response.error = "The Shader file changed after the request was created.";
+                return;
+            }
+
+            AssetDatabase.ImportAsset(request.assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(request.assetPath);
+            if (shader == null)
+            {
+                response.error = "Unity could not load the Shader asset.";
+                return;
+            }
+            response.diagnostics = Messages(shader, request.assetPath);
+            var material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                var passes = new List<Pass>();
+                for (var index = 0; index < Math.Min(MaxPasses, material.passCount); index++)
+                    passes.Add(new Pass { index = index, name = material.GetPassName(index) });
+                response.passes = passes.ToArray();
+                if (request.operation == "inspect")
+                {
+                    response.ok = true;
+                    return;
+                }
+
+                if (request.passIndex >= material.passCount)
+                {
+                    response.error = "The requested pass is unavailable in this Shader.";
+                    return;
+                }
+
+                if (request.keywords != null)
+                    material.shaderKeywords = request.keywords;
+                ShaderUtil.CompilePass(material, request.passIndex, true);
+                response.diagnostics = Messages(shader, request.assetPath);
+                response.compiled = ShaderUtil.IsPassCompiled(material, request.passIndex) && !ShaderUtil.ShaderHasError(shader);
+                response.ok = response.compiled;
+                if (!response.compiled)
+                    response.error = "Unity did not compile the requested Shader pass.";
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(material);
+                if (!IsSafePath(source) || response.sourceSha256 != Hash(source))
+                {
+                    response.ok = false;
+                    response.compiled = false;
+                    response.error = "The Shader source changed during the request.";
+                    response.diagnostics = null;
+                }
+            }
+        }
+
+        private static bool Validate(Request request, out string source)
+        {
+            source = null;
+            var asset = request.assetPath;
+            if ((request.operation != "inspect" && request.operation != "compile") ||
+                request.passIndex < 0 || request.passIndex >= MaxPasses ||
+                asset == null || asset.Length > 1024 || !asset.StartsWith("Assets/", StringComparison.Ordinal) ||
+                !asset.EndsWith(".shader", StringComparison.OrdinalIgnoreCase) ||
+                asset.IndexOfAny(new[] { '\\', ':', '\0', '\r', '\n' }) >= 0)
+                return false;
+
+            foreach (var part in asset.Split('/'))
+                if (part == "" || part == "." || part == ".." || part.EndsWith(".") || part.EndsWith(" "))
+                    return false;
+
+            var hash = request.sourceSha256 ?? "";
+            if ((request.operation == "compile" || hash.Length > 0) && !HashPattern.IsMatch(hash))
+                return false;
+            if (request.keywords != null)
+            {
+                if (request.keywords.Length > 32)
+                    return false;
+                foreach (var keyword in request.keywords)
+                    if (keyword == null || !KeywordPattern.IsMatch(keyword))
+                        return false;
+            }
+
+            source = Path.Combine(Project, asset);
+            return IsSafePath(source) && File.Exists(source);
+        }
+
+        private static Diagnostic[] Messages(Shader shader, string asset)
+        {
+            var items = new List<Diagnostic>();
+            foreach (var item in ShaderUtil.GetShaderMessages(shader))
+            {
+                if (items.Count >= 100)
+                    break;
+                items.Add(new Diagnostic {
+                    file = string.IsNullOrEmpty(item.file) ? asset : item.file,
+                    line = Math.Max(1, item.line),
+                    message = item.message,
+                    severity = item.severity.ToString().Equals("Error", StringComparison.OrdinalIgnoreCase) ? "error" : "warning"
+                });
+            }
+            return items.ToArray();
+        }
+
+        private static bool IsSafePath(string path)
+        {
+            var prefix = Project.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var full = Path.GetFullPath(path);
+            if (!full.StartsWith(prefix, StringComparison.Ordinal))
+                return false;
+            var cursor = Project;
+            foreach (var part in full.Substring(prefix.Length).Split(Path.DirectorySeparatorChar))
+            {
+                cursor = Path.Combine(cursor, part);
+                try
+                {
+                    if ((File.GetAttributes(cursor) & FileAttributes.ReparsePoint) != 0)
+                        return false;
+                }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+            }
+            return true;
+        }
+
+        private static byte[] ReadBounded(string file, int maximum)
+        {
+            using (var input = File.OpenRead(file))
+            {
+                if (input.Length > maximum)
+                    throw new IOException("The file exceeds its size limit.");
+                var data = new byte[(int)input.Length];
+                var offset = 0;
+                while (offset < data.Length)
+                {
+                    var count = input.Read(data, offset, data.Length - offset);
+                    if (count == 0)
+                        throw new IOException("The file changed while it was being read.");
+                    offset += count;
+                }
+                if (input.ReadByte() != -1)
+                    throw new IOException("The file grew while it was being read.");
+                return data;
+            }
+        }
+
+        private static string Hash(string file)
+        {
+            using (var digest = SHA256.Create())
+                return BitConverter.ToString(digest.ComputeHash(ReadBounded(file, SourceBytes))).Replace("-", "").ToLowerInvariant();
+        }
+
+        private static void Publish(string path, object data)
+        {
+            if (!IsSafePath(path))
+                return;
+            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var output = new StreamWriter(new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None), Utf8))
+                    output.Write(JsonUtility.ToJson(data));
+                if (File.Exists(path))
+                    File.Replace(temporary, path, null);
+                else
+                    File.Move(temporary, path);
+            }
+            finally
+            {
+                if (File.Exists(temporary))
+                    File.Delete(temporary);
+            }
+        }
+
+        private static void RemoveExpiredResponses()
+        {
+            var cutoff = DateTime.UtcNow.AddMinutes(-5);
+            var examined = 0;
+            foreach (var file in Directory.EnumerateFiles(Responses, "*.json"))
+            {
+                if (++examined > 32)
+                    break;
+                if (IdPattern.IsMatch(Path.GetFileNameWithoutExtension(file)) && IsSafePath(file) &&
+                    File.GetLastWriteTimeUtc(file) < cutoff)
+                    File.Delete(file);
+            }
+        }
+    }
+}
