@@ -26,6 +26,7 @@ Send one UTF-8 JSON object per line, using `id` (a nonempty string of up to 128 
 | `actions` | Optional `offset` and `limit`. Defaults are 0 and 100, with a limit of 250. | Flat pre-order `actions` with `eventId`, `actionId`, `parentEventId`, `depth`, `name`, `flags`, `indexCount`, `instanceCount`; plus `total` and nullable `nextOffset`. |
 | `inspect` | `eventId` from an action in the open capture | `eventId`, `pipeline` (API, topology and bound shader stage IDs and entry points), `textures` (used shader textures and bound color/depth outputs), `truncated`. |
 | `texture` | `eventId`, bound `resourceId`, optional zero-based `mip` and `slice`. | `eventId`, `resourceId`, actual `mip` and `slice`, `width`, `height`, and `pngBase64`. |
+| `vertices` | `eventId`, optional zero-based `instance`, `view`, and `offset` (default 0), and `limit` (default 100, max 128). | `eventId`, `instance`, `view`, `stage: "vs-out"`, `indexed`, `offset`, `total`, nullable `nextOffset`, and `rows`. |
 | `close` | None | Closes the capture and replay controller. |
 | `shutdown` | None | Closes the capture, shuts down the replay subsystem and exits. |
 
@@ -33,13 +34,15 @@ Texture `slot` is the reflected resource index for shader textures and the attac
 
 The texture request replays the specified event and checks the requested resource against its visible texture bindings. The first matching view supplies default mip and slice. With mip omitted, the bridge selects the first native mip within the 1024-per-side, 512²-pixel and 700 KiB PNG limits. An explicit mip must fit at its native dimensions. The current export covers 2D textures and individual 2D array or cubemap slices. Volume textures remain metadata-only. PNG bytes come from RenderDoc's `SaveTexture` in an isolated temporary directory that is removed after success or failure. [RenderDoc v1.43 SaveTexture declarations](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/renderdoc_replay.h) · [TextureSave and slice mapping](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/control_types.h)
 
+Vertex output replays the selected event and uses `GetPostVSData` for the requested draw instance and broadcast view. Each row contains the zero-based mesh `element`, the raw post-VS `index` (null for non-indexed output), the resulting post-VS buffer `vertex` after applying `baseVertex`, and the clip-space `position` as XYZW. The position is the reflected float32x4 system position stored at the beginning of each vertex. A missing or unsupported position, primitive restart marker, invalid buffer range, or non-finite position returns a capability error. This operation leaves the capture file intact. [RenderDoc v1.43 mesh decoding example](https://contextqmd.com/libraries/renderdoc/versions/1.43/pages/docs/python_api/examples/renderdoc/decode_mesh) · [RenderDoc v1.43 replay API](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/renderdoc_replay.h)
+
 ## Verification
 
 ```sh
 python -B -m unittest discover -s tests/renderdoc-replay
 ```
 
-The mock tests exercise action hierarchy, pagination, event validation, resource bindings, unsupported replay, cleanup, and stdout isolation with native-style FD output, texture mip selection, PNG header limits, resource-binding verification, and temporary-file cleanup. The development machine is macOS arm64 with no installed RenderDoc Python module or executable. Windows replay against an authorized local capture requires a Windows verification environment.
+The mock tests exercise action hierarchy, pagination, event validation, resource bindings, unsupported replay, cleanup, and stdout isolation with native-style FD output, texture mip selection, PNG header limits, resource-binding verification, and temporary-file cleanup. Vertex-specific mock tests cover exact instance and view selection, index and vertex offsets, base vertex, pagination, and unsupported data. The vertex operation has yet to be checked on native Windows replay. The development machine is macOS arm64 with no installed RenderDoc Python module or executable. Windows replay against an authorized local capture requires a Windows verification environment.
 
 The isolated VS Code host test loads the bundled Python adapter with a mock RenderDoc module. It checks opening a fixture capture, loading a second page, retrieving metadata for events on both pages, and releasing capture resources on close. Run `npm run compile`, then the command below. Set `ADA_EXTENSION_ROOT` to test an installed VSIX instead.
 
