@@ -15,11 +15,11 @@ export function hlslTokens(source: string) {
     return [...source.matchAll(/"(?:\\.|[^"\\\r\n])*"|[A-Za-z_]\w*|::|->|[^\s]/g)];
 }
 
-export function activeHlslCall(source: string, offset: number): {name: string; argument: number} | undefined {
+export function activeHlslCall(source: string, offset: number, directOnly = false): {name: string; argument: number} | undefined {
     const prefix = source.slice(0, offset);
     if (inCommentOrString(prefix)) return;
     const sourceTokens = hlslTokens(cleanHlsl(prefix));
-    const stack: {close: string; name?: string; argument: number}[] = [];
+    const stack: {close: string; name?: string; argument: number; qualified?: boolean}[] = [];
     for (let i = 0; i < sourceTokens.length; i++) {
         const token = sourceTokens[i][0];
         const previous = sourceTokens[i - 1]?.[0] ?? '';
@@ -27,7 +27,8 @@ export function activeHlslCall(source: string, offset: number): {name: string; a
         if (token === '(' || token === '[' || token === '{') {
             const name = token === '(' && identifier.test(previous) && !notFunction.test(previous) ? previous : undefined;
             const close = token === '(' ? ')' : token === '[' ? ']' : '}';
-            stack.push({close, name, argument: 0});
+            const qualified = ['.', '::', '->'].includes(sourceTokens[i - 2]?.[0] ?? '');
+            stack.push({close, name, argument: 0, qualified});
         } else if (token === '<' && identifier.test(previous) && /^\w+Buffer$|^Texture|^RWTexture|^(?:vector|matrix)$/.test(previous)) {
             stack.push({close: '>', argument: 0});
         } else if (token === current?.close) {
@@ -39,7 +40,7 @@ export function activeHlslCall(source: string, offset: number): {name: string; a
     for (let i = stack.length - 1; i >= 0; i--) {
         const scope = stack[i];
         if (scope.close === '}') break;
-        if (scope.name) return {name: scope.name, argument: scope.argument};
+        if (scope.name) return directOnly && scope.qualified ? undefined : {name: scope.name, argument: scope.argument};
     }
 }
 

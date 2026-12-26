@@ -5,13 +5,14 @@ import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
     Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity,
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification,
-    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, FormattingOptions
+    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, FormattingOptions, MarkupKind
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
 import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
 import { csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName } from './csharpShaderNames';
 import { activeHlslCall, hlslSignatures } from './hlslSignatures';
+import { hlslBuiltinAt, hlslIntrinsic, HlslBuiltinReference } from './hlslBuiltinReference';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
 import { computeKernels, isKernelCompletion } from './computeKernels';
@@ -726,6 +727,18 @@ connection.onDefinition(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     return doc && target(doc, doc.offsetAt(request.position), token);
 });
+function builtinDocumentation(reference: HlslBuiltinReference) {
+    const example = reference.kind === 'intrinsic'
+        ? reference.signatures.map(signature => signature.label).join('\n') : reference.syntax;
+    return `**${reference.name}**\n\n${reference.summary}\n\n` +
+        '```hlsl\n' + example + '\n```\n\n' + `[Microsoft Learn](${reference.url})`;
+}
+
+function hasMacroDeclaration(candidates: readonly Segment[], name: string) {
+    return candidates.some(segment => [...withoutComments(segment.text).matchAll(/^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)/gm)]
+        .some(match => match[1] === name));
+}
+
 connection.onHover(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return;
@@ -762,12 +775,31 @@ connection.onHover(async (request, token) => {
     }
     const targetLocation = await target(doc, offset, token);
     const result = Array.isArray(targetLocation) ? targetLocation[0] : targetLocation;
-    if (!result) return;
-    const file = await loadDocument(fileURLToPath(result.uri));
-    if (!file) return;
-    const line = result.range.start.line;
-    const text = file.getText(Range.create(line, 0, line + 1, 0)).trim();
-    return {contents: {language: 'hlsl', value: text}};
+    if (result) {
+        const file = await loadDocument(fileURLToPath(result.uri));
+        if (!file) return;
+        const line = result.range.start.line;
+        const text = file.getText(Range.create(line, 0, line + 1, 0)).trim();
+        return {contents: {language: 'hlsl', value: text}};
+    }
+    if (Array.isArray(targetLocation) || token.isCancellationRequested || isCsharp(doc)) return;
+    const segments = visibleSegments(source, offset, isShaderLab(doc));
+    const active = segments[0];
+    if (!active) return;
+    const reference = hlslBuiltinAt(active.text, offset - active.offset);
+    if (!reference) return;
+    const evaluated = await preview(doc, offset, token);
+    if (evaluated?.analysis.active?.inactive.some(range => offset >= range.start && offset < range.end)) return;
+    if (reference.kind === 'intrinsic') {
+        const candidates = await signatureCandidates(doc, segments, evaluated, token);
+        if (hasMacroDeclaration(candidates, reference.name) || evaluated?.analysis.active?.cursorMacros?.has(reference.name)) return;
+        const userSignatures = hlslSignatures(candidates, reference.name);
+        if (userSignatures.length) return {contents: {language: 'hlsl', value: userSignatures.map(item => item.label).join('\n')}};
+    }
+    if (!token.isCancellationRequested) return {
+        contents: {kind: MarkupKind.Markdown, value: builtinDocumentation(reference)},
+        range: sourceRange(doc, {start: active.offset + reference.start, end: active.offset + reference.end})
+    };
 });
 connection.onDocumentSymbol(request => {
     const doc = documents.get(request.textDocument.uri);
@@ -905,23 +937,13 @@ connection.onCompletion(async (request, token) => {
         ...words.filter(label => !known.has(label)).map(label => ({label, kind: CompletionItemKind.Keyword}))
     ];
 });
-connection.onSignatureHelp(async (request, token) => {
-    const doc = documents.get(request.textDocument.uri);
-    if (!doc || isCsharp(doc)) return;
-    const offset = doc.offsetAt(request.position);
-    const source = doc.getText();
-    if (inCommentOrString(source.slice(0, offset))) return;
-    const evaluated = await preview(doc, offset, token);
+async function signatureCandidates(doc: TextDocument, segments: Segment[],
+    evaluated: Awaited<ReturnType<typeof preview>>, token: CancellationToken) {
     const view = evaluated?.analysis.active;
-    if (view?.inactive.some(range => offset >= range.start && offset < range.end)) return;
-    const segments = view?.segments ?? visibleSegments(source, Math.min(offset, source.length - 1), isShaderLab(doc));
-    if (!segments.length) return;
-    const call = activeHlslCall(segments[0].text, offset - segments[0].offset);
-    if (!call) return;
-    let candidates = segments;
     if (view && evaluated) {
-        candidates = evaluated.analysis.sources.flatMap(file => file.segments);
-    } else if (segments.some(segment => segment.text.match(includes))) {
+        return evaluated.analysis.sources.flatMap(file => file.segments);
+    }
+    if (doc.uri.startsWith('file:') && segments.some(segment => segment.text.match(includes))) {
         const env = await environment(doc);
         const visited = new Set([doc.uri]);
         const scan = async (file: TextDocument, scope: Segment[]): Promise<Segment[]> => {
@@ -942,15 +964,38 @@ connection.onSignatureHelp(async (request, token) => {
             }
             return discovered;
         };
-        candidates = [...segments, ...await scan(doc, segments)];
+        return [...segments, ...await scan(doc, segments)];
     }
+    return segments;
+}
+
+connection.onSignatureHelp(async (request, token) => {
+    const doc = documents.get(request.textDocument.uri);
+    if (!doc || isCsharp(doc)) return;
+    const offset = doc.offsetAt(request.position);
+    const source = doc.getText();
+    if (inCommentOrString(source.slice(0, offset))) return;
+    const evaluated = await preview(doc, offset, token);
+    const view = evaluated?.analysis.active;
+    if (view?.inactive.some(range => offset >= range.start && offset < range.end)) return;
+    const segments = view?.segments ?? visibleSegments(source, Math.min(offset, source.length - 1), isShaderLab(doc));
+    const scope = segments[0];
+    if (!scope) return;
+    const relativeOffset = offset - scope.offset;
+    const call = activeHlslCall(scope.text, relativeOffset);
+    if (!call) return;
+    const candidates = await signatureCandidates(doc, segments, evaluated, token);
     if (token.isCancellationRequested) return;
-    const signatures = hlslSignatures(candidates, call.name);
+    const sourceSignatures = hlslSignatures(candidates, call.name);
+    const intrinsic = !sourceSignatures.length && activeHlslCall(scope.text, relativeOffset, true) &&
+        !view?.cursorMacros?.has(call.name) && !hasMacroDeclaration(candidates, call.name) ? hlslIntrinsic(call.name) : undefined;
+    const signatures = intrinsic?.signatures ?? sourceSignatures;
     if (!signatures.length) return;
     const activeSignature = Math.max(0, signatures.findIndex(signature => signature.parameters.length > call.argument));
     const count = signatures[activeSignature].parameters.length;
     return {
         signatures: signatures.map(signature => ({label: signature.label,
+            documentation: intrinsic && {kind: MarkupKind.Markdown, value: intrinsic.summary + '\n\n' + `[Microsoft Learn](${intrinsic.url})`},
             parameters: signature.parameters.map(label => ({label}))})),
         activeSignature,
         activeParameter: count ? Math.min(call.argument, count - 1) : undefined
