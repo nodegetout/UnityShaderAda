@@ -4,11 +4,11 @@ import {RenderDocVertexPage, RenderDocVertexRequest} from './renderDocVertices';
 
 export type RenderDocVertexSelection = Partial<Pick<RenderDocVertexRequest, 'instance' | 'view' | 'offset'>>;
 
-function vertexHtml(page: RenderDocVertexPage, limit: number, instances: number) {
-    const nonce = randomBytes(16).toString('hex');
+function vertexHtml(page: RenderDocVertexPage, limit: number, instances: number, nonce: string) {
     const end = page.offset + page.rows.length;
     const rows = page.rows.map(row => `<tr><th scope="row">${row.element}</th>
-${[row.index ?? '—', row.vertex, ...row.position].map(value => `<td>${value}</td>`).join('')}</tr>`).join('');
+${[row.index ?? '—', row.vertex, ...row.position].map(value => `<td>${value}</td>`).join('')}
+<td><button type="button" data-element="${row.element}" aria-label="Debug vertex element ${row.element}">Debug</button></td></tr>`).join('');
     const navigation = `<button type="button" data-offset="${Math.max(0, page.offset - limit)}"${page.offset === 0 ? ' disabled' : ''}>Previous</button>
 <button type="button" data-offset="${page.nextOffset ?? 0}"${page.nextOffset === null ? ' disabled' : ''}>Next</button>`;
     return `<!DOCTYPE html>
@@ -40,46 +40,58 @@ ${[row.index ?? '—', row.vertex, ...row.position].map(value => `<td>${value}</
 <nav aria-label="Vertex pages">${navigation}</nav>
 <div class="grid"><table>
 <caption>${page.rows.length ? `Elements ${page.offset}–${end - 1} of ${page.total}` : `End of ${page.total} elements`}</caption>
-<thead><tr>${['Element', 'Post-VS index', 'Post-VS vertex', 'X', 'Y', 'Z', 'W']
+<thead><tr>${['Element', 'Post-VS index', 'Post-VS vertex', 'X', 'Y', 'Z', 'W', 'Vertex shader']
         .map(label => `<th scope="col">${label}</th>`).join('')}</tr></thead>
 <tbody>${rows}</tbody></table></div>
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
   document.getElementById('selection').addEventListener('submit', event => {
     event.preventDefault();
-    vscode.postMessage({instance: document.getElementById('instance').valueAsNumber,
+    vscode.postMessage({nonce: '${nonce}', instance: document.getElementById('instance').valueAsNumber,
       view: document.getElementById('view').valueAsNumber, offset: 0});
   });
   document.querySelectorAll('button[data-offset]').forEach(button => button.addEventListener('click', () => {
-    vscode.postMessage({instance: ${page.instance}, view: ${page.view}, offset: Number(button.dataset.offset)});
+    vscode.postMessage({nonce: '${nonce}', instance: ${page.instance}, view: ${page.view}, offset: Number(button.dataset.offset)});
+  }));
+  document.querySelectorAll('button[data-element]').forEach(button => button.addEventListener('click', () => {
+    vscode.postMessage({nonce: '${nonce}', element: Number(button.dataset.element)});
   }));
 </script></main></body></html>`;
 }
 
 export function renderDocVertexView() {
     let panel: vscode.WebviewPanel | undefined;
+    let nonce: string | undefined;
     let select: ((selection: RenderDocVertexSelection) => void) | undefined;
+    let debug: ((element: number) => void) | undefined;
     return {
         show(page: RenderDocVertexPage, limit: number, instances: number,
-            onSelect: (selection: RenderDocVertexSelection) => void, onClose: () => void) {
+            onSelect: (selection: RenderDocVertexSelection) => void, onDebug: (element: number) => void, onClose: () => void) {
             if (!panel) {
                 panel = vscode.window.createWebviewPanel('unityShaderAda.renderDocVertices', 'RenderDoc Vertex Output',
                     {viewColumn: vscode.ViewColumn.Beside, preserveFocus: true}, {enableScripts: true, localResourceRoots: []});
                 const listener = panel.webview.onDidReceiveMessage((message: unknown) => {
                     if (!message || typeof message !== 'object') return;
-                    const {instance, view, offset} = message as RenderDocVertexSelection;
+                    const {instance, view, offset, element, nonce: sender} =
+                        message as RenderDocVertexSelection & {nonce?: unknown; element?: unknown};
+                    if (sender !== nonce) return;
                     if (Number.isSafeInteger(instance) && Number.isSafeInteger(view) && Number.isSafeInteger(offset))
                         select?.({instance, view, offset});
+                    if (typeof element === 'number' && Number.isSafeInteger(element)) debug?.(element);
                 });
                 panel.onDidDispose(() => {
                     listener.dispose();
                     panel = undefined;
+                    nonce = undefined;
                     select = undefined;
+                    debug = undefined;
                     onClose();
                 });
             }
             select = onSelect;
-            panel.webview.html = vertexHtml(page, limit, instances);
+            debug = onDebug;
+            nonce = randomBytes(16).toString('hex');
+            panel.webview.html = vertexHtml(page, limit, instances, nonce);
             panel.reveal(undefined, true);
         },
         dispose() { panel?.dispose(); }

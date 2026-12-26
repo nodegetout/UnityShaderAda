@@ -10,7 +10,8 @@
     "vscode": "^1.85.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Debuggers"
   ],
   "main": "./out/extension.js",
   "activationEvents": [
@@ -20,6 +21,18 @@
     "onLanguage:csharp"
   ],
   "contributes": {
+    "debuggers": [
+      {
+        "type": "unityShaderAda.renderDocShader",
+        "label": "RenderDoc Shader",
+        "languages": ["shaderlab", "UnityShader", "hlsl"]
+      }
+    ],
+    "breakpoints": [
+      {"language": "shaderlab"},
+      {"language": "UnityShader"},
+      {"language": "hlsl"}
+    ],
     "languages": [
       {
         "id": "hlsl",

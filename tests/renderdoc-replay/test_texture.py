@@ -73,6 +73,7 @@ class RenderDocTextureTest(unittest.TestCase):
             replies = [json.loads(line) for line in response.getvalue().splitlines()]
             preview = replies[1]['result']
             self.assertEqual(preview, {'eventId':5,'resourceId':native_id,'mip':4,'slice':1,'width':256,'height':128,
+                                       'outputAttachment':False,
                                        'pngBase64':base64.b64encode(png(256,128)).decode('ascii')})
             self.assertEqual([r['error']['code'] for r in replies[2:-1]],
                              ['texture_not_bound','unknown_event','texture_preview_too_large',

@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from vertices import read_vertices
-from debug_selection import debug_invocation
+from debug_selection import debug_invocation, is_output_attachment
 
 MAX_LINE = 64 * 1024
 MAX_OUTPUT = 1024 * 1024
@@ -252,7 +252,7 @@ class Replay:
             integer(requested_slice, 'slice', 0, 0x7fffffff)
 
         views = {}
-        self.inspect(event_id, views)
+        details = self.inspect(event_id, views)
         if resource not in views:
             raise ReplayError('texture_not_bound', 'The texture is not listed in the selected event bindings.')
         texture, view = self.textures[resource], views[resource]
@@ -272,8 +272,11 @@ class Replay:
                 continue
             png = self.save_png(texture.resourceId, mip, slice_index, width, height)
             if png is not None:
+                output = any(stage['stage'] == 'Pixel' for stage in details['pipeline']['stages']) and is_output_attachment(
+                    self.controller.GetPipelineState(), resource, mip, slice_index)
                 return {'eventId': event_id, 'resourceId': resource, 'mip': mip, 'slice': slice_index,
-                        'width': width, 'height': height, 'pngBase64': base64.b64encode(png).decode('ascii')}
+                        'width': width, 'height': height, 'outputAttachment': output,
+                        'pngBase64': base64.b64encode(png).decode('ascii')}
         raise ReplayError('texture_preview_too_large', 'The requested texture has no selected mip within the PNG preview limits.')
 
     def save_png(self, resource_id, mip, slice_index, width, height):

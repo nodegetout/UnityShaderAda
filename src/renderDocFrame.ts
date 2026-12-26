@@ -77,6 +77,7 @@ export interface RenderDocTexturePreview {
     slice: number;
     width: number;
     height: number;
+    outputAttachment: boolean;
     pngBase64: string;
 }
 
@@ -252,7 +253,9 @@ export function readTexturePreview(value: unknown, eventId: number, texture: Bou
         (selection.slice !== undefined && slice !== selection.slice)) return invalid('texture preview subresource');
     const width = Math.max(1, Math.floor(texture.width / 2 ** mip));
     const height = Math.max(1, Math.floor(texture.height / 2 ** mip));
+    if (typeof data.outputAttachment !== 'boolean') return invalid('texture output attachment');
     if (data.width !== width || data.height !== height || typeof data.pngBase64 !== 'string' ||
         !isPreviewPng(data.pngBase64, width, height, 700 * 1024)) return invalid('texture preview PNG');
-    return {eventId, resourceId: texture.resourceId, mip, slice, width, height, pngBase64: data.pngBase64};
+    return {eventId, resourceId: texture.resourceId, mip, slice, width, height,
+        outputAttachment: data.outputAttachment, pngBase64: data.pngBase64};
 }

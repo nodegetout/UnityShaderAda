@@ -6,8 +6,7 @@ function escapeHtml(value: string) {
     return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function textureHtml(texture: BoundTexture, image: RenderDocTexturePreview) {
-    const nonce = randomBytes(16).toString('hex');
+function textureHtml(texture: BoundTexture, image: RenderDocTexturePreview, nonce: string) {
     const mips = Array.from({length: Math.min(32, texture.mips)}, (_, mip) => mip)
         .filter(mip => renderDocPreviewMip(texture, mip));
     const label = escapeHtml(texture.name || texture.resourceId);
@@ -37,8 +36,11 @@ function textureHtml(texture: BoundTexture, image: RenderDocTexturePreview) {
 ${controls}
 <img id="image" width="${image.width}" height="${image.height}" src="data:image/png;base64,${image.pngBase64}" alt="${label} texture" tabindex="0">
 <output id="pixel" aria-live="off"></output>
+${image.outputAttachment ? '<button id="debug" type="button" disabled>Debug pixel</button>' : ''}
 <script nonce="${nonce}">
+  const vscode = acquireVsCodeApi();
   const image = document.getElementById('image');
+  const debug = document.getElementById('debug');
   const sample = document.createElement('canvas');
   const ctx = sample.getContext('2d', {willReadFrequently: true});
   let x = 0, y = 0;
@@ -54,6 +56,7 @@ ${controls}
     sample.height = image.naturalHeight;
     ctx.drawImage(image, 0, 0);
     pixel(0, 0);
+    if (debug) debug.disabled = false;
     image.addEventListener('pointermove', event => {
       const box = image.getBoundingClientRect();
       pixel(Math.floor((event.clientX - box.left) * sample.width / box.width),
@@ -68,12 +71,12 @@ ${controls}
   }
   if (image.complete) load();
   else image.addEventListener('load', load, {once: true});
+  if (debug) debug.addEventListener('click', () => vscode.postMessage({type: 'debug', nonce: '${nonce}', x, y}));
   const form = document.getElementById('view');
   if (form) {
-    const vscode = acquireVsCodeApi();
     form.addEventListener('submit', event => {
       event.preventDefault();
-      vscode.postMessage({type: 'subresource', mip: Number(document.getElementById('mip').value),
+      vscode.postMessage({type: 'subresource', nonce: '${nonce}', mip: Number(document.getElementById('mip').value),
         slice: Number(document.getElementById('slice').value)});
     });
   }
@@ -82,22 +85,37 @@ ${controls}
 
 export function renderDocTextureView() {
     let panel: vscode.WebviewPanel | undefined;
+    let nonce: string | undefined;
     let request: ((selection: RenderDocTextureSelection) => void) | undefined;
+    let debug: ((x: number, y: number) => void) | undefined;
     return {
-        show(texture: BoundTexture, image: RenderDocTexturePreview, onSelect: (selection: RenderDocTextureSelection) => void) {
+        show(texture: BoundTexture, image: RenderDocTexturePreview, onSelect: (selection: RenderDocTextureSelection) => void,
+            onDebug: (x: number, y: number) => void, onClose: () => void) {
             if (!panel) {
                 panel = vscode.window.createWebviewPanel('unityShaderAda.renderDocTexture', 'RenderDoc Texture',
                     {viewColumn: vscode.ViewColumn.Beside, preserveFocus: true}, {enableScripts: true, localResourceRoots: []});
                 const listener = panel.webview.onDidReceiveMessage((message: unknown) => {
                     if (!message || typeof message !== 'object') return;
-                    const input = message as {type?: unknown; mip?: number; slice?: number};
+                    const input = message as {type?: unknown; nonce?: unknown; mip?: number; slice?: number; x?: unknown; y?: unknown};
+                    if (input.nonce !== nonce) return;
                     if (input.type === 'subresource' && Number.isSafeInteger(input.mip) && Number.isSafeInteger(input.slice))
                         request?.({mip: input.mip, slice: input.slice});
+                    if (input.type === 'debug' && typeof input.x === 'number' && typeof input.y === 'number' &&
+                        Number.isSafeInteger(input.x) && Number.isSafeInteger(input.y)) debug?.(input.x, input.y);
                 });
-                panel.onDidDispose(() => { listener.dispose(); panel = undefined; request = undefined; });
+                panel.onDidDispose(() => {
+                    listener.dispose();
+                    panel = undefined;
+                    nonce = undefined;
+                    request = undefined;
+                    debug = undefined;
+                    onClose();
+                });
             }
             request = onSelect;
-            panel.webview.html = textureHtml(texture, image);
+            debug = image.outputAttachment ? onDebug : undefined;
+            nonce = randomBytes(16).toString('hex');
+            panel.webview.html = textureHtml(texture, image, nonce);
             panel.reveal(undefined, true);
         },
         dispose() { panel?.dispose(); }

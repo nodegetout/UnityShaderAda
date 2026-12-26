@@ -45,6 +45,12 @@ def _vertex(replay, state, action, selection, integer, error):
     return {'vertex': element, 'instance': instance, 'index': index, 'view': view}
 
 
+def is_output_attachment(state, resource, mip, slice_index):
+    outputs = [*state.GetOutputTargets(), state.GetDepthTarget()]
+    return any(str(item.resource) == resource and item.firstMip == mip and item.firstSlice == slice_index
+               for item in outputs)
+
+
 def _pixel(replay, state, selection, integer, error):
     if selection.keys() - {'resourceId', 'mip', 'slice', 'x', 'y', 'sample', 'primitive', 'view'}:
         raise error('invalid_request', 'Unexpected pixel shader debug selection parameter.')
@@ -57,11 +63,8 @@ def _pixel(replay, state, selection, integer, error):
     y = integer(selection.get('y'), 'y', 0, MAX_U32)
     # DebugPixel's view is relative to the bound attachment, not a global array slice.
     view = integer(selection.get('view', 0), 'view', 0, 0)
-    outputs = [*state.GetOutputTargets(), state.GetDepthTarget()]
-    binding = next((item for item in outputs if str(item.resource) == resource and
-                    item.firstMip == mip and item.firstSlice == slice_index), None)
     texture = replay.textures.get(resource)
-    if binding is None or texture is None:
+    if texture is None or not is_output_attachment(state, resource, mip, slice_index):
         raise error('debug_attachment_not_bound', 'Select the current color or depth attachment mip and first slice.')
     if not (texture.depth == 1 and mip < texture.mips and slice_index < texture.arraysize and
             texture.width > 0 and texture.height > 0):
