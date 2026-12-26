@@ -19,6 +19,7 @@ export interface HlslFunctionDeclaration extends Occurrence {
     returnType?: string;
     prototype: boolean;
     qualified: boolean;
+    definition?: OffsetRange & {body: number};
 }
 
 export interface HlslFunctionCall extends Occurrence {
@@ -240,8 +241,11 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
                 parameters.length = 0;
             if (parameters.every(item => item !== undefined)) {
                 const type = namePrefix.replace(/^(?:(?:inline|static|extern|const|precise|volatile)\s+)*/, '');
+                const bodyEnd = word(after) === '{' ? close.get(after) : undefined;
+                const definition = bodyEnd === undefined ? undefined : {start: segment.offset + tokens[statement].index,
+                    body: segment.offset + tokens[after].index, end: segment.offset + tokens[bodyEnd].index + 1};
                 declarations.push({...occurrence, qualified: occurrence.qualified || scopes.includes(false), parameters,
-                    ...(identifier.test(type) ? {returnType: type} : {}), prototype: word(after) === ';'});
+                    ...(identifier.test(type) ? {returnType: type} : {}), ...(definition ? {definition} : {}), prototype: word(after) === ';'});
                 continue;
             }
             parsed.uncertainNames.add(name);

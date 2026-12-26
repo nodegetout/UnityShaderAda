@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
-    Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity,
+    Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity, DiagnosticTag,
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification,
     Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat,
     SemanticTokensBuilder, SemanticTokenTypes, SemanticTokenModifiers, Diagnostic, CodeAction, CodeActionKind
@@ -20,6 +20,7 @@ import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
+import { hlslUnusedLocals } from './hlslUnusedLocals';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
 import { computeKernelContexts, computeKernels, isKernelCompletion } from './computeKernels';
@@ -574,14 +575,25 @@ function sourceRange(doc: TextDocument, span: {start: number; end: number}) {
 async function localShaderBinding(doc: TextDocument, offset: number, token: CancellationToken, allContexts: boolean) {
     if (!doc.uri.startsWith('file:') || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return;
     const source = doc.getText();
-    const version = doc.version;
-    const file = fileURLToPath(doc.uri);
     const segments = visibleSegments(source, offset, isShaderLab(doc));
     const first = segments[0];
     if (!first) return;
     const program = {offset: first.offset, text: source.slice(first.offset, first.offset + first.text.length)};
     const segment = hlslMethodAt(program, offset)?.segment ?? program;
     if (!findLocalBinding(segment, offset)) return;
+    const context = await localMacroContext(doc, offset, segments, token, allContexts);
+    if (!context) return;
+    const binding = findLocalBinding(segment, offset, context.macros);
+    if (binding) return {segment, binding, ...context};
+}
+
+async function localMacroContext(doc: TextDocument, offset: number, segments: Segment[], token: CancellationToken,
+    allContexts: boolean) {
+    if (!doc.uri.startsWith('file:') || !segments.length) return;
+    const source = doc.getText();
+    const version = doc.version;
+    const file = fileURLToPath(doc.uri);
+    const first = segments[0];
     const env = await environment(doc);
     const reads = new Map<string, string | undefined>([[file, source]]);
     const read = async (name: string) => {
@@ -632,8 +644,7 @@ async function localShaderBinding(doc: TextDocument, offset: number, token: Canc
     }
     const macros = await hlslRefactorMacros(sources, read, resolve, cancelled);
     if (!macros || cancelled()) return;
-    const binding = findLocalBinding(segment, offset, macros);
-    if (binding) return {segment, macros, binding, env, file, version};
+    return {macros, env, file, version};
 }
 
 async function shaderReferenceMatches(request: ShaderRefactorRequest, token: CancellationToken) {
@@ -1454,12 +1465,45 @@ async function spellingDiagnostics(doc: TextDocument, scopes: Segment[][], token
     return issues;
 }
 
-connection.onCodeAction(request => {
+const unusedLocalCode = 'hlsl-unused-local';
+
+async function unusedLocalsInScope(doc: TextDocument, scopes: Segment[], token: CancellationToken) {
+    const original = doc.getText();
+    const active = scopes[0];
+    if (!active) return [];
+    const segment = {offset: active.offset, text: original.slice(active.offset, active.offset + active.text.length)};
+    const preliminary = hlslUnusedLocals(segment);
+    if (!preliminary.length || token.isCancellationRequested) return [];
+    const context = await localMacroContext(doc, preliminary[0].start, scopes, token, true);
+    return context ? hlslUnusedLocals(segment, context.macros) : [];
+}
+
+connection.onCodeAction(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc || (request.context.only && !request.context.only.some(kind => kind === CodeActionKind.QuickFix))) return [];
     const actions: CodeAction[] = [];
+    const unused = new Map<number, ReturnType<typeof unusedLocalsInScope>>();
     for (const diagnostic of request.context.diagnostics) {
-        if (diagnostic.source !== 'UnityShaderAda' || diagnostic.code !== unityShaderSpellingCode) continue;
+        if (token.isCancellationRequested) return [];
+        if (diagnostic.source !== 'UnityShaderAda') continue;
+        if (diagnostic.code === unusedLocalCode) {
+            const version: unknown = diagnostic.data?.version;
+            if (version !== doc.version) continue;
+            const start = doc.offsetAt(diagnostic.range.start);
+            const end = doc.offsetAt(diagnostic.range.end);
+            const scopes = visibleSegments(doc.getText(), start, isShaderLab(doc));
+            if (!scopes.length) continue;
+            const key = scopes[0].offset;
+            if (!unused.has(key)) unused.set(key, unusedLocalsInScope(doc, scopes, token));
+            const issue = (await unused.get(key))?.find(issue => issue.start === start && issue.end === end);
+            if (!issue?.removal || doc.version !== version || token.isCancellationRequested) continue;
+            const edit = TextDocumentEdit.create({uri: doc.uri, version: doc.version},
+                [TextEdit.del(sourceRange(doc, issue.removal))]);
+            actions.push({title: `Remove unused local '${issue.name}'`, kind: CodeActionKind.QuickFix, diagnostics: [diagnostic],
+                edit: {documentChanges: [edit]}, isPreferred: true});
+            continue;
+        }
+        if (diagnostic.code !== unityShaderSpellingCode) continue;
         const {name, replacement, version} = diagnostic.data ?? {};
         const reference = typeof replacement === 'string' ? lookupUnityShaderReference(replacement) : undefined;
         if (!reference || version !== doc.version || typeof name !== 'string' || doc.getText(diagnostic.range) !== name ||
@@ -1476,6 +1520,7 @@ connection.languages.diagnostics.on(async (request, token) => {
     const items = [];
     if (doc && !isCsharp(doc)) {
         const env = await environment(doc);
+        const version = doc.version;
         const original = doc.getText();
         const source = withoutComments(original);
         for (const issue of shaderDelimiterIssues(original, isShaderLab(doc))) {
@@ -1485,6 +1530,16 @@ connection.languages.diagnostics.on(async (request, token) => {
         const programScopes = isShaderLab(doc) ? shaderProgramScopes(original) : [];
         const spellingScopes = isShaderLab(doc) ? programScopes.map(scope => scope.segments) : [[{text: original, offset: 0}]];
         items.push(...await spellingDiagnostics(doc, spellingScopes, token));
+        for (const scopes of spellingScopes) {
+            if (token.isCancellationRequested || doc.version !== version) break;
+            for (const issue of await unusedLocalsInScope(doc, scopes, token)) {
+                if (doc.version !== version || token.isCancellationRequested) break;
+                items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Hint, tags: [DiagnosticTag.Unnecessary],
+                    source: 'UnityShaderAda', code: unusedLocalCode,
+                    message: issue.assigned ? `Local '${issue.name}' is assigned but never read.` : `Local '${issue.name}' is never read.`,
+                    data: {version}});
+            }
+        }
         if (isShaderLab(doc)) {
             const resolve = (file: TextDocument, spec: string) =>
                 resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes);
