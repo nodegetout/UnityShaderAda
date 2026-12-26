@@ -1,0 +1,10 @@
+#pragma kernel CSMain
+#include "UnusedAssignments.hlsl"
+
+RWStructuredBuffer<float> Output;
+
+[numthreads(2, 1, 1)]
+void CSMain(uint3 index : SV_DispatchThreadID)
+{
+    Output[index.x] = InspectAssignments(index.x == 0 ? 0.25 : -0.25);
+}
