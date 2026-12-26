@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import {hlslNumericShape} from './hlslNumericTypes';
 import {withoutComments} from './shader';
 
 export interface HlslSource {
@@ -6,7 +7,7 @@ export interface HlslSource {
     text: string;
 }
 
-const define = /^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)/gm;
+const define = /^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)([^\r\n]*)/gm;
 const include = /^[ \t]*#[ \t]*include(?:_with_pragmas)?\b([^\r\n]*)/gm;
 const kernel = /^[ \t]*#[ \t]*pragma[ \t]+kernel[ \t]+[A-Za-z_]\w*([^\r\n]*)/gm;
 const variants = /^[ \t]*#[ \t]*pragma[ \t]+(?:multi_compile|shader_feature)(?:_local)?(?:_(?:vertex|fragment|geometry|hull|domain|raytracing))?[ \t]+([^\r\n]*)/gm;
@@ -17,19 +18,39 @@ export async function hlslRefactorContext(sources: readonly HlslSource[], read: 
     const macros = new Set(['UNITY_VERSION', 'SHADER_TARGET', '__FILE__', '__LINE__']);
     const pending = [...sources];
     const resolvedSources: HlslSource[] = [];
+    const aliases = new Map<string, Set<string>>();
+    const unsafeAliases = new Set<string>();
     while (pending.length) {
         if (cancelled()) return;
         const source = pending.pop()!;
         resolvedSources.push(source);
         const text = withoutComments(source.text.replace(/\\\r?\n/g, ''));
-        for (const match of text.matchAll(define)) macros.add(match[1]);
+        for (const [, name, replacement] of text.matchAll(define)) {
+            macros.add(name);
+            const type = hlslNumericShape(name);
+            if (!type) continue;
+            const target = /^[ \t]+([A-Za-z_]\w*)[ \t]*$/.exec(replacement)?.[1];
+            const shape = target && hlslNumericShape(target);
+            if (!target || !shape || shape.kind !== type.kind || shape.rows !== type.rows || shape.columns !== type.columns) {
+                unsafeAliases.add(name);
+                continue;
+            }
+            if (!aliases.has(name)) aliases.set(name, new Set());
+            aliases.get(name)!.add(target);
+        }
         for (const match of text.matchAll(variants)) {
-            for (const keyword of match[1].trim().split(/\s+/)) if (/^[A-Za-z_]\w*$/.test(keyword)) macros.add(keyword);
+            for (const keyword of match[1].trim().split(/\s+/)) if (/^[A-Za-z_]\w*$/.test(keyword)) {
+                macros.add(keyword);
+                if (hlslNumericShape(keyword)) unsafeAliases.add(keyword);
+            }
         }
         for (const match of text.matchAll(kernel)) {
             for (const name of match[1].trim().split(/\s+/)) {
                 const symbol = /^([A-Za-z_]\w*)(?:=.*)?$/.exec(name);
-                if (symbol) macros.add(symbol[1]);
+                if (symbol) {
+                    macros.add(symbol[1]);
+                    if (hlslNumericShape(symbol[1])) unsafeAliases.add(symbol[1]);
+                }
             }
         }
         for (const match of text.matchAll(include)) {
@@ -47,5 +68,18 @@ export async function hlslRefactorContext(sources: readonly HlslSource[], read: 
             pending.push({file, text: dependency});
         }
     }
-    return {macros, sources: resolvedSources};
+    // Each expansion must remain a numeric type. Type spellings stay in the
+    // generated cast, so Unity still applies the platform's precision or sign.
+    const numericAliases = new Set<string>();
+    for (let changed = true; changed;) {
+        changed = false;
+        for (const [name, targets] of aliases) {
+            if (unsafeAliases.has(name) || numericAliases.has(name)) continue;
+            if ([...targets].every(target => !macros.has(target) || numericAliases.has(target))) {
+                numericAliases.add(name);
+                changed = true;
+            }
+        }
+    }
+    return {macros, sources: resolvedSources, numericAliases};
 }

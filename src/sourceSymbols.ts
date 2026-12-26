@@ -307,7 +307,7 @@ export function hlslLocalProbe(segment: Segment) {
     };
 }
 
-function localBinding(segment: Segment, offset: number, macroNames: ReadonlySet<string>) {
+function localBinding(segment: Segment, offset: number, macroNames: ReadonlySet<string>, typeAliases?: ReadonlySet<string>) {
     const tokens = tokenize(segment);
     const closing = closingTokens(tokens);
     function probeAt(token: Token): LocalProbe {
@@ -331,6 +331,7 @@ function localBinding(segment: Segment, offset: number, macroNames: ReadonlySet<
     if (/^[ \t]*#/m.test(body) || /\b(?:switch|typedef|struct)\b/.test(body)) return;
     const allMacros = new Set(macroNames);
     for (const match of clean.matchAll(/^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)/gm)) allMacros.add(match[1]);
+    for (const alias of typeAliases ?? []) allMacros.delete(alias);
     const functionTokens = tokens.map((item, index) => ({item, index}))
         .filter(({item}) => owner.start <= item.start && item.end <= owner.end);
     const paired = new Set([...closing.keys(), ...closing.values()]);
@@ -354,8 +355,8 @@ function localBinding(segment: Segment, offset: number, macroNames: ReadonlySet<
 }
 
 export function findLocalBinding(segment: Segment, offset: number,
-    macroNames: ReadonlySet<string> = new Set()): LocalBinding | undefined {
-    return localBinding(segment, offset, macroNames)?.binding;
+    macroNames: ReadonlySet<string> = new Set(), typeAliases?: ReadonlySet<string>): LocalBinding | undefined {
+    return localBinding(segment, offset, macroNames, typeAliases)?.binding;
 }
 
 const numericType = /^(?:bool|int|uint|dword|half|fixed|float|double|min16float|min10float|min16int|min12int|min16uint|float16_t|int16_t|uint16_t|int64_t|uint64_t)(?:[1-4](?:x[1-4])?)?$/;

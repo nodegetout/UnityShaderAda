@@ -1,3 +1,4 @@
+import {hlslIntrinsic} from './hlslBuiltinReference';
 import {hlslCallArityMatches, scanHlslFunctionBindings} from './hlslFunctionBindings';
 import {hlslNumericLiteral, hlslNumericShape} from './hlslNumericTypes';
 import type {HlslSource} from './hlslRefactorMacros';
@@ -9,6 +10,7 @@ const identifier = /^[A-Za-z_]\w*$/;
 const qualifiedBy = ['.', '->', '::'];
 const controls = /^(?:if|while|for|switch|return|else)$/;
 const assignment = /^(?:=(?!=)|(?:[+\-*/%&|^]|<<|>>)=|\+\+|--)/;
+const specialArgumentModes = /^(?:sincos|modf|frexp|asuint|Interlocked\w+|EvaluateAttribute\w+|Process\w+TessFactors\w*)$/;
 const numericType = /^(?:const\s+)?([A-Za-z_]\w*(?:\s*<[^<>]+>)?)$/;
 const initializerTokens = /0[xX][0-9a-fA-F]+[uUlL]*|0[bB][01]+[uUlL]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[uUlLhHfF]*|[A-Za-z_]\w*|\+\+|--|(?:<<|>>|[+\-*/%&|^])=|&&|\|\||==|!=|<=|>=|<<|>>|\S/g;
 const pureOperator = /^(?:[-+*/%~!<>&|^?:]|&&|\|\||==|!=|<=|>=|<<|>>)$/;
@@ -54,7 +56,7 @@ function initializerDependencies(text: string) {
 interface Span {start: number; end: number}
 
 export function inlineHlslLocal(segment: Segment, binding: LocalBinding, sources: readonly HlslSource[],
-    macros: ReadonlySet<string>): {removal: Span; replacements: readonly Span[]; text: string} | undefined {
+    macros: ReadonlySet<string>): {removal: Span & {newText: string}; replacements: readonly Span[]; text: string} | undefined {
     if (binding.kind !== 'variable' || !binding.references.length) return;
     const {start: offset, end} = binding.functionRange;
     if (end - offset > 32768) return;
@@ -63,7 +65,7 @@ export function inlineHlslLocal(segment: Segment, binding: LocalBinding, sources
     const clean = cleanHlsl(text, true);
     const tokens = hlslTokens(clean);
     const scan = scanHlslFunctionBindings(fn);
-    if (!scan.balanced || tokens.length > 4096 || /\b(?:precise|volatile|goto|asm)\b/.test(clean) ||
+    if (!scan.balanced || tokens.length > 4096 || /\b(?:precise|volatile|goto|asm|__LINE__|__FILE__)\b/.test(clean) ||
         /^[ \t]*#|\\(?:\r\n|\r|\n)/m.test(withoutComments(text)) || tokens.some(token => macros.has(token[0]))) return;
     const word = (index: number) => tokens[index]?.[0] ?? '';
     const closing = new Map<number, number>();
@@ -105,25 +107,28 @@ export function inlineHlslLocal(segment: Segment, binding: LocalBinding, sources
     const parsed = new Map<HlslSource, ReturnType<typeof scanHlslFunctionBindings>>();
 
     function acceptsInput(call: typeof scan.calls[number], index: number) {
-        if (call.qualified || call.conditional || macros.has(call.name)) return false;
+        if (call.qualified || call.conditional || macros.has(call.name) || specialArgumentModes.test(call.name)) return false;
         const namePattern = new RegExp(`\\b${call.name}\\b`);
         const declarations = [];
         for (const source of sources) {
-            if (!namePattern.test(source.text)) continue;
-            if (/^[ \t]*#[ \t]*define\b/m.test(source.text) &&
-                source.text.split(/\r?\n/).some(line => /^[ \t]*#[ \t]*define\b/.test(line) && namePattern.test(line))) return false;
+            const cleanSource = withoutComments(source.text);
+            if (!namePattern.test(cleanSource)) continue;
+            const definitions = cleanSource.replace(/\\\r?\n/g, '').matchAll(/^[ \t]*#[ \t]*define\b[^\r\n]*/gm);
+            if ([...definitions].some(definition => namePattern.test(definition[0]))) return false;
             let functions = parsed.get(source);
             if (!functions) {
-                functions = scanHlslFunctionBindings({offset: 0, text: source.text});
+                functions = scanHlslFunctionBindings({offset: 0, text: cleanSource});
                 parsed.set(source, functions);
             }
-            if (functions.uncertainNames.includes(call.name)) return false;
+            if (!functions.balanced || functions.uncertainNames.includes(call.name)) return false;
             if (functions.calls.some(candidate => macros.has(candidate.name) && candidate.arguments.some(argument =>
-                namePattern.test(source.text.slice(argument.start, argument.end))))) return false;
+                namePattern.test(cleanSource.slice(argument.start, argument.end))))) return false;
             declarations.push(...functions.declarations.filter(declaration => declaration.name === call.name &&
                 hlslCallArityMatches(declaration, call.arguments.length)));
         }
-        return declarations.length > 0 && declarations.every(declaration =>
+        if (!declarations.length) return Boolean(hlslIntrinsic(call.name)?.signatures
+            .some(signature => signature.parameters.length === call.arguments.length));
+        return declarations.some(declaration => !declaration.conditional) && declarations.every(declaration =>
             !declaration.qualified && declaration.parameters[index].qualifier !== 'out' &&
             declaration.parameters[index].qualifier !== 'inout');
     }
@@ -187,7 +192,11 @@ export function inlineHlslLocal(segment: Segment, binding: LocalBinding, sources
     const lineStart = Math.max(text.lastIndexOf('\n', start - 1), text.lastIndexOf('\r', start - 1)) + 1;
     const trailing = /^[ \t]*(?:\r\n|\r|\n|$)/.exec(text.slice(finish));
     const ownLine = trailing && /^[ \t]*$/.test(text.slice(lineStart, start));
-    const removal = {start: offset + (ownLine ? lineStart : start), end: offset + finish + (ownLine ? trailing[0].length : 0)};
+    const from = ownLine ? lineStart : start;
+    const to = finish + (ownLine ? trailing[0].length : 0);
+    const usesLineNumber = [segment, ...sources].some(source => /\b__LINE__\b/.test(withoutComments(source.text)));
+    const newText = usesLineNumber ? (text.slice(from, to).match(/\r\n|\r|\n/g) ?? []).join('') : '';
+    const removal = {start: offset + from, end: offset + to, newText};
     // Preserve assignment-time conversion, overload selection and precedence.
     return {removal, replacements: binding.references, text: `((${type})(${initializer}))`};
 }

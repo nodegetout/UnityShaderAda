@@ -606,7 +606,7 @@ function sourceRange(doc: TextDocument, span: {start: number; end: number}) {
     return Range.create(doc.positionAt(span.start), doc.positionAt(span.end));
 }
 
-async function localShaderBinding(doc: TextDocument, offset: number, token: CancellationToken, allContexts: boolean) {
+async function localShaderBinding(doc: TextDocument, offset: number, token: CancellationToken, allContexts: boolean, inline = false) {
     if (!doc.uri.startsWith('file:') || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return;
     const source = doc.getText();
     const segments = visibleSegments(source, offset, isShaderLab(doc));
@@ -614,11 +614,13 @@ async function localShaderBinding(doc: TextDocument, offset: number, token: Canc
     if (!first) return;
     const program = {offset: first.offset, text: source.slice(first.offset, first.offset + first.text.length)};
     const segment = hlslMethodAt(program, offset)?.segment ?? program;
-    if (!findLocalBinding(segment, offset)) return;
+    if (!inline && !findLocalBinding(segment, offset)) return;
     const context = await localMacroContext(doc, offset, segments, token, allContexts);
     if (!context) return;
-    const binding = findLocalBinding(segment, offset, context.macros);
-    if (binding) return {segment, binding, ...context};
+    const aliases = inline ? context.numericAliases : undefined;
+    const binding = findLocalBinding(segment, offset, context.macros, aliases);
+    const macros = aliases?.size ? new Set([...context.macros].filter(name => !aliases.has(name))) : context.macros;
+    if (binding) return {segment, binding, ...context, macros};
 }
 
 async function projectPassesIncluding(file: string, env: Awaited<ReturnType<typeof environment>>,
@@ -1588,12 +1590,12 @@ connection.onCodeAction(async (request, token) => {
     if (wantsInline && request.context.triggerKind !== CodeActionTriggerKind.Automatic) {
         const version = doc.version;
         const offset = doc.offsetAt(request.range.start);
-        const local = await localShaderBinding(doc, offset, token, true);
+        const local = await localShaderBinding(doc, offset, token, true, true);
         if (local?.binding.kind === 'variable' && doc.offsetAt(request.range.end) <= local.binding.range.end &&
             (!local.env.version || await canRenameShaderSource(local.env.root, local.file))) {
             const plan = inlineHlslLocal(local.segment, local.binding, local.sources, local.macros);
             if (plan && doc.version === version && !token.isCancellationRequested) {
-                const edits = [TextEdit.del(sourceRange(doc, plan.removal)),
+                const edits = [TextEdit.replace(sourceRange(doc, plan.removal), plan.removal.newText),
                     ...plan.replacements.map(span => TextEdit.replace(sourceRange(doc, span), plan.text))];
                 const edit = TextDocumentEdit.create({uri: doc.uri, version}, edits);
                 actions.push({title: `Inline local '${local.binding.name}'`, kind: CodeActionKind.RefactorInline,
