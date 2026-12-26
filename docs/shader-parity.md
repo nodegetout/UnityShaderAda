@@ -265,3 +265,11 @@
 | Allman 大括号格式化 | 隔离 VS Code 验证全文与选区格式化、CRLF、幂等性和 Tags 设置组合。Unity 6.7.1f1 导入了由 VS Code 保存的 Shader 并编译 `AllmanSmoke` Pass。当前处理行末附着的左大括号。 |
 
 [RenderDoc 帧事件联测](../tools/renderdoc/README.md) · [Allman 宿主与 Unity 测试](../test/host/allman-format-run.cjs)
+
+## 0.33.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 源码文档 | 隔离 VS Code 验证四种 Doxygen 注释、include 跳转和悬停、签名帮助中的参数及返回值、重载和同名 Pass 函数的文档隔离。选择变体后，悬停和签名帮助读取活动分支。Unity 2022.3.62f3 与 6.7.1f1 导入注释夹具并编译 A、B 两个 Pass。 |
+
+[VS Code 文档联测](../tests/hlsl-documentation-host/run.cjs) · [Unity 编译验证](../tests/unity-hlsl-documentation/run.cjs)

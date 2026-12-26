@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.33.0 HLSL 源码文档
+
+悬停自定义 HLSL 函数或打开签名帮助时，可以查看声明旁的 Doxygen 注释。支持 `///`、`//!`、`/** */` 和 `/*! */`，以及 `@brief`、`@param`、`@return`。文档关联到当前 Pass、变体和重载，也可从已解析的 include 读取。
+
+[对标和验收记录](docs/shader-parity.md)
+
 ### 0.32.0 RenderDoc 绑定 Shader 筛选与 Allman 格式化
 
 在 **RenderDoc Events** 菜单中选择 **Filter RenderDoc by Bound Shader**，按捕获记录中的 Shader 名称、入口函数或精确资源 ID 筛选绘制与 Dispatch 事件。首次筛选分批建立索引，可取消，后续搜索复用它。Windows 原生捕获仍待验收。
