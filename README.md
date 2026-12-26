@@ -24,6 +24,14 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.11.0 HLSL 局部重构与 UNITY_VERSION
+
+在 ShaderLab 的 CG/HLSL 程序、include 或 Compute 中，可对可确定绑定的函数参数和局部变量使用 **Go to Definition**、**Find All References** 和 **Rename Symbol**。重命名按声明和作用域定位，在有名称冲突、预处理或 include 上下文不明确时会拒绝执行。
+
+悬停 `UNITY_VERSION` 可查看当前工程的编译器数字宏。启用变体预览后，插件也用这个值解析版本条件。Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的值已通过各自的 Shader 编译器验证。
+
+[HLSL 重构实机测试](tests/unity-hlsl-local-rename/README.md) · [Unity 版本宏实机测试](tests/unity-version-macro/README.md)
+
 ### 0.10.0 使用 Unity 材质的变体
 
 在 Unity 中选择材质资产，或选择带 Renderer 的 GameObject。在 VS Code 的 Shader 程序或已选 Pass 的共享 include 中运行 **UnityShaderAda: Use Selected Unity Material**。选定材质后，当前 Pass 的预览会按材质启用的局部关键字更新，影响代码灰显、补全和跳转。选择多个匹配材质时，可从列表中挑选一个。

@@ -82,3 +82,12 @@
 | 使用 Unity 材质进行变体预览 | Unity 6.7.1f1 的真实选择包含局部关键字不同的材质资产和 Renderer 共享材质。VS Code 读取两种选择后分别命中活动定义。测试覆盖重复材质、不同 Shader、空选择、过期源码和不能唯一匹配的关键字组，临时工程中的 Shader 与材质文件校验值一致。全局关键字、自动跟踪 Unity 选择变更和材质 Inspector 待验收。 |
 
 [材质变体的联测复现步骤](../tests/unity-material-selection/README.md)
+
+## 0.11.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 局部符号 | 隔离 VS Code 验证引用、定义和重命名，覆盖函数参数、内层同名变量、成员访问、`for` 作用域、共享 include 和另一 Compute 使用方声明的宏冲突。Unity 6.7.1f1 Metal 使用 VS Code 写出的改名文件编译、渲染，改名前后读回 RGBA 均为 `(255, 0, 255, 255)`。成员、全局变量与函数重载等跨文件符号还需验收。 |
+| UNITY_VERSION | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的实际 Shader 编译器分别验证 `202239`、`60070001` 与 `70000000`。隔离的 VS Code 使用相同版本配置验证了悬停与活动版本分支的跳转。 |
+
+[HLSL 局部重构复现步骤](../tests/unity-hlsl-local-rename/README.md) · [版本宏复现步骤](../tests/unity-version-macro/README.md)
