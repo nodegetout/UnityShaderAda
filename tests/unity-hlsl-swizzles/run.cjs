@@ -29,11 +29,11 @@ try {
     writeFileSync(join(project, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
     writeFileSync(join(project, 'Packages', 'manifest.json'), '{"dependencies":{}}\n');
     for (const file of fixtures) copyFileSync(join(fixtureDirectory, file), join(assets, file));
-    copyFileSync(join(__dirname, 'SwizzleSmokeSmoke.cs'), join(assets, 'Editor', 'SwizzleSmokeSmoke.cs'));
+    copyFileSync(join(__dirname, 'SwizzleSmoke.cs'), join(assets, 'Editor', 'SwizzleSmoke.cs'));
 
     const args = [
         '-batchmode', '-projectPath', project,
-        '-executeMethod', 'SwizzleSmokeSmoke.Run', '-logFile', log,
+        '-executeMethod', 'SwizzleSmoke.Run', '-logFile', log,
         ...(noUpm ? ['-noUpm', '-quit'] : []),
     ];
     const child = spawnSync(resolve(executable), args, {stdio: 'inherit', timeout: 300000});
