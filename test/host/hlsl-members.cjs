@@ -21,7 +21,7 @@ exports.run = async () => {
     const rejected = await open('Rejected.hlsl');
     await vscode.workspace.getConfiguration('editor').update(
         'wordBasedSuggestions', 'off', vscode.ConfigurationTarget.Workspace);
-    await vscode.window.showTextDocument(doc);
+    const editor = await vscode.window.showTextDocument(doc);
     await vscode.extensions.getExtension('nodegetout.unity-shader-ada').activate();
 
     async function items(source, expression, field, inside = 0) {
@@ -73,6 +73,18 @@ exports.run = async () => {
         assert.deepEqual(await items(source, expression, field), [], expression);
         assert.deepEqual(await locations(source, expression, field), [], expression);
     }
+
+    const variantExpression = 'variantItem.commonValue';
+    const caret = fieldPosition(doc, variantExpression, 'commonValue');
+    editor.selection = new vscode.Selection(caret, caret);
+    const selectVariant = selection => vscode.commands.executeCommand('unityShaderAda.selectVariant', selection);
+    assert.equal(await selectVariant({mode: 'default'}), true);
+    await expectLabels(variantExpression, 'commonValue', ['commonValue', 'defaultOnly']);
+
+    const groupId = JSON.stringify(['multi_compile_local', ['MEMBER_FEATURE'], true]);
+    assert.equal(await selectVariant({groupId, keyword: 'MEMBER_FEATURE'}), true);
+    await expectLabels(variantExpression, 'commonValue', ['commonValue', 'featureOnly']);
+    await expectLabels('state.onlySecond =', 'onlySecond', ['onlySecond']);
 
     assert.equal(doc.isDirty, false);
     console.log('ADA_CHECK HLSL member completion, field range, include definition/hover, shadowing and Pass isolation');
