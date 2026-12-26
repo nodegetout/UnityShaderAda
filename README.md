@@ -24,6 +24,15 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.5.0：Compute、ShaderLab 名称与 Unity 编译诊断
+
+- 在 `.compute` 中补全 `#pragma kernel` 和函数名，F12 跳到内核函数，大纲显示内核声明，并在可静态确认时提示缺失函数。
+- `Fallback` 补全 Shader 名称，`UsePass` 补全 Shader/Pass 名称。F12 跳到名称声明；工作区符号搜索可查找 Shader 和 Pass。
+- 调用 HLSL 函数时显示同文件、共享代码块和可解析 include 中的重载签名，并标出当前参数。活动变体只提供对应分支的签名。
+- **UnityShaderAda: Import Unity Compiler Log** 可将本工程的 Unity 日志中带源码位置的 Shader 报错导入 VS Code Problems。**UnityShaderAda: Clear Unity Compiler Diagnostics** 清除导入结果。
+
+[逐项对标与验收矩阵](docs/shader-parity.md) · [Unity 6.7 Compute 实机验证](tests/unity-compute-import/README.md)
+
 ### 0.4.0 P1 预览：Shader 变体和共享 include
 
 1. 在 `.shader` 的 `CGPROGRAM` 或 `HLSLPROGRAM` 内使用命令 **UnityShaderAda: Select Shader Variant**，或点击状态栏的 **Variant**。对显式声明的 `shader_feature` 和 `multi_compile` 组选择一个关键字。**Default variant** 清除手选项，**Static source** 显示全部源码分支。
