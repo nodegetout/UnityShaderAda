@@ -17,7 +17,7 @@ import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
-import { computeKernels, isKernelCompletion } from './computeKernels';
+import { computeKernelContexts, computeKernels, isKernelCompletion } from './computeKernels';
 import { findLocalBinding, isHlslIdentifierForRename, renameLocalBinding, visibleSourceSymbols } from './sourceSymbols';
 import { hlslRefactorMacros, HlslSource } from './hlslRefactorMacros';
 import { hlslFunctionSelection, hlslPrograms, indexHlslFunction } from './hlslFunctionIndex';
@@ -29,6 +29,7 @@ import { readPassVariantGroups } from './variantPragmaIncludes';
 import { variantRequests, ShaderLocation, VariantState, VariantTargetSelection } from './variantProtocol';
 import { graphicsApis, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
+import { unknownMacro } from './preprocessor';
 import { inCommentOrString, shaderKeywords } from './shaderCompletion';
 import { shaderLabDocumentation } from './shaderLabDocumentation';
 import { renderStateCompletion } from './shaderRenderStateCompletion';
@@ -131,15 +132,38 @@ function at(doc: TextDocument, offset: number, length: number) {
 
 const passOptions = new Map<string, Map<string, ShaderPassContext>>();
 const selectedPasses = new Map<string, ShaderPassContext>();
+const selectedComputeKernels = new Map<string, string>();
 const variantSelections = new Map<string, Record<string, string> | null>();
 const variantTargets = new Map<string, VariantEnvironment>();
 
 const readSource = async (file: string) => (await loadDocument(file))?.getText();
 const describePass = (pass: ShaderPassContext) => ({
-    id: pass.id, label: pass.label, passName: pass.passName, shaderUri: pathToFileURL(pass.file).href
+    id: pass.id, label: pass.label, passName: pass.passName, kernelName: pass.kernelName, shaderUri: pathToFileURL(pass.file).href
 });
 
+function computePass(doc: TextDocument): ShaderPassContext {
+    const source = doc.getText();
+    const file = fileURLToPath(doc.uri);
+    const kernels = computeKernelContexts(source);
+    const selected = kernels.find(kernel => kernel.name === selectedComputeKernels.get(doc.uri));
+    const macros = new Map<string, string>();
+    if (selected) {
+        for (const [name, value] of selected.macros) macros.set(name, value);
+    } else {
+        for (const kernel of kernels) {
+            for (const name of kernel.macros.keys()) macros.set(name, unknownMacro);
+        }
+    }
+    return {
+        id: file + '#compute:' + (selected?.name ?? ''),
+        file, offset: selected?.offset ?? 0,
+        label: path.basename(file) + (selected ? ' · ' + selected.name : ''),
+        kernelName: selected?.name, kernelMacros: macros, segments: [{text: source, offset: 0}]
+    };
+}
+
 async function currentPass(doc: TextDocument, offset: number) {
+    if (isCompute(doc)) return computePass(doc);
     if (isShaderLab(doc)) {
         return shaderPasses(fileURLToPath(doc.uri), doc.getText()).find(pass => {
             const active = pass.segments[0];
@@ -180,7 +204,7 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
 }
 
 async function preview(doc: TextDocument, offset: number, token: CancellationToken) {
-    if (!variantSelections.size && !selectedPasses.has(doc.uri)) return;
+    if (!isCompute(doc) && !variantSelections.size && !selectedPasses.has(doc.uri)) return;
     const pass = await currentPass(doc, offset);
     if (!pass || !isPreviewEnabled(doc, pass)) return;
     return previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token));
@@ -190,11 +214,15 @@ async function previewInPass(doc: TextDocument, offset: number, token: Cancellat
     {groups, env, resolve, incomplete}: Awaited<ReturnType<typeof variantCatalog>>) {
     if (incomplete || token.isCancellationRequested) return;
     const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {});
+    for (const [name, value] of pass.kernelMacros ?? []) {
+        if (value !== unknownMacro || !macros.has(name)) macros.set(name, value);
+    }
     const version = env.version && unityVersionMacro(env.version);
     if (version) macros.set('UNITY_VERSION', version);
+    const target = variantTargets.get(pass.id);
+    const environment = isCompute(doc) ? {...target, stage: 'compute' as const} : target;
     const analysis = await analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, readSource,
-        resolve,
-        () => token.isCancellationRequested, variantTargets.get(pass.id));
+        resolve, () => token.isCancellationRequested, environment);
     return {analysis, keywords: groups.flatMap(group => group.keywords)};
 }
 
@@ -222,6 +250,24 @@ connection.onRequest(variantRequests.selectPass, ({uri, id}: {uri: string; id?: 
     const pass = passOptions.get(uri)?.get(id);
     if (!pass) return false;
     selectedPasses.set(uri, pass);
+    return true;
+});
+
+connection.onRequest(variantRequests.computeKernels, ({uri}: {uri: string}) => {
+    const doc = documents.get(uri);
+    if (!doc || !isCompute(doc)) return [];
+    return computeKernelContexts(doc.getText()).map(kernel => kernel.name);
+});
+
+connection.onRequest(variantRequests.selectComputeKernel, ({uri, name}: {uri: string; name?: string}) => {
+    const doc = documents.get(uri);
+    if (!doc || !isCompute(doc)) return false;
+    if (name === undefined) {
+        selectedComputeKernels.delete(uri);
+        return true;
+    }
+    if (!computeKernelContexts(doc.getText()).some(kernel => kernel.name === name)) return false;
+    selectedComputeKernels.set(uri, name);
     return true;
 });
 
@@ -280,7 +326,7 @@ connection.onRequest(variantRequests.selectTarget, async (request: ShaderLocatio
     if (!pass) return false;
     const {graphicsApi, stage} = request;
     if ((graphicsApi != null && !graphicsApis.includes(graphicsApi)) ||
-        (stage != null && !shaderStages.includes(stage))) return false;
+        (stage != null && (!shaderStages.includes(stage) || (isCompute(doc) && stage !== 'compute')))) return false;
     const target = variantTargets.get(pass.id);
     const updated = {
         graphicsApi: graphicsApi === undefined ? target?.graphicsApi : graphicsApi ?? undefined,
@@ -1205,6 +1251,7 @@ documents.onDidOpen(async ({document}) => {
 });
 documents.onDidClose(({document}) => {
     passOptions.delete(document.uri);
+    selectedComputeKernels.delete(document.uri);
     selectedPasses.delete(document.uri);
 });
 documents.listen(connection);

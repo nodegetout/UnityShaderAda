@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.26.0 Compute Kernel 上下文
+
+在 `.compute` 文件中运行 **UnityShaderAda: Select Compute Kernel**，可以按对应的 `#pragma kernel` 宏查看分支、补全和定义。变体选择按 Kernel 保存。切换到 **All kernels** 时，编辑器保留由 Kernel 宏决定的候选分支。
+
+[Unity Compute Dispatch 验收](tests/unity-compute-variants/README.md)
+
 ### 0.25.0 变体声明组合数
 
 在 Shader 程序或已选 Pass 的共享 include 中运行 **UnityShaderAda: Show Declared Variant Combinations**。选择器显示剥离后的声明组合数。关键字在多组间重复时显示上界，pragma 来源不完整时显示已知组的乘积。

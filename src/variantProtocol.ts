@@ -6,6 +6,8 @@ import type { GraphicsApi, ShaderStage, VariantEnvironment } from './variantEnvi
 export const variantRequests = {
     passes: 'unityShaderAda/passContexts',
     selectPass: 'unityShaderAda/selectPass',
+    computeKernels: 'unityShaderAda/computeKernels',
+    selectComputeKernel: 'unityShaderAda/selectComputeKernel',
     state: 'unityShaderAda/variantState',
     selectVariant: 'unityShaderAda/selectVariant',
     selectTarget: 'unityShaderAda/selectVariantTarget',
@@ -21,6 +23,7 @@ export interface PassOption {
     id: string;
     label: string;
     passName?: string;
+    kernelName?: string;
     shaderUri: string;
 }
 

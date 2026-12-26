@@ -6,6 +6,7 @@ import type { VariantCombinationCount } from './variantCombinations';
 import { selectUnityMaterialCommand, selectUnityMaterialVariant } from './unityMaterialVariant';
 
 const selectPassCommand = 'unityShaderAda.selectPassContext';
+const selectComputeKernelCommand = 'unityShaderAda.selectComputeKernel';
 const selectVariantCommand = 'unityShaderAda.selectVariant';
 const selectTargetCommand = 'unityShaderAda.selectVariantTarget';
 const showCombinationsCommand = 'unityShaderAda.showVariantCombinations';
@@ -20,6 +21,10 @@ function shaderEditor(editor?: vscode.TextEditor) {
 
 function location(editor: vscode.TextEditor): ShaderLocation {
     return {uri: editor.document.uri.toString(), position: editor.selection.active};
+}
+
+function isComputeEditor(editor: vscode.TextEditor) {
+    return editor.document.languageId === 'hlsl' && /\.compute$/i.test(editor.document.uri.path);
 }
 
 function describeCombinations(count: VariantCombinationCount) {
@@ -61,7 +66,13 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             if (request !== current || vscode.window.activeTextEditor !== editor || current.token.isCancellationRequested) return;
             editor.setDecorations(shade, state.inactive.map(range => new vscode.Range(
                 range.start.line, range.start.character, range.end.line, range.end.character)));
-            if (editor.document.languageId === 'hlsl') {
+            if (isComputeEditor(editor)) {
+                passStatus.command = selectComputeKernelCommand;
+                passStatus.text = '$(symbol-method) Kernel: ' + (state.pass?.kernelName ?? 'All');
+                passStatus.tooltip = 'Choose the Compute Kernel used for macro and variant analysis';
+                passStatus.show();
+            } else if (editor.document.languageId === 'hlsl') {
+                passStatus.command = selectPassCommand;
                 passStatus.text = '$(symbol-file) Pass: ' + (state.pass?.label ?? 'Auto');
                 passStatus.tooltip = state.reachable ? 'Choose the shader Pass that includes this file'
                     : 'The selected Pass has no definitely active include of this file in this variant';
@@ -137,6 +148,22 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             schedule();
             return selected;
         }),
+        vscode.commands.registerCommand(selectComputeKernelCommand, async (selection?: {name?: string}) => {
+            const editor = shaderEditor(vscode.window.activeTextEditor);
+            if (!editor || !isComputeEditor(editor)) return false;
+            const uri = editor.document.uri.toString();
+            if (!selection) {
+                const names = await client.sendRequest<string[]>(variantRequests.computeKernels, {uri});
+                selection = await vscode.window.showQuickPick([
+                    {label: 'All kernels', name: undefined},
+                    ...names.map(name => ({label: name, name}))
+                ], {placeHolder: 'Select a Compute Kernel to analyze'});
+                if (!selection) return false;
+            }
+            const selected = await client.sendRequest<boolean>(variantRequests.selectComputeKernel, {uri, name: selection.name});
+            schedule();
+            return selected;
+        }),
         vscode.commands.registerCommand(selectVariantCommand, async (selection?: {
             mode?: 'static' | 'default'; groupId?: string; keyword?: string;
         }) => {
@@ -157,7 +184,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 {label: 'Static source', description: 'Show all branches', mode: 'static'},
                 {label: 'Default variant', description: 'Reset keyword choices', mode: 'default'},
                 {label: 'Select graphics API or shader stage…', command: selectTargetCommand},
-                {label: 'Use selected Unity material…', command: selectUnityMaterialCommand},
+                ...(isComputeEditor(editor) ? [] : [{label: 'Use selected Unity material…', command: selectUnityMaterialCommand}]),
                 ...(state.combinations ? [{label: 'Show declared combinations', description: describeCombinations(state.combinations),
                     command: showCombinationsCommand}] : []),
                 ...state.groups.map(group => {
@@ -224,7 +251,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                     })),
                     {label: 'Shader stage', kind: vscode.QuickPickItemKind.Separator},
                     {label: 'Automatic', selection: {stage: null}, description: !state.target?.stage ? 'Current' : undefined},
-                    ...(['vertex', 'fragment'] as const).map(stage => ({
+                    ...(isComputeEditor(editor) ? ['compute'] as const : ['vertex', 'fragment'] as const).map(stage => ({
                         label: stageLabels[stage], selection: {stage},
                         description: state.target?.stage === stage ? 'Current' : undefined
                     })),

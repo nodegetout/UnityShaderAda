@@ -206,3 +206,11 @@
 | 变体声明组合数 | 隔离 VS Code 验证两组声明的精确组合数、跨组同名关键字的上界、必选组完全剥离时的零值，以及 include 缺失时的已知组乘积。Unity 6.7.1f1 Metal 逐次编译并渲染 2 × 3 组合，得到六种不同的 RGB。 |
 
 [组合数实机验证](../tests/variant-combinations-unity/README.md)
+
+## 0.26.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| Compute Kernel 上下文 | 隔离 VS Code 验证两组 Kernel 的布尔宏、数值宏、F12、独立变体选择和组合计数。Unity 6.7.1f1 和 2022.3.62f3 Metal 均逐个 Dispatch 两个 Kernel。关闭 `FEATURE_ON` 时读回 1 和 2，开启后读回 11 和 12。 |
+
+[Compute Kernel 实机验证](../tests/unity-compute-variants/README.md)

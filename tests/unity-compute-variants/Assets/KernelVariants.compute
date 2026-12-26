@@ -1,0 +1,31 @@
+#pragma kernel FirstKernel KERNEL_A
+#pragma kernel SecondKernel KERNEL_B=2
+#pragma multi_compile_local _ FEATURE_ON
+
+RWStructuredBuffer<uint> Output;
+
+uint ReadKernelVariant()
+{
+    uint value = 0;
+    #if defined(KERNEL_A) && !defined(KERNEL_B)
+        value = 1;
+    #elif defined(KERNEL_B) && !defined(KERNEL_A)
+        value = KERNEL_B;
+    #endif
+    #if defined(FEATURE_ON)
+        value += 10;
+    #endif
+    return value;
+}
+
+[numthreads(1, 1, 1)]
+void FirstKernel(uint3 thread : SV_DispatchThreadID)
+{
+    Output[thread.x] = ReadKernelVariant();
+}
+
+[numthreads(2, 1, 1)]
+void SecondKernel(uint3 thread : SV_DispatchThreadID)
+{
+    Output[thread.x] = ReadKernelVariant();
+}
