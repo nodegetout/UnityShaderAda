@@ -1,5 +1,5 @@
 import type { Position, Range } from 'vscode-languageserver-types';
-import type { VariantGroup } from './variantGroups';
+import type { FilteredVariantGroup } from './variantGroups';
 import type { GraphicsApi, ShaderStage, VariantEnvironment } from './variantEnvironment';
 
 export const variantRequests = {
@@ -25,7 +25,7 @@ export interface PassOption {
 
 export interface VariantState {
     pass?: PassOption;
-    groups: VariantGroup[];
+    groups: FilteredVariantGroup[];
     origins?: Record<string, {uri: string; line?: number}>;
     incomplete?: boolean;
     selections: Record<string, string>;

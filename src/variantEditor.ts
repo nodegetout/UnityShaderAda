@@ -59,10 +59,13 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 const target = [state.target?.graphicsApi && apiLabels[state.target.graphicsApi],
                     state.target?.stage && stageLabels[state.target.stage]].filter(Boolean);
                 const label = state.incomplete ? 'Partial' : state.analyzing ? selected.join(', ') || 'Default' : 'Static';
+                const stripped = state.groups.some(group => group.stripped);
                 variantStatus.text = '$(symbol-keyword) Variant: ' + label +
+                    (stripped ? ' · Stripped' : '') +
                     (target.length ? ' · ' + target.join(' / ') : '');
                 variantStatus.tooltip = state.incomplete
                     ? 'Some variant directives could not be evaluated. The editor keeps all source branches visible.'
+                    : stripped ? 'At least one required keyword group has no compiled choices for this Pass.'
                     : 'Choose keywords for ' + state.pass.label;
                 variantStatus.show();
             } else {
@@ -140,12 +143,14 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 {label: 'Use selected Unity material…', command: selectUnityMaterialCommand},
                 ...state.groups.map(group => {
                     const origin = state.origins?.[group.id];
-                    const detail = origin && vscode.workspace.asRelativePath(vscode.Uri.parse(origin.uri)) +
+                    const location = origin && vscode.workspace.asRelativePath(vscode.Uri.parse(origin.uri)) +
                         (origin.line === undefined ? '' : ':' + (origin.line + 1));
+                    const stripped = group.removedKeywords.length ? 'Stripped: ' + group.removedKeywords.join(', ') : undefined;
                     return {
-                        label: '#pragma ' + group.pragma + ' ' + group.keywords.join(' '),
-                        description: state.selections[group.id] || (group.allowsNone ? '(none)' : group.keywords[0]),
-                        detail,
+                        label: '#pragma ' + group.pragma + ' ' + [...group.keywords, ...group.removedKeywords].join(' '),
+                        description: group.stripped ? 'No compiled choice'
+                            : state.selections[group.id] || (group.allowsNone ? '(none)' : group.keywords[0]),
+                        detail: [location, stripped].filter(Boolean).join(' · '),
                         groupId: group.id
                     };
                 })
@@ -160,6 +165,10 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             }
             const group = state.groups.find(group => group.id === choice.groupId);
             if (!group) return;
+            if (group.stripped) {
+                void vscode.window.showInformationMessage('Every keyword in this group is stripped for the current Pass.');
+                return;
+            }
             const options = group.keywords.map(keyword => ({label: keyword, keyword}));
             if (group.allowsNone) options.unshift({label: '(none)', keyword: ''});
             const keyword = await vscode.window.showQuickPick(options, {placeHolder: 'Select one keyword for this group'});

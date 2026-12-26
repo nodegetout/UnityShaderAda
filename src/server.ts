@@ -23,7 +23,7 @@ import { hlslRefactorMacros, HlslSource } from './hlslRefactorMacros';
 import { hlslFunctionSelection, hlslPrograms, indexHlslFunction } from './hlslFunctionIndex';
 import { analyzeVariant } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
-import { materialVariantSelections, readVariantGroups, selectedVariantMacros } from './variantGroups';
+import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros } from './variantGroups';
 import { readPassVariantGroups } from './variantPragmaIncludes';
 import { variantRequests, ShaderLocation, VariantState, VariantTargetSelection } from './variantProtocol';
 import { graphicsApis, shaderStages, VariantEnvironment } from './variantEnvironment';
@@ -159,17 +159,19 @@ function isPreviewEnabled(doc: TextDocument, pass: ShaderPassContext) {
 async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token: CancellationToken) {
     const env = await environment(doc);
     const resolve = (file: string, specifier: string) => resolveInclude(specifier, file, env.root, env.editorIncludes);
-    if (env.version && /^2019\./.test(env.version)) {
-        return {env, resolve, groups: readVariantGroups(pass.segments.map(segment => segment.text)), origins: {}, incomplete: false};
-    }
     const source = await readSource(pass.file);
     const segments = source === undefined ? pass.segments : pass.segments.map(segment => ({
         offset: segment.offset, text: source.slice(segment.offset, segment.offset + segment.text.length)
     }));
+    if (env.version && /^2019\./.test(env.version)) {
+        const {groups, skippedKeywords} = readVariantPragmas(segments.map(segment => segment.text));
+        return {env, resolve, groups: applyVariantSkips(groups, skippedKeywords), origins: {}, incomplete: false};
+    }
     const catalog = await readPassVariantGroups({file: pass.file, segments}, readSource, resolve, () => token.isCancellationRequested);
     const origins = Object.fromEntries(catalog.locations.filter(location => location.file !== pass.file)
         .map(location => [location.groupId, {uri: pathToFileURL(location.file).href, line: location.line}]));
-    return {env, resolve, groups: catalog.groups, origins, incomplete: catalog.incomplete};
+    const {skippedKeywords} = readVariantPragmas(catalog.pragmaSources);
+    return {env, resolve, groups: applyVariantSkips(catalog.groups, skippedKeywords), origins, incomplete: catalog.incomplete};
 }
 
 async function preview(doc: TextDocument, offset: number, token: CancellationToken) {
@@ -226,7 +228,12 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
     const pass = await currentPass(doc, offset);
     if (!pass) return empty;
     const catalog = await variantCatalog(doc, pass, token);
-    const selections = variantSelections.get(pass.id) ?? {};
+    const remembered = variantSelections.get(pass.id) ?? {};
+    const selections: Record<string, string> = {};
+    for (const group of catalog.groups) {
+        const choice = remembered[group.id];
+        if (group.keywords.includes(choice) || (group.allowsNone && choice === '')) selections[group.id] = choice;
+    }
     const analyzed = isPreviewEnabled(doc, pass) ? await previewInPass(doc, offset, token, pass, catalog) : undefined;
     return {
         pass: describePass(pass), groups: catalog.groups, origins: catalog.origins, incomplete: catalog.incomplete,
@@ -293,6 +300,14 @@ connection.onRequest(variantRequests.selectMaterial, async (request: ShaderLocat
     const {groups, incomplete} = await variantCatalog(doc, pass, token);
     if (incomplete || token.isCancellationRequested) return;
     if (!groups.length) return;
+    const enabled = new Set(request.keywords);
+    const stripped = new Set<string>();
+    for (const group of groups) {
+        for (const keyword of group.removedKeywords) {
+            if (group.stripped || enabled.has(keyword)) stripped.add(keyword + ' (stripped)');
+        }
+    }
+    if (stripped.size) return {unresolved: [...stripped]};
     const {selections, unresolved} = materialVariantSelections(groups, request.keywords);
     if (!unresolved.length) variantSelections.set(pass.id, selections);
     return {unresolved};
