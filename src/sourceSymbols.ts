@@ -146,6 +146,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
         const table = scope === 'local' ? local : global;
         const scopeStart = scope === 'local' ? tokens[start - 1].start : segment.offset;
         for (let index = start; index < limit;) {
+            if (scope === 'local' && tokens[index].start > offset) break;
             const token = word(index);
             if (token === '[' && closing.has(index)) {
                 if (probe && tokens[index + 1]?.start === offset) probe.nonValue = true;

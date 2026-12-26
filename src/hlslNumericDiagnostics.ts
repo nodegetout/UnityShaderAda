@@ -1,6 +1,6 @@
 import {hlslCallArityMatches, scanHlslDirectives, scanHlslFunctionBindings, type HlslConstructorCall} from './hlslFunctionBindings';
 import {bindHlslMember, type HlslMemberSource} from './hlslMemberBindings';
-import {hlslMemberAccess} from './hlslMembers';
+import {hlslMemberAccess, hlslMethodAt, hlslStructs, type HlslStructMethod} from './hlslMembers';
 import {hlslNumericLiteral, hlslNumericShape, hlslSwizzle, type HlslNumericShape} from './hlslNumericTypes';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
 import type {Segment} from './shader';
@@ -58,6 +58,8 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
     const known = new Map<number, HlslNumericShape | undefined>();
     const issues: NumericIssue[] = [];
     const visibleSymbol = hlslVisibleSymbolLookup(program);
+    const structs = active.structs ?? hlslStructs(active);
+    const methodSymbols = new Map<HlslStructMethod, ReturnType<typeof hlslVisibleSymbolLookup>>();
     const exports = new Map<HlslMemberSource, ReadonlyMap<string, SourceSymbol>>();
     const overlaps = (ranges: readonly Span[], start: number, end: number) =>
         ranges.some(range => range.start < end && start < range.end);
@@ -71,7 +73,34 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
         return symbol?.value ? symbol : undefined;
     }
 
+    function declaredValue(symbol: SourceSymbol, uncertain: readonly Span[]) {
+        const declaration = symbol.value;
+        if (declaration && !declaration.ambiguous &&
+            !overlaps(uncertain, declaration.declarationStart, declaration.declarationStart + symbol.name.length))
+            return typedValue(symbol.detail, macros, declaration.arrayRank);
+    }
+
     function symbolAt(name: string, offset: number) {
+        const method = hlslMethodAt(active, offset, structs);
+        if (method) {
+            let lookup = methodSymbols.get(method.method);
+            if (!lookup) {
+                lookup = hlslVisibleSymbolLookup([method.segment]);
+                methodSymbols.set(method.method, lookup);
+            }
+            const local = lookup(name, offset);
+            if (local) return declaredValue(local, current!.uncertain);
+            if (!method.method.static) {
+                const fields = method.owner.fields.filter(field => field.name === name);
+                if (fields.length) {
+                    const [field] = fields;
+                    if (fields.length === 1 && !overlaps(current!.uncertain, field.start, field.end))
+                        return typedValue(field.type, macros);
+                    return;
+                }
+            }
+            if (method.owner.unparsedMembers) return;
+        } else if (structs.some(struct => struct.start <= offset && offset < struct.end)) return;
         const local = visibleSymbol(name, offset);
         const matches = local ? groups.filter(({source}) => source.uri === active.uri && source.offset === local.value?.segmentOffset)
             .map(({uncertain}) => ({symbol: local, uncertain})) : groups.filter(({source}) => source.uri !== active.uri && source.text.includes(name))
@@ -81,15 +110,14 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
             });
         if (matches.length !== 1) return;
         const {symbol, uncertain} = matches[0];
-        const declaration = symbol.value;
-        if (declaration && !declaration.ambiguous &&
-            !overlaps(uncertain, declaration.declarationStart, declaration.declarationStart + name.length))
-            return typedValue(symbol.detail, macros, declaration.arrayRank);
+        return declaredValue(symbol, uncertain);
     }
 
     function functionShape(start: number, end: number) {
         const call = calls.get(start);
         if (!call || call.close !== end || call.qualified || call.conditional) return;
+        const method = hlslMethodAt(active, start, structs);
+        if (method?.owner.unparsedMembers || method?.owner.methods?.some(candidate => candidate.name === call.name)) return;
         const named = groups.filter(({source}) => source.text.includes(call.name));
         if (named.some(({parsed}) => !parsed.balanced || parsed.uncertainNames.includes(call.name))) return;
         const candidates = named.flatMap(({parsed, uncertain}) => parsed.declarations
@@ -187,12 +215,23 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
     function checkSwizzles() {
         const tokens = hlslTokens(clean);
         const closers = new Map<number, number>();
+        const openers = new Map<number, number>();
         const callStarts = new Map([...scan.calls, ...scan.constructors].map(call => [call.close, call.start]));
         const stack: number[] = [];
         const expected: Record<string, string> = {'(': ')', '[': ']', '{': '}'};
         for (const [index, token] of tokens.entries()) {
             if (expected[token[0]]) stack.push(index);
-            else if (expected[tokens[stack.at(-1)!]?.[0]] === token[0]) closers.set(index, stack.pop()!);
+            else if (expected[tokens[stack.at(-1)!]?.[0]] === token[0]) {
+                const open = stack.pop()!;
+                closers.set(index, open);
+                openers.set(open, index);
+            }
+        }
+        function grouping(open: number) {
+            const prior = tokens[open - 1]?.[0] ?? '';
+            // An unrecognized call can end in parentheses too. Its argument
+            // does not give the type of the expression or count as a write.
+            return !(identifier.test(prior) && prior !== 'return' && prior !== 'else') && !['>', ']', ')'].includes(prior);
         }
         function receiverStart(index: number, depth = 0): number | undefined {
             const token = tokens[index];
@@ -211,12 +250,30 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
             if (token[0] === ')') {
                 const call = callStarts.get(active.offset + token.index + 1);
                 if (call !== undefined) return call;
-                const prior = tokens[open - 1]?.[0] ?? '';
-                // A parenthesized receiver starts an expression. An unrecognized call
-                // can end in parentheses too, but its argument does not give its type.
-                if ((identifier.test(prior) && prior !== 'return' && prior !== 'else') || ['>', ']', ')'].includes(prior)) return;
-                return active.offset + tokens[open].index;
+                if (grouping(open)) return active.offset + tokens[open].index;
             }
+        }
+        function writtenThrough(index: number, base: number) {
+            let next = index + 1;
+            let start = base - active.offset;
+            // A write through a later selector or an index requires its receiver
+            // to be writable too. Follow only postfix operations and grouping.
+            for (let depth = 0; depth < 16; depth++) {
+                const token = tokens[next];
+                if (token?.[0] === '.' && identifier.test(tokens[next + 1]?.[0] ?? '') &&
+                    !macros.has(tokens[next + 1][0])) next += 2;
+                else if (token?.[0] === '[' && openers.has(next)) next = openers.get(next)! + 1;
+                else if (token?.[0] === ')') {
+                    const open = closers.get(next);
+                    if (open === undefined || !grouping(open) || tokens[open + 1].index !== start) break;
+                    start = tokens[open].index;
+                    next++;
+                } else break;
+            }
+            const suffix = tokens[next] ? clean.slice(tokens[next].index, tokens[next].index + 3) : '';
+            if (/^(?:=(?!=)|(?:[+\-*/%&|^]|<<|>>)=|\+\+|--)/.test(suffix)) return true;
+            if (suffix.startsWith('(')) return false;
+            return /(?:^|[^+])\+\+\s*$|(?:^|[^-])--\s*$/.test(clean.slice(Math.max(0, start - 24), start));
         }
         for (const [index, selector] of tokens.entries()) {
             const dot = tokens[index - 1];
@@ -228,10 +285,8 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
             const value = valueAt(base, active.offset + dot.index, 0);
             if (!value || value.rank) continue;
             const lanes = hlslSwizzle(value.shape, selector[0]);
-            const next = clean.slice(end - active.offset, (tokens[index + 4]?.index ?? clean.length) + 1);
-            const write = /^\s*(?:=(?!=)|(?:[+\-*/%&|^]|<<|>>)=|\+\+|--)/.test(next);
-            const reason = typeof lanes === 'string' ? lanes : write && new Set(lanes).size < lanes.length ?
-                'Each destination component can only be written once.' : undefined;
+            const reason = typeof lanes === 'string' ? lanes : new Set(lanes).size < lanes.length && writtenThrough(index, base) ?
+                'A swizzle with repeated components cannot be used as a write target.' : undefined;
             if (reason) issues.push({start, end, code: 'hlsl-invalid-swizzle', message: `Invalid swizzle '.${selector[0]}'. ${reason}`});
         }
     }
