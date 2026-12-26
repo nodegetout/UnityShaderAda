@@ -6,10 +6,12 @@ const {runLiveHost} = require('../unity-live-host.cjs');
 
 const [python, mode] = process.argv.slice(2);
 if (!python || !path.isAbsolute(python) || !fs.existsSync(python))
-    throw new Error('Usage: node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python [--vertices]');
+    throw new Error('Usage: node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python [--vertices|--debug]');
 
-if (mode !== undefined && mode !== '--vertices') throw new Error('Unknown RenderDoc host test mode.');
+if (mode !== undefined && !['--vertices', '--debug'].includes(mode)) throw new Error('Unknown RenderDoc host test mode.');
 const vertices = mode === '--vertices';
+const debug = mode === '--debug';
+const host = debug ? 'renderdoc-debug.cjs' : vertices ? 'renderdoc-vertices.cjs' : 'renderdoc-frame.cjs';
 
 const workspace = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'ada-rdc-mock-')));
 const capture = path.join(workspace, 'Fixture.rdc');
@@ -19,12 +21,27 @@ fs.writeFileSync(capture, content);
 process.env.ADA_RENDERDOC_PYTHON = python;
 process.env.ADA_RENDERDOC_TRACE = trace;
 process.env.PYTHONPATH = path.join(__dirname, 'mock');
+if (vertices || debug) process.env.ADA_RENDERDOC_VERTEX_FIXTURE = '1';
+const shader = path.join(workspace, 'Assets', 'ShaderTrace.hlsl');
+const shaderText = 'float fixtureEntry() {\n  float counter = 0;\n  counter++;\n  counter++;\n  return counter;\n}\n';
+if (debug) {
+    fs.mkdirSync(path.dirname(shader), {recursive: true});
+    fs.writeFileSync(shader, shaderText);
+    process.env.ADA_RENDERDOC_DEBUG_SOURCE = shader;
+}
 
-runLiveHost(workspace, vertices ? 'renderdoc-vertices.cjs' : 'renderdoc-frame.cjs', process.env.ADA_EXTENSION_ROOT || path.resolve(__dirname, '../..'))
+runLiveHost(workspace, host, process.env.ADA_EXTENSION_ROOT || path.resolve(__dirname, '../..'))
     .then(() => {
         const sequence = JSON.parse(fs.readFileSync(trace, 'utf8'));
         assert.deepEqual(sequence.slice(-3), ['controller-close', 'capture-close', 'shutdown']);
-        if (vertices) {
+        if (debug) {
+            assert.deepEqual(sequence.filter(item => Array.isArray(item) && item[0].startsWith('debug-')), [
+                ['debug-vertex', 7, 1, 7, 1],
+                ['debug-pixel', 4, 5, 0xffffffff, 0xffffffff, 0]
+            ]);
+            assert.equal(sequence.filter(item => item === 'free-debug-trace').length, 2);
+            assert.equal(fs.readFileSync(shader, 'utf8'), shaderText);
+        } else if (vertices) {
             assert.deepEqual(sequence.filter(item => Array.isArray(item) && item[0] === 'vertices'),
                 [['vertices', 0, 0, 'VSOut'], ['vertices', 1, 1, 'VSOut'], ['vertices', 0, 0, 'VSOut']]);
         } else {
