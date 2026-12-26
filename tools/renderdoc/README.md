@@ -8,6 +8,8 @@ Build the native Python replay module using the official RenderDoc source and bu
 
 Set `unityShaderAda.renderDoc.pythonExecutable` in VS Code user settings to the absolute Python executable from that installation, then use **UnityShaderAda: Open RenderDoc Capture**. The Explorer shows **RenderDoc Events** and **RenderDoc Event Details**. Choose a render event to view its metadata or **Load more events** to request another page. **UnityShaderAda: Close RenderDoc Capture** releases the replay process.
 
+Use **Filter RenderDoc Events** to search the entire capture by action name or exact event ID. The view menu also offers **Toggle RenderDoc Draw Calls Only** and **Clear RenderDoc Event Filter**. Filtered results include the ancestors needed to place matching events in the tree.
+
 Select a 2D texture row to open its image. Choose an available mip and slice using **Show** in the preview. Point to the image or focus it and use the arrow keys to read the exported PNG coordinates and RGBA values.
 
 Click a pixel or use the arrow keys, then select **Read GPU pixel** for the typed values returned by the replay driver. When the texture uses MSAA, the first read uses sample 0 and reveals a sample selector. This read supports regular 2D color formats with floating-point or signed and unsigned integer components.
@@ -67,6 +69,7 @@ node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --vertices
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --debug
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --debug-local
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --pixel
+node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --filter
 ```
 
 The replay worker also accepts `debug` with `eventId`, `stage` (`vertex`

@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.31.0 RenderDoc 帧事件筛选
+
+在 **RenderDoc Events** 中可以按事件名称或精确 ID 搜索整个捕获，也可以只显示带绘制标志的事件。筛选结果保留祖先节点，并显示实际匹配数。清除筛选会恢复已打开的事件树。
+
+[模拟回放与宿主测试](tools/renderdoc/README.md)
+
 ### 0.30.0 RenderDoc 调试关联 Unity 工程源码
 
 当捕获中的着色器源码行与 Unity 工程内唯一匹配的文件一致时，VS Code 可在该文件中命中普通源码断点。若源码不一致、候选不唯一或调试期间编辑了映射文件，则使用只读的捕获源码。
