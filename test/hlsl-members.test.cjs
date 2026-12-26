@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {hlslMemberAccess, hlslStructs} = require('../out/hlslMembers');
+const {hlslMemberAccess, hlslMemberSites, hlslStructs} = require('../out/hlslMembers');
 const {analyzePreprocessor} = require('../out/preprocessor');
 
 function member(source, base = 100) {
@@ -91,10 +91,10 @@ test('indexes duplicate top-level structs with modifiers, semantics and varying 
         const start = base + source.indexOf(name);
         return {name, type, start, end: start + name.length};
     }
-    assert.deepEqual(result, [
-        {fields: [field('position', 'float4'), field('bases', 'float3x3[2]'), field('other', 'float3x3[COUNT][3]'),
-            field('sampleValue', 'vector<float,4>'), field('second', 'vector<float,4>')]},
-        {fields: [field('enabled', 'half')]},
+    assert.deepEqual(result.map(({fields}) => fields), [
+        [field('position', 'float4'), field('bases', 'float3x3[2]'), field('other', 'float3x3[COUNT][3]'),
+            field('sampleValue', 'vector<float,4>'), field('second', 'vector<float,4>')],
+        [field('enabled', 'half')],
     ]);
 });
 
@@ -115,5 +115,53 @@ test('filters inherited declarations, macros, strings and method members', () =>
     ].join('\n');
     const structures = hlslStructs({text: source, offset: 1}, 'Value');
     assert.deepEqual(structures.map(item => item.fields.map(field => field.name)), [['scalar', 'afterMethod']]);
+    assert.equal(structures[0].hasMethods, true);
     assert.deepEqual(hlslStructs({text: source, offset: 0}, 'Value[]'), []);
+});
+
+test('enumerates full top-level struct declarations and exact UTF-16 spans', () => {
+    const declarations = ['struct Vertex { float position; };', 'struct Pixel\r\n{ float depth; } ;'];
+    const text = '// 🎨\r\n' + declarations.join('\r\n') +
+        '\r\nstruct Forward;\r\nstruct Child : Vertex { float other; };\r\n' +
+        'namespace Nested { struct Inner { float ignored; }; }';
+    const offset = 37;
+    const segment = {offset, text};
+    const result = hlslStructs(segment);
+    assert.deepEqual(result.map(({type}) => type), ['Vertex', 'Pixel']);
+    assert.deepEqual(result.map(({start, end}) => text.slice(start - offset, end - offset)), declarations);
+    assert.equal(result[0].start, offset + text.indexOf(declarations[0]));
+    assert.deepEqual(hlslStructs(segment, 'Pixel'), [result[1]]);
+});
+
+test('indexes explicit member sites once per segment, retaining unresolved receivers', () => {
+    const lines = [
+        '// 🎨 value.field',
+        '#define FIELD value.field \\',
+        '         + ptr->field',
+        'const string text = "value.field";',
+        '/* value.field */',
+        'float field = 0;',
+        'float shortLiteral = 1.e2;',
+        'float x = payload.layers[i].field;',
+        'float y = elements[indices[ix]].field;',
+        'float z = build().field;',
+        'float p = ptr->field;',
+        'float w = nested->child.field;',
+        'value.field();',
+        'value /* comment */ . field;',
+        'value.otherField;',
+    ];
+    const text = lines.join('\r\n');
+    const offset = 200;
+    const sites = hlslMemberSites({text, offset}, 'field');
+    assert.equal(sites.length, 7);
+    assert.deepEqual(sites.map(({start, end}) => text.slice(start - offset, end - offset)), Array(7).fill('field'));
+    assert.deepEqual(sites.map(({start}) => start), lines.slice(7, 14).map(line =>
+        offset + text.indexOf(line) + line.indexOf('field')));
+    assert.deepEqual(sites.map(({access}) => access?.receiver), ['payload', 'elements',
+        undefined, undefined, undefined, undefined, undefined]);
+    assert.deepEqual(sites[0].access.parents, [{name: 'layers', indices: 1}]);
+    assert.equal(sites[1].access.receiverIndices, 1);
+    assert.equal(sites[0].access.prefix, 'field');
+    assert.deepEqual(hlslMemberSites({text, offset}, 'e2'), []);
 });
