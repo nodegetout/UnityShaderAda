@@ -57,3 +57,12 @@
 | Live Testing 的 Pass 编译 | Unity 6.7.1f1 Metal 通过可选 Editor 包接受 VS Code 选择的 Pass 和同名 Pass 的显式变体关键字，回传编译结果和可跳转的诊断。测试覆盖过期源码、无效 Pass、无效关键字和工程路径限制。实时渲染、场景材质关键字、Compute 实时编译与其他运行环境待验收。 |
 
 [模板复现步骤](../tests/unity-template-smoke/README.md) · [实时编译复现步骤](../tests/unity-live-bridge/README.md)
+
+## 0.8.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| ShaderLab 颜色 | VS Code 内置 ShaderLab 和可选 UnityShader 语言模式均验证了 `Color` 色块、RGBA 编辑和注释、换行保留。由 VS Code 生成的 Shader 在 Unity 6.7.1f1 Metal、Gamma 色彩空间下编译，材质四通道与输入吻合，HDR 默认值和 Vector 属性保持各自的值与类型。HDR 色块与 Linear 色彩空间仍待验收。 |
+| Unity 7 Beta 实时编译 | 增补 0.7.0 VSIX 与 Unity 7.0.0b2 Metal 的联测，验证独立 HLSL Pass、显式关键字和真实诊断回传。URP、HDRP 及其他平台的实时编译另行验收。 |
+
+[颜色测试复现步骤](../tests/unity-color-smoke/README.md) · [Unity 7 Beta 实时编译记录](../tests/unity-live-bridge/README.md)

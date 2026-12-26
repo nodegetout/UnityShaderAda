@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.8.0 ShaderLab 颜色选择器
+
+VS Code 在 `Properties` 块中的 `Color` 默认值旁显示色块。使用颜色选择器编辑 RGBA 值时，原有注释和换行会保留。每个通道都在 0 到 1 范围内时可使用选择器，超出范围的 HDR 值可直接在源码中编辑。
+
+[颜色选择器实机测试](tests/unity-color-smoke/README.md)
+
 ### 0.7.0 Shader 模板与 Unity 实时编译
 
 - **UnityShaderAda: New Shader** 从 Built-in Unlit、Built-in Surface、URP Unlit、HDRP Unlit 和 Compute 模板创建待保存文档。ShaderLab 和 HLSL 中也可插入常用片段。
