@@ -73,8 +73,11 @@ exports.run = async () => {
         assert.ok(!results.some(item => item.kind?.value === kind && item.edit), 'Unsafe extraction: ' + anchor);
     }
 
-    for (const expression of ['input + 3.0f', 'input * 2']) {
-        const available = await actions(controls, expression);
+    for (const [expression, anchor] of [
+        ['input + 3.0f', 'return input + 3.0f;'],
+        ['input * 2', 'return input * 2;'],
+    ]) {
+        const available = await actions(controls, expression, anchor);
         const positive = available.find(action => action.title === title('extractedValue'));
         assert.ok(positive?.edit, 'Expected a typed extraction: ' + expression);
         const edits = positive.edit.entries().flatMap(([, changes]) => changes);
