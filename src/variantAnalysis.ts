@@ -16,6 +16,8 @@ export interface VariantSource {
 export interface VariantAnalysis {
     active?: VariantSource;
     sources: VariantSource[];
+    macroNames: ReadonlySet<string>;
+    complete: boolean;
 }
 
 export async function analyzeVariant(
@@ -27,14 +29,17 @@ export async function analyzeVariant(
     resolve: (file: string, specifier: string) => Promise<string | undefined>,
     cancelled: () => boolean,
     environment: VariantEnvironment = {},
+    prelude: readonly string[] = [],
 ): Promise<VariantAnalysis> {
     const sources: VariantSource[] = [];
+    const macroNames = new Set<string>();
     const root = path.normalize(pass.file);
     const query = path.normalize(queryFile);
     const stack = new Set<string>();
     const textCache = new Map<string, string>();
     let active: VariantSource | undefined;
     let remainingIncludes = 512;
+    let complete = true;
 
     async function visit(file: string, originalText: string, segments: Segment[], initialMacros: ReadonlyMap<string, string>) {
         if (cancelled()) return initialMacros;
@@ -69,6 +74,8 @@ export async function analyzeVariant(
                 return visit(target, text, [{text, offset: 0}], includeMacros);
             }, capture);
             macros = parsed.macros;
+            complete &&= parsed.complete;
+            for (const name of parsed.macroNames) macroNames.add(name);
             if (parsed.macrosAtOffset) result.cursorMacros = parsed.macrosAtOffset;
             const evaluated = {text: withoutComments(parsed.text), offset: segment.offset};
             if (segment === program) result.segments.unshift(evaluated);
@@ -85,11 +92,24 @@ export async function analyzeVariant(
     }
 
     const source = await read(root);
-    if (source === undefined || !pass.segments.length) return {sources};
+    if (source === undefined || !pass.segments.length) return {sources, macroNames, complete: false};
     textCache.set(root, source);
+    let macros: ReadonlyMap<string, string> = new Map([...initial, ...variantEnvironmentMacros(environment)]);
+    for (const include of prelude) {
+        if (cancelled()) break;
+        const resolved = await resolve(root, include);
+        const target = resolved && path.normalize(resolved);
+        const text = target ? await read(target) : undefined;
+        if (!target || text === undefined) {
+            complete = false;
+            continue;
+        }
+        textCache.set(target, text);
+        macros = await visit(target, text, [{text, offset: 0}], macros);
+    }
     await visit(root, source, pass.segments.map(segment => ({
         offset: segment.offset,
         text: source.slice(segment.offset, segment.offset + segment.text.length)
-    })), new Map([...initial, ...variantEnvironmentMacros(environment)]));
-    return {active, sources};
+    })), macros);
+    return {active, sources, macroNames, complete: complete && !cancelled()};
 }

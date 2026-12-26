@@ -34,7 +34,7 @@ function removable(segment: Segment, name: string, offset: number, previous: str
 interface LocalDeclaration extends HlslUnusedLocal { read: boolean; mask?: bigint }
 
 /** Find unused local variables and assignments using the same lexical binding rules. */
-export function hlslLocalDiagnostics(segment: Segment, macros: ReadonlySet<string> = new Set()) {
+export function hlslLocalDiagnostics(segment: Segment, macros: ReadonlySet<string> = new Set(), uncertain: readonly Span[] = []) {
     const locals: HlslUnusedLocal[] = [];
     const assignments: HlslUnusedAssignment[] = [];
     const scan = scanHlslFunctionBindings(segment);
@@ -44,7 +44,7 @@ export function hlslLocalDiagnostics(segment: Segment, macros: ReadonlySet<strin
         !declaration.qualified && declaration.definition ? [declaration.definition] : []);
     for (const struct of hlslStructs(segment)) functions.push(...struct.methods ?? []);
     for (const fn of functions) {
-        if (fn.end - fn.start > 32768) continue;
+        if (fn.end - fn.start > 32768 || uncertain.some(span => span.start < fn.end && fn.start < span.end)) continue;
         const text = segment.text.slice(fn.start - segment.offset, fn.end - segment.offset);
         const clean = cleanHlsl(text);
         if (/^[ \t]*#/m.test(withoutComments(text)) || /\b(?:switch|typedef|struct|class|goto|asm)\b/.test(clean)) continue;

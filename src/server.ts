@@ -5,7 +5,7 @@ import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
     Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity, DiagnosticTag,
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification,
-    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat,
+    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, LSPErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat,
     SemanticTokensBuilder, SemanticTokenTypes, SemanticTokenModifiers, Diagnostic, CodeAction, CodeActionKind
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
@@ -21,6 +21,7 @@ import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans
 import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { hlslLocalDiagnostics } from './hlslUnusedLocals';
+import { hlslVariantDiagnostics } from './hlslVariantDiagnostics';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
 import { computeKernelContexts, computeKernels, isKernelCompletion } from './computeKernels';
@@ -74,6 +75,9 @@ const unityShaderSpellingCode = 'unity-shader-spelling';
 
 let workspaceRoots: string[] = [];
 let supportsWatchers = false;
+let supportsDiagnosticRefresh = false;
+let diagnosticContextRevision = 0;
+let diagnosticRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 const semanticKinds = {
     intrinsic: SemanticTokenTypes.function,
     semantic: SemanticTokenTypes.enumMember,
@@ -83,6 +87,7 @@ const semanticKinds = {
 const semanticLegend = {tokenTypes: Object.values(semanticKinds), tokenModifiers: [SemanticTokenModifiers.defaultLibrary]};
 connection.onInitialize(params => {
     supportsWatchers = params.capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
+    supportsDiagnosticRefresh = params.capabilities.workspace?.diagnostics?.refreshSupport === true;
     const folders = params.workspaceFolders?.map(folder => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
     workspaceRoots = folders.filter(uri => uri.startsWith('file:')).map(uri => fileURLToPath(uri));
     return {
@@ -99,6 +104,17 @@ connection.onInitialize(params => {
         }
     };
 });
+
+function diagnosticContextChanged() {
+    diagnosticContextRevision++;
+    if (!supportsDiagnosticRefresh || diagnosticRefreshTimer !== undefined) return;
+    diagnosticRefreshTimer = setTimeout(() => {
+        diagnosticRefreshTimer = undefined;
+        void Promise.resolve(connection.languages.diagnostics.refresh()).catch(error => {
+            connection.console.warn('Could not refresh shader diagnostics: ' + String(error));
+        });
+    }, 40);
+}
 
 async function environment(doc: TextDocument) {
     const directory = path.dirname(fileURLToPath(doc.uri));
@@ -213,15 +229,15 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
     return {env, resolve, groups: applyVariantSkips(catalog.groups, skippedKeywords), origins, incomplete: catalog.incomplete};
 }
 
-async function preview(doc: TextDocument, offset: number, token: CancellationToken) {
+async function preview(doc: TextDocument, offset: number, token: CancellationToken, forDiagnostics = false) {
     if (!isCompute(doc) && !variantSelections.size && !selectedPasses.has(doc.uri)) return;
     const pass = await currentPass(doc, offset);
     if (!pass || !isPreviewEnabled(doc, pass)) return;
-    return previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token));
+    return previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token), forDiagnostics);
 }
 
 async function previewInPass(doc: TextDocument, offset: number, token: CancellationToken, pass: ShaderPassContext,
-    {groups, env, resolve, incomplete}: Awaited<ReturnType<typeof variantCatalog>>) {
+    {groups, env, resolve, incomplete}: Awaited<ReturnType<typeof variantCatalog>>, forDiagnostics = false) {
     if (incomplete || token.isCancellationRequested) return;
     const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {});
     for (const [name, value] of pass.kernelMacros ?? []) {
@@ -231,8 +247,10 @@ async function previewInPass(doc: TextDocument, offset: number, token: Cancellat
     if (version) macros.set('UNITY_VERSION', version);
     const target = variantTargets.get(pass.id);
     const environment = isCompute(doc) ? {...target, stage: 'compute' as const} : target;
+    const prelude = forDiagnostics && env.editorIncludes && /^CGPROGRAM\b/.test(pass.segments[0]?.text ?? '')
+        ? ['HLSLSupport.cginc', 'UnityShaderVariables.cginc'] : [];
     const analysis = await analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, readSource,
-        resolve, () => token.isCancellationRequested, environment);
+        resolve, () => token.isCancellationRequested, environment, prelude);
     return {analysis, keywords: groups.flatMap(group => group.keywords)};
 }
 
@@ -254,12 +272,15 @@ connection.onRequest(variantRequests.passes, async ({uri, shaders}: {uri: string
 
 connection.onRequest(variantRequests.selectPass, ({uri, id}: {uri: string; id?: string}) => {
     if (!id) {
-        selectedPasses.delete(uri);
+        if (selectedPasses.delete(uri)) diagnosticContextChanged();
         return true;
     }
     const pass = passOptions.get(uri)?.get(id);
     if (!pass) return false;
-    selectedPasses.set(uri, pass);
+    if (selectedPasses.get(uri)?.id !== id) {
+        selectedPasses.set(uri, pass);
+        diagnosticContextChanged();
+    }
     return true;
 });
 
@@ -273,11 +294,14 @@ connection.onRequest(variantRequests.selectComputeKernel, ({uri, name}: {uri: st
     const doc = documents.get(uri);
     if (!doc || !isCompute(doc)) return false;
     if (name === undefined) {
-        selectedComputeKernels.delete(uri);
+        if (selectedComputeKernels.delete(uri)) diagnosticContextChanged();
         return true;
     }
     if (!computeKernelContexts(doc.getText()).some(kernel => kernel.name === name)) return false;
-    selectedComputeKernels.set(uri, name);
+    if (selectedComputeKernels.get(uri) !== name) {
+        selectedComputeKernels.set(uri, name);
+        diagnosticContextChanged();
+    }
     return true;
 });
 
@@ -317,6 +341,7 @@ connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocati
     if (request.mode) {
         if (request.mode === 'static') variantTargets.delete(pass.id);
         variantSelections.set(pass.id, request.mode === 'static' ? null : {});
+        diagnosticContextChanged();
         return true;
     }
     const catalog = await variantCatalog(doc, pass, token);
@@ -326,6 +351,7 @@ connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocati
     if (!group || keyword === undefined || (!group.keywords.includes(keyword) && !(group.allowsNone && keyword === '')))
         return false;
     variantSelections.set(pass.id, {...variantSelections.get(pass.id), [group.id]: keyword});
+    diagnosticContextChanged();
     return true;
 });
 
@@ -350,6 +376,7 @@ connection.onRequest(variantRequests.selectTarget, async (request: ShaderLocatio
     } else {
         variantTargets.delete(pass.id);
     }
+    diagnosticContextChanged();
     return true;
 });
 
@@ -373,7 +400,10 @@ connection.onRequest(variantRequests.selectMaterial, async (request: ShaderLocat
     }
     if (stripped.size) return {unresolved: [...stripped]};
     const {selections, unresolved} = materialVariantSelections(groups, request.keywords);
-    if (!unresolved.length) variantSelections.set(pass.id, selections);
+    if (!unresolved.length) {
+        variantSelections.set(pass.id, selections);
+        diagnosticContextChanged();
+    }
     return {unresolved};
 });
 
@@ -1475,9 +1505,12 @@ async function unusedLocalsInScope(doc: TextDocument, scopes: Segment[], token: 
     const segment = {offset: active.offset, text: original.slice(active.offset, active.offset + active.text.length)};
     const preliminary = hlslLocalDiagnostics(segment);
     const first = preliminary.locals[0] ?? preliminary.assignments[0];
-    if (!first || token.isCancellationRequested) return;
-    const context = await localMacroContext(doc, first.start, scopes, token, true);
-    if (context) return hlslLocalDiagnostics(segment, context.macros);
+    const context = first && !token.isCancellationRequested && await localMacroContext(doc, first.start, scopes, token, true);
+    const invariant = context ? hlslLocalDiagnostics(segment, context.macros) : {locals: [], assignments: []};
+    if (!doc.uri.startsWith('file:') || token.isCancellationRequested || !segment.text.length) return invariant;
+    const selected = await preview(doc, segment.offset, token, true);
+    return (selected && hlslVariantDiagnostics(selected.analysis, path.normalize(fileURLToPath(doc.uri)), original,
+        segment, invariant)) ?? invariant;
 }
 
 connection.onCodeAction(async (request, token) => {
@@ -1490,7 +1523,8 @@ connection.onCodeAction(async (request, token) => {
         if (diagnostic.source !== 'UnityShaderAda') continue;
         if (diagnostic.code === unusedLocalCode || diagnostic.code === unusedAssignmentCode) {
             const version: unknown = diagnostic.data?.version;
-            if (version !== doc.version) continue;
+            const revision: unknown = diagnostic.data?.contextRevision;
+            if (version !== doc.version || revision !== diagnosticContextRevision) continue;
             const start = doc.offsetAt(diagnostic.range.start);
             const end = doc.offsetAt(diagnostic.range.end);
             const scopes = visibleSegments(doc.getText(), start, isShaderLab(doc));
@@ -1500,7 +1534,7 @@ connection.onCodeAction(async (request, token) => {
             const analysis = await unused.get(key);
             const matches = diagnostic.code === unusedLocalCode ? analysis?.locals : analysis?.assignments;
             const issue = matches?.find(issue => issue.start === start && issue.end === end);
-            if (!issue?.removal || doc.version !== version || token.isCancellationRequested) continue;
+            if (!issue?.removal || doc.version !== version || revision !== diagnosticContextRevision || token.isCancellationRequested) continue;
             const edit = TextDocumentEdit.create({uri: doc.uri, version: doc.version},
                 [TextEdit.del(sourceRange(doc, issue.removal))]);
             const title = 'kind' in issue ? issue.kind === 'initializer' ? `Remove unused initializer of '${issue.name}'` :
@@ -1524,6 +1558,7 @@ connection.onCodeAction(async (request, token) => {
 connection.languages.diagnostics.on(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     const items = [];
+    const contextRevision = diagnosticContextRevision;
     if (doc && !isCsharp(doc)) {
         const env = await environment(doc);
         const version = doc.version;
@@ -1544,12 +1579,12 @@ connection.languages.diagnostics.on(async (request, token) => {
                 items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Hint, tags: [DiagnosticTag.Unnecessary],
                     source: 'UnityShaderAda', code: unusedLocalCode,
                     message: issue.assigned ? `Local '${issue.name}' is assigned but never read.` : `Local '${issue.name}' is never read.`,
-                    data: {version}});
+                    data: {version, contextRevision}});
             }
             for (const issue of analysis?.assignments ?? []) {
                 items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Hint, tags: [DiagnosticTag.Unnecessary],
                     source: 'UnityShaderAda', code: unusedAssignmentCode, message: `Value assigned to '${issue.name}' is never read.`,
-                    data: {version}});
+                    data: {version, contextRevision}});
             }
         }
         if (isShaderLab(doc)) {
@@ -1613,6 +1648,8 @@ connection.languages.diagnostics.on(async (request, token) => {
             }
         }
     }
+    if (contextRevision !== diagnosticContextRevision)
+        throw new ResponseError(LSPErrorCodes.ServerCancelled, 'Shader context changed during diagnostics.', {retriggerRequest: true});
     return {kind: DocumentDiagnosticReportKind.Full, items};
 });
 documents.onDidOpen(async ({document}) => {

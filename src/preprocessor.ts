@@ -108,18 +108,21 @@ interface Frame {
     remaining: Truth;
     macros: Map<string,string>;
     uncertain: Set<string>;
+    seenElse: boolean;
 }
 
 export async function analyzePreprocessor(source: string, initial: ReadonlyMap<string,string>,
     include?: (specifier: string, offset: number, macros: ReadonlyMap<string,string>) => Promise<ReadonlyMap<string,string> | undefined>,
     captureOffset?: number) {
     let macros = new Map(initial);
+    const macroNames = new Set(macros.keys());
     const frames: Frame[] = [];
     const inactive: {start:number; end:number}[] = [];
     const uncertain: {start:number; end:number}[] = [];
     const parts: string[] = [];
     let macrosAtOffset: Map<string,string> | undefined;
     let active: Truth = true;
+    let complete = true;
     const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
     const seen = withoutComments(source.replace(/\\\r?\n/g, splice => ' '.repeat(splice.length)));
     for (const match of source.matchAll(/(?:\\\r?\n|[^\r\n])*(?:\r?\n|\r|$)/g)) {
@@ -140,10 +143,12 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
             const condition = kind === 'if' ? evaluate(argument, macros) :
                 /^[A-Za-z_]\w*$/.test(argument) ? defined(argument, macros) : undefined;
             const chosen = kind === 'ifndef' ? not(condition) : condition;
-            frames.push({parent: active, remaining: not(chosen), macros: new Map(macros), uncertain: new Set()});
+            frames.push({parent: active, remaining: not(chosen), macros: new Map(macros), uncertain: new Set(), seenElse: false});
             active = and(active, chosen);
             control = true;
         } else if (frame && (kind === 'elif' || kind === 'else')) {
+            if (frame.seenElse) complete = false;
+            frame.seenElse ||= kind === 'else';
             if (previous === undefined) macros = new Map(frame.macros);
             const condition = kind === 'else' ? true : evaluate(argument, frame.macros);
             active = and(frame.parent, and(frame.remaining, condition));
@@ -155,22 +160,25 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
             active = frame.parent;
             frames.pop();
             control = true;
+        } else if (kind === 'elif' || kind === 'else' || kind === 'endif') {
+            complete = false;
         } else if (active !== false && (kind === 'define' || kind === 'undef')) {
             const declaration = /^([A-Za-z_]\w*)(.*)$/.exec(argument);
             if (declaration) {
                 const [,name,value] = declaration;
+                macroNames.add(name);
                 if (active === undefined) {
                     for (const enclosing of frames) enclosing.uncertain.add(name);
                     macros.set(name, unknownMacro);
                 } else if (kind === 'undef') macros.delete(name);
                 else macros.set(name, value.startsWith('(') ? '\0function' : value.trim());
             }
-        } else if (active === true && include && (kind === 'include' || kind === 'include_with_pragmas')) {
+        } else if (active !== false && include && (kind === 'include' || kind === 'include_with_pragmas')) {
             const locator = /^(?:"([^"]+)"|<([^>]+)>)$/.exec(argument);
-            if (locator) {
-                const result = await include(locator[1] ?? locator[2], start + original.indexOf('#'), new Map(macros));
-                if (result) macros = new Map(result);
-            }
+            const result = active === true && locator &&
+                await include(locator[1] ?? locator[2], start + original.indexOf('#'), new Map(macros));
+            if (result) macros = new Map(result);
+            else complete = false;
         }
         if (!control && active !== true) {
             const target = active === false ? inactive : uncertain;
@@ -182,5 +190,5 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
         parts.push(control || ambiguousDirective || active === false ? blank(original) : original);
     }
     if (captureOffset === source.length) macrosAtOffset = new Map(macros);
-    return {text: parts.join(''), inactive, uncertain, macros, macrosAtOffset};
+    return {text: parts.join(''), inactive, uncertain, macros, macrosAtOffset, macroNames, complete: complete && !frames.length};
 }
