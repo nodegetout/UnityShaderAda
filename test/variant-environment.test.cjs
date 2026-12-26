@@ -41,3 +41,45 @@ other
     assert.ok(unknownStage.text.includes('metalFragment') && unknownStage.text.includes('other'));
     assert.ok(!unknownStage.text.includes('vulkan'));
 });
+
+test('selects desktop/mobile platform class independently from graphics API and stage', async () => {
+    const {platformClasses} = require('../out/variantEnvironment');
+    assert.deepEqual(platformClasses, ['desktop', 'mobile']);
+    const desktop = 'SHADER_API_DESKTOP';
+    const mobile = 'SHADER_API_MOBILE';
+    assert.equal(variantEnvironmentMacros({graphicsApi: 'metal'}).get(desktop), unknownMacro);
+    assert.equal(variantEnvironmentMacros({graphicsApi: 'metal'}).get(mobile), unknownMacro);
+    assert.ok(!resolvesVariantMacro(desktop, {graphicsApi: 'metal'}));
+    const selection = {platformClass: 'mobile'};
+    const macros = variantEnvironmentMacros(selection);
+    assert.equal(macros.get(mobile), '1');
+    assert.ok(!macros.has(desktop));
+    assert.ok(resolvesVariantMacro(desktop, selection));
+    assert.ok(resolvesVariantMacro(mobile, selection));
+    assert.equal(macros.get('SHADER_API_METAL'), unknownMacro);
+    assert.equal(macros.get('SHADER_STAGE_GEOMETRY'), unknownMacro);
+    assert.ok(!resolvesVariantMacro('SHADER_API_METAL', selection));
+
+    const source = `#if defined(${desktop}) && defined(SHADER_API_METAL) && defined(SHADER_STAGE_HULL)
+desktopMetalHull
+#elif defined(${mobile}) && !defined(${desktop}) && defined(SHADER_API_METAL) && SHADER_STAGE_HULL == 1
+mobileMetalHull
+#endif`;
+    const target = {graphicsApi: 'metal', stage: 'hull'};
+    for (const platformClass of platformClasses) {
+        const resolved = await analyzePreprocessor(source, variantEnvironmentMacros({...target, platformClass}));
+        for (const candidate of platformClasses) {
+            assert.equal(resolved.text.includes(candidate + 'MetalHull'), platformClass === candidate);
+        }
+        assert.equal(resolved.text.length, source.length);
+    }
+    for (const stage of ['geometry', 'hull', 'domain']) {
+        const selected = {stage};
+        const onlyStage = variantEnvironmentMacros(selected);
+        for (const candidate of shaderStages) {
+            const name = 'SHADER_STAGE_' + candidate.toUpperCase();
+            assert.equal(onlyStage.get(name), stage === candidate ? '1' : undefined);
+            assert.ok(resolvesVariantMacro(name, selected));
+        }
+    }
+});

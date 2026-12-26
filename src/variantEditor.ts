@@ -11,7 +11,10 @@ const selectVariantCommand = 'unityShaderAda.selectVariant';
 const selectTargetCommand = 'unityShaderAda.selectVariantTarget';
 const showCombinationsCommand = 'unityShaderAda.showVariantCombinations';
 const apiLabels = {d3d11: 'Direct3D 11', glcore: 'OpenGL Core', gles3: 'OpenGL ES 3', metal: 'Metal', vulkan: 'Vulkan'};
-const stageLabels = {vertex: 'Vertex', fragment: 'Fragment', compute: 'Compute'};
+const stageLabels = {
+    vertex: 'Vertex', fragment: 'Fragment', compute: 'Compute',
+    geometry: 'Geometry', hull: 'Hull', domain: 'Domain',
+};
 const countFormat = new Intl.NumberFormat('en-US');
 
 function shaderEditor(editor?: vscode.TextEditor) {

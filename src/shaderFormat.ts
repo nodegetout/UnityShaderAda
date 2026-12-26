@@ -1,3 +1,5 @@
+export type ShaderPreprocessorStyle = 'hierarchy' | 'followCode' | 'flushLeft' | 'preservePreprocessor';
+
 interface FormatOptions {
     tabSize: number;
     insertSpaces: boolean;
@@ -5,6 +7,7 @@ interface FormatOptions {
     startLine?: number;
     endLine?: number;
     indentCbuffer?: boolean;
+    preprocessorStyle?: ShaderPreprocessorStyle;
 }
 
 interface LexicalState {
@@ -118,6 +121,7 @@ function cbufferIndentation(lines: readonly string[], shaderlab: boolean): Set<n
 export function formatShader(source: string, options: FormatOptions): string {
     const tabSize = Number.isFinite(options.tabSize) ? Math.min(16, Math.max(1, Math.floor(options.tabSize))) : 4;
     const indent = options.insertSpaces ? ' '.repeat(tabSize) : '\t';
+    const preprocessorStyle = options.preprocessorStyle ?? 'hierarchy';
     const lines = source.split(/(\r\n|\n|\r)/);
     const cbufferLines = options.indentCbuffer ? cbufferIndentation(lines, options.shaderlab) : undefined;
     const conditions: {base: number; branches: number[]; hasElse: boolean}[] = [];
@@ -145,12 +149,16 @@ export function formatShader(source: string, options: FormatOptions): string {
 
         const closesProgram = program && new RegExp('^' + program.end + '\\b').test(code);
         const leadingClosers = /^(?:}\s*)+/.exec(code)?.[0].match(/}/g)?.length ?? 0;
-        const ppDepth = conditions.length - Number(Boolean(condition && sibling));
+        const ppDepth = preprocessorStyle === 'hierarchy'
+            ? conditions.length - Number(Boolean(condition && sibling))
+            : 0;
         const cbufferDepth = !directive && cbufferLines?.has(index) ? 1 : 0;
         const lineDepth = Math.max(0, (closesProgram && program ? program.base : depth - leadingClosers) + ppDepth + cbufferDepth);
-        if (!preserve && line.trim() && lineNumber >= (options.startLine ?? 0)
+        const preserveDirective = directive && preprocessorStyle === 'preservePreprocessor';
+        const leftmostDirective = directive && preprocessorStyle === 'flushLeft';
+        if (!preserve && !preserveDirective && line.trim() && lineNumber >= (options.startLine ?? 0)
             && lineNumber <= (options.endLine ?? Number.POSITIVE_INFINITY)) {
-            lines[index] = indent.repeat(lineDepth) + line.replace(/^[ \t]+/, '');
+            lines[index] = indent.repeat(leftmostDirective ? 0 : lineDepth) + line.replace(/^[ \t]+/, '');
         }
 
         if (nested) conditions.push({base: depth, branches: [], hasElse: false});
