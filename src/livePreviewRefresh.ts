@@ -4,6 +4,7 @@ export interface LivePreviewSource {
     shaderPath: string;
     projectRoot: string;
     materialPath?: string;
+    meshPath?: string;
 }
 
 export interface SavedShaderSource {
@@ -45,5 +46,7 @@ export function shouldRefreshLivePreview(preview: LivePreviewSource, saved: Save
     if (file === shader) return true;
     if (preview.materialPath && owner === root && file === absolute(preview.materialPath) &&
         paths.extname(file).toLowerCase() === '.mat' && inside(root, file)) return true;
+    if (preview.meshPath && owner === root && file === absolute(preview.meshPath) &&
+        /\.(?:asset|fbx|obj|dae)$/i.test(file) && inside(root, file)) return true;
     return owner === root && includeExtensions.has(paths.extname(file).toLowerCase()) && inside(root, file);
 }

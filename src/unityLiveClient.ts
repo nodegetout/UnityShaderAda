@@ -221,9 +221,10 @@ function material(value: unknown): value is UnityLiveMaterial {
     return (parts[0] === 'Assets' || parts[0] === 'Packages') && assetParts(parts);
 }
 
-function renderPreview(value: unknown): UnityLivePreview {
+function renderPreview(value: unknown, mesh: boolean): UnityLivePreview {
     if (!record(value) || value.width !== 128 || value.height !== 128 || typeof value.pngBase64 !== 'string' ||
-        !isPreviewPng(value.pngBase64, 128, 128, 128 * 1024, true)) throw new Error('Invalid Unity bridge preview image.');
+        !isPreviewPng(value.pngBase64, 128, 128, 128 * 1024, mesh ? [2, 6] : [6]))
+        throw new Error('Invalid Unity bridge preview image.');
     return {width: value.width, height: value.height, pngBase64: value.pngBase64};
 }
 
@@ -339,7 +340,7 @@ function response(data: unknown, id: string, session: string, request: UnityLive
     if (data.ok && request.materialAssetPath === undefined &&
         (data.materialAssetPath || data.materialSha256)) throw new Error('Unexpected material in Unity bridge result.');
     const meshResult = data.ok ? validatedMeshResult(data, request) : {};
-    const preview = isRender && data.ok ? renderPreview(data.preview) : undefined;
+    const preview = isRender && data.ok ? renderPreview(data.preview, request.operation === 'renderMesh') : undefined;
     return {
         ok: data.ok, error: data.error as string | undefined, assetPath: request.assetPath,
         sourceSha256: data.sourceSha256,

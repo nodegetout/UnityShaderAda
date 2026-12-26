@@ -34,6 +34,7 @@ namespace Nodegetout.UnityShaderAda
         public string name;
         public string localId;
         public int subMeshCount;
+        public bool isMain;
     }
 
     internal static class MeshPreviewRenderer
@@ -70,8 +71,14 @@ namespace Nodegetout.UnityShaderAda
 
         internal static MeshPreviewInfo Describe(string id, Mesh mesh)
         {
-            var name = mesh.name ?? "";
-            return new MeshPreviewInfo { name = name.Length <= 256 ? name : name.Substring(0, 256), localId = id, subMeshCount = mesh.subMeshCount };
+            var name = string.IsNullOrEmpty(mesh.name) ? "Mesh " + id : mesh.name;
+            return new MeshPreviewInfo
+            {
+                name = name.Length <= 256 ? name : name.Substring(0, 256),
+                localId = id,
+                subMeshCount = mesh.subMeshCount,
+                isMain = AssetDatabase.IsMainAsset(mesh)
+            };
         }
 
         internal static Texture2D Render(Mesh mesh, int subMesh, Material material, MeshPreviewCamera view, int size)

@@ -166,8 +166,26 @@ namespace Nodegetout.UnityShaderAda
                 if (age.TotalSeconds > 120 || age.TotalSeconds < -5)
                     return;
                 var json = Utf8.GetString(ReadBounded(file, RequestBytes));
-                request = new Request { passIndex = int.MinValue };
+                // JsonUtility can instantiate omitted inline objects. Sentinels retain
+                // the difference between an absent object and explicit numeric fields.
+                request = new Request
+                {
+                    passIndex = int.MinValue,
+                    mesh = new MeshPreviewSelection { subMeshIndex = int.MinValue },
+                    camera = new MeshPreviewCamera { azimuth = int.MinValue, elevation = int.MinValue, fieldOfView = int.MinValue }
+                };
                 JsonUtility.FromJsonOverwrite(json, request);
+                if (request.camera != null && request.camera.azimuth == int.MinValue &&
+                    request.camera.elevation == int.MinValue && request.camera.fieldOfView == int.MinValue)
+                    request.camera = null;
+                if (request.mesh != null && request.mesh.subMeshIndex == int.MinValue)
+                {
+                    if (string.IsNullOrEmpty(request.mesh.primitive) && string.IsNullOrEmpty(request.mesh.assetPath) &&
+                        string.IsNullOrEmpty(request.mesh.sha256) && string.IsNullOrEmpty(request.mesh.localId))
+                        request.mesh = null;
+                    else if (request.operation == "meshes")
+                        request.mesh.subMeshIndex = 0;
+                }
                 if (request.operation != "render" && request.operation != "renderMesh" && request.operation != "meshes" &&
                     request.passIndex == int.MinValue)
                     request.passIndex = 0;
@@ -586,7 +604,7 @@ namespace Nodegetout.UnityShaderAda
                 if (!string.IsNullOrEmpty(mesh.primitive))
                 {
                     if (request.operation != "renderMesh" || !MeshPreviewRenderer.IsPrimitive(mesh.primitive) || mesh.subMeshIndex != 0 ||
-                        mesh.assetPath != null || mesh.sha256 != null || mesh.localId != null)
+                        !string.IsNullOrEmpty(mesh.assetPath) || !string.IsNullOrEmpty(mesh.sha256) || !string.IsNullOrEmpty(mesh.localId))
                         return false;
                 }
                 else
@@ -594,9 +612,9 @@ namespace Nodegetout.UnityShaderAda
                     var extension = Path.GetExtension(mesh.assetPath) ?? "";
                     if (!MeshPreviewRenderer.IsMeshExtension(extension) || !IsProjectAssetPath(mesh.assetPath, extension) ||
                         !HashPattern.IsMatch(mesh.sha256 ?? "") ||
-                        (mesh.localId != null && (!long.TryParse(mesh.localId, NumberStyles.AllowLeadingSign,
+                        (!string.IsNullOrEmpty(mesh.localId) && (!long.TryParse(mesh.localId, NumberStyles.AllowLeadingSign,
                             CultureInfo.InvariantCulture, out long localId) || localId.ToString(CultureInfo.InvariantCulture) != mesh.localId)) ||
-                        (request.operation == "meshes" && (mesh.localId != null || mesh.subMeshIndex != 0 || request.keywords != null)))
+                        (request.operation == "meshes" && (!string.IsNullOrEmpty(mesh.localId) || mesh.subMeshIndex != 0 || request.keywords != null)))
                         return false;
                     meshSource = Path.Combine(Project, mesh.assetPath);
                     if (!IsSafePath(meshSource) || !File.Exists(meshSource) ||
