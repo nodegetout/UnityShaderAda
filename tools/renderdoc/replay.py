@@ -1,15 +1,22 @@
 """Read-only RenderDoc 1.43 replay bridge. Requests and responses use NDJSON."""
 
+import base64
 import importlib
 import json
 import os
+import struct
 import sys
+import tempfile
 from pathlib import Path
 
 MAX_LINE = 64 * 1024
 MAX_OUTPUT = 1024 * 1024
 MAX_ACTIONS = 100_000
 MAX_TEXTURES = 512
+MAX_PNG_BYTES = 700 * 1024
+MAX_PREVIEW_DIMENSION = 1024
+MAX_PREVIEW_PIXELS = 512 * 512
+UNSET = object()
 STAGES = ('Vertex', 'Hull', 'Domain', 'Geometry', 'Pixel', 'Compute', 'Task', 'Mesh',
           'RayGen', 'Intersection', 'AnyHit', 'ClosestHit', 'Miss', 'Callable')
 
@@ -165,7 +172,7 @@ class Replay:
         if self.controller is None:
             raise ReplayError('no_capture', 'Open a local RenderDoc capture first.')
 
-    def inspect(self, event_id):
+    def inspect(self, event_id, bound_views=None):
         self.require_capture()
         event_id = integer(event_id, 'eventId', 1, 0xffffffff)
         if event_id not in self.events:
@@ -188,6 +195,8 @@ class Replay:
             if len(textures) >= MAX_TEXTURES:
                 truncated = True
                 return
+            if bound_views is not None:
+                bound_views.setdefault(key, descriptor)
             textures.append({
                 'usage': usage, 'stage': stage, 'slot': slot, 'arrayElement': array_element,
                 'resourceId': key, 'name': self.resources.get(key, key),
@@ -220,6 +229,72 @@ class Replay:
                 'textures': textures, 'truncated': truncated}
 
 
+    def texture(self, params):
+        if params.keys() - {'eventId', 'resourceId', 'mip', 'slice'}:
+            raise ReplayError('invalid_request', 'Unknown texture preview parameter.')
+        event_id = integer(params.get('eventId'), 'eventId', 1, 0xffffffff)
+        resource = params.get('resourceId')
+        if not isinstance(resource, str) or not 1 <= len(resource) <= 256 or '\0' in resource:
+            raise ReplayError('invalid_request', 'Provide the bound texture resourceId.')
+        requested_mip = params.get('mip', UNSET)
+        requested_slice = params.get('slice', UNSET)
+        if requested_mip is not UNSET:
+            integer(requested_mip, 'mip', 0, 31)
+        if requested_slice is not UNSET:
+            integer(requested_slice, 'slice', 0, 0x7fffffff)
+
+        views = {}
+        self.inspect(event_id, views)
+        if resource not in views:
+            raise ReplayError('texture_not_bound', 'The texture is not listed in the selected event bindings.')
+        texture, view = self.textures[resource], views[resource]
+        if int(texture.depth) != 1:
+            raise ReplayError('texture_preview_unsupported', '3D texture volume readback is not supported.')
+        array_size = integer(int(texture.arraysize), 'texture arraySize', 1, 0x7fffffff)
+        mip_count = integer(int(texture.mips), 'texture mip count', 1, 32)
+        slice_index = integer(int(view.firstSlice) if requested_slice is UNSET else requested_slice,
+                              'slice', 0, array_size - 1)
+        start = integer(int(view.firstMip) if requested_mip is UNSET else requested_mip, 'mip', 0, mip_count - 1)
+        end = mip_count if requested_mip is UNSET else start + 1
+        texture_width = integer(int(texture.width), 'texture width', 1, 0xffffffff)
+        texture_height = integer(int(texture.height), 'texture height', 1, 0xffffffff)
+        for mip in range(start, end):
+            width, height = max(1, texture_width >> mip), max(1, texture_height >> mip)
+            if max(width, height) > MAX_PREVIEW_DIMENSION or width * height > MAX_PREVIEW_PIXELS:
+                continue
+            png = self.save_png(texture.resourceId, mip, slice_index, width, height)
+            if png is not None:
+                return {'eventId': event_id, 'resourceId': resource, 'mip': mip, 'slice': slice_index,
+                        'width': width, 'height': height, 'pngBase64': base64.b64encode(png).decode('ascii')}
+        raise ReplayError('texture_preview_too_large', 'The requested texture has no selected mip within the PNG preview limits.')
+
+    def save_png(self, resource_id, mip, slice_index, width, height):
+        rd = self.backend
+        save = rd.TextureSave()
+        save.resourceId = resource_id
+        save.destType = rd.FileType.PNG
+        save.mip = mip
+        save.slice.sliceIndex = slice_index
+        try:
+            with tempfile.TemporaryDirectory(prefix='unityshaderada-rdoc-') as directory:
+                target = Path(directory) / 'texture.png'
+                result = self.controller.SaveTexture(save, str(target))
+                if result != rd.ResultCode.Succeeded:
+                    raise ReplayError('texture_save_failed', 'RenderDoc could not save the texture: ' + label(result))
+                with target.open('rb') as output:
+                    png = output.read(MAX_PNG_BYTES + 1)
+        except OSError as exc:
+            raise ReplayError('texture_save_failed', 'Cannot read the temporary RenderDoc PNG: ' + label(exc))
+        if len(png) > MAX_PNG_BYTES:
+            return None
+        if (len(png) < 45 or png[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR' or
+                struct.unpack('>II', png[16:24]) != (width, height) or
+                png[24] != 8 or png[25] not in (0, 2, 4, 6) or png[26:29] != b'\0\0\0' or
+                png[-12:] != b'\x00\x00\x00\x00IEND\xae\x42\x60\x82'):
+            raise ReplayError('texture_save_failed', 'RenderDoc returned a PNG with unexpected dimensions or encoding.')
+        return png
+
+
 def reply(output, envelope):
     line = json.dumps(envelope, ensure_ascii=True, separators=(',', ':')) + '\n'
     if len(line) > MAX_OUTPUT:
@@ -235,6 +310,7 @@ def serve(stdin, output, replay):
         'open': lambda p: replay.open(p.get('path')),
         'actions': lambda p: replay.list_actions(p.get('offset', 0), p.get('limit', 100)),
         'inspect': lambda p: replay.inspect(p.get('eventId')),
+        'texture': replay.texture,
         'close': lambda p: replay.close(),
         'shutdown': lambda p: replay.shutdown(),
     }

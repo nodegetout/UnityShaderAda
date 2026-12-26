@@ -23,18 +23,21 @@ Send one UTF-8 JSON object per line, using `id` (a nonempty string of up to 128 
 | `open` | `path`: absolute local `.rdc` path | `graphicsApi`, `actionCount` |
 | `actions` | Optional `offset` and `limit`. Defaults are 0 and 100, with a limit of 250. | Flat pre-order `actions` with `eventId`, `actionId`, `parentEventId`, `depth`, `name`, `flags`, `indexCount`, `instanceCount`; plus `total` and nullable `nextOffset`. |
 | `inspect` | `eventId` from an action in the open capture | `eventId`, `pipeline` (API, topology and bound shader stage IDs and entry points), `textures` (used shader textures and bound color/depth outputs), `truncated`. |
+| `texture` | `eventId`, bound `resourceId`, optional zero-based `mip` and `slice`. | `eventId`, `resourceId`, actual `mip` and `slice`, `width`, `height`, and `pngBase64`. |
 | `close` | None | Closes the capture and replay controller. |
 | `shutdown` | None | Closes the capture, shuts down the replay subsystem and exits. |
 
-Texture `slot` is the reflected resource index for shader textures and the attachment index for outputs. Shader rows include the stage and reflected array element. Texture entries reference a resource ID and carry its label, size, mip count, array size and format. Up to 512 entries are returned per action. The current view covers the draw/action tree, bound pipeline stages and texture metadata. Pixel and vertex debugging, Shader source breakpoints, and texture previews are separate from these metadata operations. [Rider Frame Viewer scope](https://www.jetbrains.com/help/rider/Frame_Viewer.html)
+Texture `slot` is the reflected resource index for shader textures and the attachment index for outputs. Shader rows include the stage and reflected array element. Texture entries reference a resource ID and carry its label, size, mip count, array size and format. Up to 512 entries are returned per action. The current view covers the draw/action tree, bound pipeline stages and texture metadata. The texture operation adds a bounded PNG preview. Pixel and vertex debugging and Shader source breakpoints remain separate. [Rider Frame Viewer scope](https://www.jetbrains.com/help/rider/Frame_Viewer.html)
+
+The texture request replays the specified event and checks the requested resource against its visible texture bindings. The first matching view supplies default mip and slice. With mip omitted, the bridge selects the first native mip within the 1024-per-side, 512²-pixel and 700 KiB PNG limits. An explicit mip must fit at its native dimensions. The current export covers 2D textures and individual 2D array or cubemap slices. Volume textures remain metadata-only. PNG bytes come from RenderDoc's `SaveTexture` in an isolated temporary directory that is removed after success or failure. [RenderDoc v1.43 SaveTexture declarations](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/renderdoc_replay.h) · [TextureSave and slice mapping](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/control_types.h)
 
 ## Verification
 
 ```sh
-python -B tests/renderdoc-replay/test_replay.py
+python -B -m unittest discover -s tests/renderdoc-replay
 ```
 
-The mock tests exercise action hierarchy, pagination, event validation, resource bindings, unsupported replay, cleanup, and stdout isolation with native-style FD output. The development machine is macOS arm64 with no installed RenderDoc Python module or executable. Windows replay against an authorized local capture requires a Windows verification environment.
+The mock tests exercise action hierarchy, pagination, event validation, resource bindings, unsupported replay, cleanup, and stdout isolation with native-style FD output, texture mip selection, PNG header limits, resource-binding verification, and temporary-file cleanup. The development machine is macOS arm64 with no installed RenderDoc Python module or executable. Windows replay against an authorized local capture requires a Windows verification environment.
 
 The isolated VS Code host test loads the bundled Python adapter with a mock RenderDoc module. It checks opening a fixture capture, loading a second page, retrieving metadata for events on both pages, and releasing capture resources on close. Run `npm run compile`, then the command below. Set `ADA_EXTENSION_ROOT` to test an installed VSIX instead.
 
