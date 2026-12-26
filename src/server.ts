@@ -32,6 +32,7 @@ import { readPipelineContext } from './pipeline';
 import { shaderEntries } from './entries';
 import { compatibilityIssues } from './compatibility';
 import { readEditorVersion } from './editor';
+import { unityVersionMacro } from './unityVersionMacro';
 import { completeInclude } from './includeCompletion';
 import { resolveInclude } from './includes';
 import { regions, visibleSegments, functionOffset, withoutComments, Segment } from './shader';
@@ -146,6 +147,8 @@ async function preview(doc: TextDocument, offset: number, token: CancellationTok
     const groups = readVariantGroups(pass.segments.map(segment => segment.text));
     const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {});
     const env = await environment(doc);
+    const version = env.version && unityVersionMacro(env.version);
+    if (version) macros.set('UNITY_VERSION', version);
     const analysis = await analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, readSource,
         (file, specifier) => resolveInclude(specifier, file, env.root, env.editorIncludes),
         () => token.isCancellationRequested, variantTargets.get(pass.id));
@@ -606,7 +609,22 @@ connection.onHover(async (request, token) => {
             return {contents: {kind: 'plaintext', value: 'Unity ' + env.version + '\n' + pipeline}};
         }
     }
-    const targetLocation = await target(doc, doc.offsetAt(request.position), token);
+    const offset = doc.offsetAt(request.position);
+    const macro = [...lineText.matchAll(/\bUNITY_VERSION\b/g)].some(match =>
+        match.index <= request.position.character && request.position.character <= match.index + match[0].length);
+    if (macro && (doc.languageId === 'hlsl' || isShaderLab(doc))) {
+        const source = doc.getText();
+        const segment = visibleSegments(source, offset, isShaderLab(doc))[0];
+        if (segment && !inCommentOrString(source.slice(segment.offset, offset))) {
+            const env = await environment(doc);
+            const value = env.version && unityVersionMacro(env.version);
+            if (value) return {contents: [
+                {language: 'hlsl', value: '#define UNITY_VERSION ' + value},
+                'Unity ' + env.version
+            ]};
+        }
+    }
+    const targetLocation = await target(doc, offset, token);
     const result = Array.isArray(targetLocation) ? targetLocation[0] : targetLocation;
     if (!result) return;
     const file = await loadDocument(fileURLToPath(result.uri));

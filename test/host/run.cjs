@@ -40,6 +40,21 @@ try {
         write('Assets/ExtraConsumer.compute', '#pragma kernel Test RENAMED_BY_COMPUTE=1\n#include "Shared.hlsl"\n');
         write('Assets/Ambiguous.hlsl', 'float Conditional(float value) {\n#if FEATURE\nreturn value;\n#else\nreturn value + 1;\n#endif\n}\n');
     }
+    if (env.ADA_UNITY_MACRO_TEST) {
+        write('Assets/UnityVersion.shader', [
+            'Shader "Fixtures/UnityVersion" { SubShader { Pass { HLSLPROGRAM',
+            '#if UNITY_VERSION >= 70000000',
+            'float VersionTint() { return 0.7; }',
+            '#elif UNITY_VERSION >= 60000000',
+            'float VersionTint() { return 0.6; }',
+            '#else',
+            'float VersionTint() { return 0.2; }',
+            '#endif',
+            '// UNITY_VERSION in a comment',
+            'float Frag() : SV_Target { return VersionTint(); }',
+            'ENDHLSL } } }'
+        ].join('\n'));
+    }
     if (env.ADA_COLOR_TEST) {
         write('Assets/PropertyColors.shader', [
             'Shader "Fixtures/PropertyColors" {',
@@ -188,6 +203,7 @@ try {
         [env.ADA_SHADER_NAMES_TEST, 'shader-names.cjs'],
         [env.ADA_SIGNATURE_TEST, 'signatures.cjs'],
         [env.ADA_HLSL_LOCAL_TEST, 'hlsl-local-rename.cjs'],
+        [env.ADA_UNITY_MACRO_TEST, 'unity-version-macro.cjs'],
         [env.ADA_COLOR_TEST, 'property-colors.cjs'],
         [env.ADA_TEMPLATE_TEST, 'templates.cjs']
     ];
