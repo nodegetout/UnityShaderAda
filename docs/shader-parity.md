@@ -375,3 +375,13 @@
 已解析的 Shader 关键字、宏和 Kernel 参与检查。动态 include、未解析的依赖和未知分支使用静态诊断或保留不确定状态。跨函数赋值流和 Windows 原生 RenderDoc 仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-variant-diagnostics/README.md) · [Unity 隐式快捷关键字](https://docs.unity3d.com/cn/2021.3/Manual/SL-MultipleProgramVariants.html) · [Unity 编译器内置宏](https://docs.unity.com/en-us/engine/6000.0/script-reference/unityengine/rendering/builtinshaderdefine)
+
+## 0.45.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL `out` 和 `inout` 实参可写性 | 隔离 VS Code 精确标记字面量、算术表达式、只读实参、重复 swizzle 和 `sincos` 输出字面量。测试覆盖 Cg 隐式 Unity include、宏遮蔽、普通输入重载、可写 swizzle 和变体切换。Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在标记调用处拒绝五个负例，合法 `OutputA` 读回 `[0, 255, 0, 255]`，`CSMain` 读回 `1.0`。 |
+
+覆盖能够从源码或已选 Pass 上下文确定的直接函数调用。完整参数类型转换、结构体方法调用的重载解析以及 Windows 原生 RenderDoc 调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-output-arguments/README.md) · [HLSL `sincos` 输出参数](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-sincos)

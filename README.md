@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.45.0 HLSL 输出参数检查
+
+VS Code 会在 `out` 或 `inout` 参数接收到不可写的实参时标出具体表达式。检查覆盖字面量、临时计算结果、只读变量和重复分量的 swizzle，也适用于 `sincos` 等内置函数的输出位置。诊断随所选变体更新，遇到可能匹配的普通输入重载、宏或未确定的声明时会暂缓报告。
+
+[VS Code 与 Unity 编译、渲染验证](tests/unity-hlsl-output-arguments/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.44.0 随 Pass 和变体切换的 HLSL 诊断
 
 切换共享 include 的 Pass、Shader 关键字、编译目标或 Compute Kernel 时，VS Code 会重新计算未读取局部变量和冗余赋值提示。编译上下文无法确定的分支会保留不确定状态，例如未选择的雾效和色彩空间。删除快速修复仍要求源码在静态检查中能证明可安全删除。
