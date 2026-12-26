@@ -1,3 +1,4 @@
+export type ShaderBraceStyle = 'preserve' | 'allman';
 export type ShaderPreprocessorStyle = 'hierarchy' | 'followCode' | 'flushLeft' | 'preservePreprocessor';
 
 interface FormatOptions {
@@ -8,12 +9,14 @@ interface FormatOptions {
     endLine?: number;
     indentCbuffer?: boolean;
     preprocessorStyle?: ShaderPreprocessorStyle;
+    braceStyle?: ShaderBraceStyle;
 }
 
 interface LexicalState {
     blockComment: boolean;
     quote: string;
     lineComment: boolean;
+    lastOpeningBrace?: number;
 }
 
 function codeOnLine(line: string, state: LexicalState, keepQuoteToken: boolean): string {
@@ -40,6 +43,7 @@ function codeOnLine(line: string, state: LexicalState, keepQuoteToken: boolean):
             state.quote = char;
             code += keepQuoteToken ? '@' : ' ';
         } else {
+            if (char === '{') state.lastOpeningBrace = index;
             code += char;
         }
     }
@@ -58,10 +62,11 @@ function* shaderLines(lines: readonly string[], keepQuoteToken = false) {
         const line = lines[index];
         const preserve = state.blockComment || Boolean(state.quote) || continuation;
         const continued = continuation;
+        state.lastOpeningBrace = undefined;
         const code = state.lineComment ? '' : codeOnLine(line, state, keepQuoteToken);
         continuation = line.endsWith('\\');
         state.lineComment &&= continuation;
-        yield {index, line, code, preserve, continued, continuation};
+        yield {index, line, code, preserve, continued, continuation, openingBrace: state.lastOpeningBrace};
     }
 }
 
@@ -117,12 +122,33 @@ function cbufferIndentation(lines: readonly string[], shaderlab: boolean): Set<n
     return interiors;
 }
 
-/** Change only leading indentation. Line bounds are zero-based and inclusive. */
+function splitAllmanBraces(lines: readonly string[], startLine: number, endLine: number): string[] {
+    const formatted: string[] = [];
+    for (const {index, line, code, preserve, continuation, openingBrace} of shaderLines(lines, true)) {
+        const lineNumber = index / 2;
+        const newline = lines[index + 1];
+        if (lineNumber >= startLine && lineNumber <= endLine && !preserve && !continuation &&
+            !directiveName.test(code) && openingBrace !== undefined && code.endsWith('{') && code !== '{') {
+            const prefix = line.slice(0, openingBrace).replace(/[ \t]+$/, '');
+            formatted.push(prefix, newline ?? lines[index - 1] ?? '\n', line.slice(openingBrace));
+        } else {
+            formatted.push(line);
+        }
+        if (newline !== undefined) formatted.push(newline);
+    }
+    return formatted;
+}
+
+/** Format indentation and optionally opening braces. Line bounds are zero-based and inclusive in the input. */
 export function formatShader(source: string, options: FormatOptions): string {
     const tabSize = Number.isFinite(options.tabSize) ? Math.min(16, Math.max(1, Math.floor(options.tabSize))) : 4;
     const indent = options.insertSpaces ? ' '.repeat(tabSize) : '\t';
     const preprocessorStyle = options.preprocessorStyle ?? 'hierarchy';
-    const lines = source.split(/(\r\n|\n|\r)/);
+    const originalLines = source.split(/(\r\n|\n|\r)/);
+    const startLine = options.startLine ?? 0;
+    const endLine = options.endLine ?? Number.POSITIVE_INFINITY;
+    const lines = options.braceStyle === 'allman' ? splitAllmanBraces(originalLines, startLine, endLine) : originalLines;
+    const addedLines = (lines.length - originalLines.length) / 2;
     const cbufferLines = options.indentCbuffer ? cbufferIndentation(lines, options.shaderlab) : undefined;
     const conditions: {base: number; branches: number[]; hasElse: boolean}[] = [];
     let depth = 0;
@@ -156,8 +182,8 @@ export function formatShader(source: string, options: FormatOptions): string {
         const lineDepth = Math.max(0, (closesProgram && program ? program.base : depth - leadingClosers) + ppDepth + cbufferDepth);
         const preserveDirective = directive && preprocessorStyle === 'preservePreprocessor';
         const leftmostDirective = directive && preprocessorStyle === 'flushLeft';
-        if (!preserve && !preserveDirective && line.trim() && lineNumber >= (options.startLine ?? 0)
-            && lineNumber <= (options.endLine ?? Number.POSITIVE_INFINITY)) {
+        if (!preserve && !preserveDirective && line.trim() && lineNumber >= startLine
+            && lineNumber <= endLine + addedLines) {
             lines[index] = indent.repeat(leftmostDirective ? 0 : lineDepth) + line.replace(/^[ \t]+/, '');
         }
 

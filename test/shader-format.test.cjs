@@ -225,3 +225,64 @@ test('retains branch scope convergence even if directive indentation is disabled
         assert.match(result, /#endif\n {4}call\(\);\n {2}\}\n\}/);
     }
 });
+
+test('optionally moves attached opening braces without touching lexical content', () => {
+    const input = [
+        'Shader "Fixture/{Name}" {',
+        'SubShader {',
+        'Pass { /* pass opener */',
+        'HLSLPROGRAM',
+        '#define WRAP(x) { \\',
+        '\t if (x) { \\',
+        '  } }',
+        'void Draw() { // comment ends with {',
+        '/* literal {',
+        '  comment body { */',
+        'const string Text = "{ //";',
+        'if (enabled) {',
+        'Draw();',
+        '}',
+        'if (ready /* { */) { /* nested {',
+        '  comment continuation */',
+        '}',
+        'if (inlineBody) { Draw(); }',
+        '}',
+        'ENDHLSL',
+        '}',
+        '}',
+        '}',
+        '',
+    ].join('\r\n');
+    const options = {shaderlab: true, tabSize: 2, insertSpaces: true};
+    const preserve = formatShader(input, options);
+    assert.equal(formatShader(input, {...options, braceStyle: 'preserve'}), preserve);
+    const allman = {...options, braceStyle: 'allman'};
+    const formatted = formatShader(input, allman);
+    assert.match(formatted, /^Shader "Fixture\/\{Name\}"\r\n\{\r\n  SubShader\r\n  \{\r\n    Pass\r\n    \{ \/\* pass opener \*\//);
+    assert.ok(formatted.includes('#define WRAP(x) { \\\r\n\t if (x) { \\\r\n  } }'));
+    assert.ok(formatted.includes('void Draw()\r\n        { // comment ends with {'));
+    assert.ok(formatted.includes('if (enabled)\r\n          {'));
+    assert.ok(formatted.includes('if (ready /* { */)\r\n          { /* nested {\r\n  comment continuation */'));
+    assert.ok(formatted.includes('const string Text = "{ //";'));
+    assert.ok(formatted.includes('if (inlineBody) { Draw(); }'));
+    assert.equal(formatted.replace(/\r\n/g, '').includes('\n'), false);
+    assert.equal(formatShader(formatted, allman), formatted);
+});
+
+test('limits Allman changes to original selected lines and preserves the final newline state', () => {
+    const input = ['void F() {', 'if (selected) {', '\tSelected();', '\t}', '  if (unselected) {', '  }', '}'].join('\r\n');
+    const options = {shaderlab: false, tabSize: 2, insertSpaces: true, braceStyle: 'allman'};
+    const expected = [
+        'void F() {',
+        '  if (selected)',
+        '  {',
+        '    Selected();',
+        '  }',
+        '  if (unselected) {',
+        '  }',
+        '}',
+    ].join('\r\n');
+    assert.equal(formatShader(input, {...options, startLine: 1, endLine: 3}), expected);
+    assert.equal(formatShader('void F() {', options), 'void F()\n{');
+    assert.equal(formatShader('void F()\rif (x) {', options), 'void F()\rif (x)\r{');
+});
