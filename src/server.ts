@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -7,6 +7,7 @@ import {
     DocumentDiagnosticReportKind, CancellationToken
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { macEditorIncludes } from './hub';
 import { missingLocalEntries } from './entries';
 import { compatibilityIssues } from './compatibility';
 import { readEditorVersion } from './editor';
@@ -40,12 +41,7 @@ async function environment(doc: TextDocument) {
     });
     let editorIncludes: string | undefined = configured || undefined;
     if (!editorIncludes && version && /^[\w.-]+$/.test(version)) {
-        if (process.platform === 'darwin') {
-            const contents = path.join('/Applications/Unity/Hub/Editor', version, 'Unity.app/Contents');
-            const modern = path.join(contents, 'Resources/CGIncludes');
-            editorIncludes = await stat(modern).then(s => s.isDirectory(), () => false)
-                ? modern : path.join(contents, 'CGIncludes');
-        }
+        if (process.platform === 'darwin') editorIncludes = await macEditorIncludes(version);
         if (process.platform === 'win32')
             editorIncludes = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Unity/Hub/Editor', version, 'Editor/Data/CGIncludes');
     }
