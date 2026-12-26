@@ -1,0 +1,35 @@
+# RenderDoc replay bridge
+
+This adapter inspects existing local RenderDoc capture files. It opens one capture at a time and returns the action tree plus texture bindings and a summary of the active shader pipeline for a selected action. It uses RenderDoc 1.43's replay API and descriptor model.
+
+## Windows setup
+
+Build the native Python replay module using the official RenderDoc source and build instructions. Run the adapter with the same CPython version and architecture as the module build. Put the build's module on `PYTHONPATH` and its same-build `renderdoc.dll` alongside the module or in the DLL search path. The adapter expects this locally configured installation.
+
+[RenderDoc official source v1.43](https://github.com/baldurk/renderdoc/tree/v1.43) · [Standalone Python replay setup and ABI requirements](https://github.com/baldurk/renderdoc/blob/v1.43/docs/python_api/examples/renderdoc_intro.rst) · [Replay pipeline API](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/pipestate.h)
+
+```sh
+python tools/renderdoc/replay.py
+```
+
+## Protocol
+
+Send one UTF-8 JSON object per line, using `id` (a nonempty string of up to 128 characters), `method`, and optional `params` (an object). Each reply echoes `id` and contains either `ok:true` with `result` or `ok:false` with `error.code` and `error.message`. The protocol uses stdout, with logging on stderr. Request lines are capped at 64 KiB, and response frames at 1 MiB.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `open` | `path`: absolute local `.rdc` path | `graphicsApi`, `actionCount` |
+| `actions` | Optional `offset` and `limit`. Defaults are 0 and 100, with a limit of 250. | Flat pre-order `actions` with `eventId`, `actionId`, `parentEventId`, `depth`, `name`, `flags`, `indexCount`, `instanceCount`; plus `total` and nullable `nextOffset`. |
+| `inspect` | `eventId` from an action in the open capture | `eventId`, `pipeline` (API, topology and bound shader stage IDs and entry points), `textures` (used shader textures and bound color/depth outputs), `truncated`. |
+| `close` | None | Closes the capture and replay controller. |
+| `shutdown` | None | Closes the capture, shuts down the replay subsystem and exits. |
+
+Texture `slot` is the reflected resource index for shader textures and the attachment index for outputs. Shader rows include the stage and reflected array element. Texture entries reference a resource ID and carry its label, size, mip count, array size and format. Up to 512 entries are returned per action. The current view covers the draw/action tree, bound pipeline stages and texture metadata. Pixel and vertex debugging, Shader source breakpoints, and texture previews are separate from these metadata operations. [Rider Frame Viewer scope](https://www.jetbrains.com/help/rider/Frame_Viewer.html)
+
+## Verification
+
+```sh
+python -B tests/renderdoc-replay/test_replay.py
+```
+
+The mock tests exercise action hierarchy, pagination, event validation, resource bindings, unsupported replay, cleanup, and stdout isolation with native-style FD output. The development machine is macOS arm64 with no installed RenderDoc Python module or executable. Windows replay against an authorized local capture requires a Windows verification environment.
