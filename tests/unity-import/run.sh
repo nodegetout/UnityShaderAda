@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 2 || ! -x "$1" || ! "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+[abfp][0-9]+$ ]]; then
+if [[ $# -ne 2 || ! "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+[abfp][0-9]+$ ]]; then
     echo "Usage: $0 /path/to/Unity VERSION" >&2
+    exit 2
+fi
+
+if [[ ! -x "$1" ]]; then
+    printf 'Unity executable is unavailable: %s\n' "$1" >&2
     exit 2
 fi
 
