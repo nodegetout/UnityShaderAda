@@ -1,0 +1,12 @@
+#pragma kernel CSMain
+#include "SignatureDefinition.hlsl"
+
+RWStructuredBuffer<float> Output;
+
+[numthreads(1, 1, 1)]
+void CSMain(uint3 index : SV_DispatchThreadID)
+{
+    float reordered = CombineSignature(float(0.25f), float2(0.125f, 0.25f));
+    float neighbor = CombineSignature(float2(0.125f, 0.0f), float2(0.0f, 0.375f));
+    Output[index.x] = reordered + neighbor;
+}
