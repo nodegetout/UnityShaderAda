@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -16,6 +17,8 @@ namespace Nodegetout.UnityShaderAda
         private const int RequestBytes = 16 * 1024;
         private const int SourceBytes = 4 * 1024 * 1024;
         private const int MaxPasses = 256;
+        private const int PreviewSize = 128;
+        private const int PreviewPngBytes = 128 * 1024;
         private static readonly string Session = Guid.NewGuid().ToString("N");
         private static readonly string Project = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
         private static readonly string Queue = Path.Combine(Project, "Temp", "UnityShaderAda", "v1");
@@ -50,6 +53,8 @@ namespace Nodegetout.UnityShaderAda
             public string sourceSha256;
             public string materialAssetPath;
             public string materialSha256;
+            public MeshPreviewSelection mesh;
+            public MeshPreviewCamera camera;
         }
 
         [Serializable]
@@ -70,6 +75,9 @@ namespace Nodegetout.UnityShaderAda
             public Preview preview;
             public string materialAssetPath;
             public string materialSha256;
+            public MeshPreviewSelection mesh;
+            public MeshPreviewInfo[] meshes;
+            public MeshPreviewCamera camera;
         }
 
         [Serializable]
@@ -160,7 +168,8 @@ namespace Nodegetout.UnityShaderAda
                 var json = Utf8.GetString(ReadBounded(file, RequestBytes));
                 request = new Request { passIndex = int.MinValue };
                 JsonUtility.FromJsonOverwrite(json, request);
-                if (request.operation != "render" && request.passIndex == int.MinValue)
+                if (request.operation != "render" && request.operation != "renderMesh" && request.operation != "meshes" &&
+                    request.passIndex == int.MinValue)
                     request.passIndex = 0;
             }
             catch (ArgumentException) { return; }
@@ -194,7 +203,7 @@ namespace Nodegetout.UnityShaderAda
 
         private static void Execute(Request request, Response response)
         {
-            if (!Validate(request, out var source, out var materialSource))
+            if (!Validate(request, out var source, out var materialSource, out var meshSource))
             {
                 response.error = "Invalid operation, pass, keywords, SHA-256, or project-local Shader or Material path.";
                 return;
@@ -210,6 +219,27 @@ namespace Nodegetout.UnityShaderAda
             if (request.operation == "materials")
             {
                 ReadMaterials(request, response, source);
+                return;
+            }
+            if (meshSource != null && !MatchesSource(meshSource, request.mesh.sha256, MeshPreviewRenderer.MaxMeshBytes))
+            {
+                response.error = "The Mesh asset changed or exceeded the supported size after the request was created.";
+                return;
+            }
+            if (request.operation == "meshes")
+            {
+                var entries = new List<MeshPreviewInfo>();
+                foreach (var entry in MeshPreviewRenderer.ReadMeshes(request.mesh.assetPath))
+                    entries.Add(MeshPreviewRenderer.Describe(entry.Key, entry.Value));
+                if (!MatchesSource(source, response.sourceSha256) ||
+                    !MatchesSource(meshSource, request.mesh.sha256, MeshPreviewRenderer.MaxMeshBytes))
+                {
+                    response.error = "The Shader or Mesh asset changed during enumeration.";
+                    return;
+                }
+                response.mesh = request.mesh;
+                response.meshes = entries.ToArray();
+                response.ok = true;
                 return;
             }
 
@@ -264,7 +294,7 @@ namespace Nodegetout.UnityShaderAda
                     return;
                 }
 
-                if (request.passIndex >= material.passCount)
+                if (request.operation != "renderMesh" && request.passIndex >= material.passCount)
                 {
                     response.error = "The requested pass is unavailable in this Shader.";
                     return;
@@ -284,6 +314,11 @@ namespace Nodegetout.UnityShaderAda
                     material.EnableKeyword(keyword);
                 }
                 response.keywords = material.shaderKeywords;
+                if (request.operation == "renderMesh")
+                {
+                    RenderMesh(request, response, material);
+                    return;
+                }
                 ShaderUtil.CompilePass(material, request.passIndex, true);
                 response.diagnostics = Messages(shader, request.assetPath);
                 response.compiled = ShaderUtil.IsPassCompiled(material, request.passIndex) && !ShaderUtil.ShaderHasError(shader);
@@ -304,22 +339,82 @@ namespace Nodegetout.UnityShaderAda
             {
                 UnityEngine.Object.DestroyImmediate(material);
                 var shaderCurrent = MatchesSource(source, response.sourceSha256);
-                if (!shaderCurrent || (savedMaterial != null &&
-                    (EditorUtility.IsDirty(savedMaterial) || !MatchesSource(materialSource, request.materialSha256))))
+                var materialCurrent = savedMaterial == null ||
+                    (!EditorUtility.IsDirty(savedMaterial) && MatchesSource(materialSource, request.materialSha256));
+                var meshCurrent = meshSource == null || MatchesSource(meshSource, request.mesh.sha256, MeshPreviewRenderer.MaxMeshBytes);
+                if (!shaderCurrent || !materialCurrent || !meshCurrent)
                 {
                     response.ok = false;
                     response.compiled = false;
-                    response.error = shaderCurrent ? "The Material changed during the request." : "The Shader source changed during the request.";
+                    response.error = !shaderCurrent ? "The Shader source changed during the request." :
+                        !materialCurrent ? "The Material changed during the request." : "The Mesh asset changed during the request.";
                     response.diagnostics = null;
                     response.preview = null;
                 }
             }
         }
 
+        private static void RenderMesh(Request request, Response response, Material material)
+        {
+            var selection = request.mesh;
+            var camera = request.camera ?? new MeshPreviewCamera();
+            if (!material.shader.isSupported || material.passCount == 0 || ShaderUtil.ShaderHasError(material.shader))
+            {
+                response.error = "The Shader is unavailable for mesh preview in the current render pipeline.";
+                return;
+            }
+
+            Mesh mesh = null;
+            Texture2D pixels = null;
+            var generated = !string.IsNullOrEmpty(selection.primitive);
+            try
+            {
+                if (generated) mesh = MeshPreviewRenderer.BuildPrimitive(selection.primitive);
+                else
+                {
+                    var entries = MeshPreviewRenderer.ReadMeshes(selection.assetPath);
+                    if (string.IsNullOrEmpty(selection.localId) && entries.Count == 1)
+                        foreach (var entry in entries)
+                            selection.localId = entry.Key;
+                    if (string.IsNullOrEmpty(selection.localId) || !entries.TryGetValue(selection.localId, out mesh))
+                    {
+                        response.error = "The requested Mesh is unavailable. Choose a Mesh subasset from the asset.";
+                        return;
+                    }
+                }
+                pixels = MeshPreviewRenderer.Render(mesh, selection.subMeshIndex, material, camera, PreviewSize);
+                response.diagnostics = Messages(material.shader, request.assetPath);
+                if (ShaderUtil.ShaderHasError(material.shader))
+                {
+                    response.error = "Unity reported a Shader compile error while rendering the Mesh.";
+                    return;
+                }
+                response.preview = EncodePreview(pixels);
+                response.compiled = true;
+                response.mesh = selection;
+                response.camera = camera;
+                response.ok = true;
+            }
+            finally
+            {
+                if (pixels != null) UnityEngine.Object.DestroyImmediate(pixels);
+                if (generated && mesh != null) UnityEngine.Object.DestroyImmediate(mesh);
+            }
+        }
+
+        private static Preview EncodePreview(Texture2D pixels)
+        {
+            if (pixels == null || pixels.width != PreviewSize || pixels.height != PreviewSize)
+                throw new InvalidOperationException("Unity did not produce a 128 × 128 preview.");
+            var png = pixels.EncodeToPNG();
+            if (png == null || png.Length == 0 || png.Length > PreviewPngBytes)
+                throw new InvalidOperationException("Unity could not encode the preview within its size limit.");
+            return new Preview { width = PreviewSize, height = PreviewSize, pngBase64 = Convert.ToBase64String(png) };
+        }
+
         private static Preview RenderPreview(Material material, int passIndex, Texture input)
         {
-            const int size = 128;
-            const int maxPngBytes = 128 * 1024;
+            const int size = PreviewSize;
             if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null ||
                 !SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGB32))
                 throw new InvalidOperationException("Shader previews require a graphics device with an ARGB32 render target.");
@@ -341,10 +436,7 @@ namespace Nodegetout.UnityShaderAda
                 RenderTexture.active = target;
                 pixels = new Texture2D(size, size, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
                 pixels.ReadPixels(new Rect(0, 0, size, size), 0, 0, false);
-                var png = pixels.EncodeToPNG();
-                if (png == null || png.Length == 0 || png.Length > maxPngBytes)
-                    throw new InvalidOperationException("Unity could not encode the preview within its size limit.");
-                return new Preview { width = size, height = size, pngBase64 = Convert.ToBase64String(png) };
+                return EncodePreview(pixels);
             }
             finally
             {
@@ -462,28 +554,61 @@ namespace Nodegetout.UnityShaderAda
             return true;
         }
 
-        private static bool Validate(Request request, out string source, out string materialSource)
+        private static bool Validate(Request request, out string source, out string materialSource, out string meshSource)
         {
             source = null;
             materialSource = null;
+            meshSource = null;
             var asset = request.assetPath;
+            var meshOperation = request.operation == "renderMesh" || request.operation == "meshes";
             if ((request.operation != "inspect" && request.operation != "compile" &&
-                 request.operation != "materials" && request.operation != "render") ||
-                request.passIndex < 0 || request.passIndex >= MaxPasses || !IsProjectAssetPath(asset, ".shader"))
+                 request.operation != "materials" && request.operation != "render" && !meshOperation) ||
+                (meshOperation ? request.passIndex != int.MinValue : request.passIndex < 0 || request.passIndex >= MaxPasses) ||
+                !IsProjectAssetPath(asset, ".shader"))
                 return false;
 
             if (request.materialAssetPath != null || request.materialSha256 != null)
             {
-                if (request.operation != "render" || !IsProjectAssetPath(request.materialAssetPath, ".mat") ||
+                if ((request.operation != "render" && request.operation != "renderMesh") ||
+                    !IsProjectAssetPath(request.materialAssetPath, ".mat") ||
                     !HashPattern.IsMatch(request.materialSha256 ?? ""))
                     return false;
                 materialSource = Path.Combine(Project, request.materialAssetPath);
                 if (!IsSafePath(materialSource) || !File.Exists(materialSource))
                     return false;
             }
+            if (meshOperation)
+            {
+                var mesh = request.mesh;
+                if (mesh == null || mesh.subMeshIndex < 0 || mesh.subMeshIndex >= MeshPreviewRenderer.MaxSubMeshes ||
+                    (request.camera != null && (request.operation != "renderMesh" || !request.camera.Valid)))
+                    return false;
+                if (!string.IsNullOrEmpty(mesh.primitive))
+                {
+                    if (request.operation != "renderMesh" || !MeshPreviewRenderer.IsPrimitive(mesh.primitive) || mesh.subMeshIndex != 0 ||
+                        mesh.assetPath != null || mesh.sha256 != null || mesh.localId != null)
+                        return false;
+                }
+                else
+                {
+                    var extension = Path.GetExtension(mesh.assetPath) ?? "";
+                    if (!MeshPreviewRenderer.IsMeshExtension(extension) || !IsProjectAssetPath(mesh.assetPath, extension) ||
+                        !HashPattern.IsMatch(mesh.sha256 ?? "") ||
+                        (mesh.localId != null && (!long.TryParse(mesh.localId, NumberStyles.AllowLeadingSign,
+                            CultureInfo.InvariantCulture, out long localId) || localId.ToString(CultureInfo.InvariantCulture) != mesh.localId)) ||
+                        (request.operation == "meshes" && (mesh.localId != null || mesh.subMeshIndex != 0 || request.keywords != null)))
+                        return false;
+                    meshSource = Path.Combine(Project, mesh.assetPath);
+                    if (!IsSafePath(meshSource) || !File.Exists(meshSource) ||
+                        new FileInfo(meshSource).Length > MeshPreviewRenderer.MaxMeshBytes)
+                        return false;
+                }
+            }
+            else if (request.mesh != null || request.camera != null)
+                return false;
 
             var hash = request.sourceSha256 ?? "";
-            if ((request.operation == "compile" || request.operation == "render" || hash.Length > 0) && !HashPattern.IsMatch(hash))
+            if ((request.operation == "compile" || request.operation == "render" || meshOperation || hash.Length > 0) && !HashPattern.IsMatch(hash))
                 return false;
             if (request.keywords != null)
             {
@@ -563,11 +688,33 @@ namespace Nodegetout.UnityShaderAda
                 return BitConverter.ToString(digest.ComputeHash(ReadBounded(file, SourceBytes))).Replace("-", "").ToLowerInvariant();
         }
 
-        private static bool MatchesSource(string file, string expected)
+        private static bool MatchesSource(string file, string expected, int maximum = SourceBytes)
         {
             try
             {
-                return IsSafePath(file) && expected == Hash(file);
+                if (!IsSafePath(file))
+                    return false;
+                if (maximum == SourceBytes)
+                    return expected == Hash(file);
+                using (var digest = SHA256.Create())
+                using (var stream = File.OpenRead(file))
+                {
+                    long size = stream.Length;
+                    if (size > maximum)
+                        return false;
+                    var buffer = new byte[64 * 1024];
+                    int count;
+                    while ((count = stream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        if (stream.Position > size)
+                            return false;
+                        digest.TransformBlock(buffer, 0, count, null, 0);
+                    }
+                    if (stream.Position != size || stream.Length != size)
+                        return false;
+                    digest.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                    return expected == BitConverter.ToString(digest.Hash).Replace("-", "").ToLowerInvariant();
+                }
             }
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
