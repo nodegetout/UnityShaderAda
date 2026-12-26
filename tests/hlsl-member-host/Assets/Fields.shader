@@ -16,7 +16,27 @@ Shader "Hidden/UnityShaderAda/HlslMember"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_local _ MEMBER_FEATURE
             #include "VertexFields.hlsl"
+
+            #if defined(MEMBER_FEATURE)
+            struct VariantData
+            {
+                float commonValue;
+                float featureOnly;
+            };
+            #else
+            struct VariantData
+            {
+                float commonValue;
+                float defaultOnly;
+            };
+            #endif
+
+            float ReadVariant(VariantData variantItem)
+            {
+                return variantItem.commonValue;
+            }
 
             struct PassData
             {
