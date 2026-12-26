@@ -25,6 +25,19 @@ test('resolves project, editor and package includes using the active sources', a
   const embedded = await write('Packages/com.example.embedded/Shader.hlsl');
   const local = await write('../Local Package/Shader.hlsl');
   const manifestLocal = await write('../Manifest Package/Shader.hlsl');
+  const editorPackages = path.join(editorIncludes, '..', 'PackageManager', 'BuiltInPackages');
+  const editorPackage = path.join(editorPackages, 'com.example.editor');
+  const editorShader = await write(path.join(editorPackage, 'ShaderLibrary', 'Core.hlsl'));
+  await write(path.join(editorPackage, 'package.json'), JSON.stringify({
+    name: 'com.example.editor',
+    version: '17.7.0',
+  }));
+  const mismatchedEditor = path.join(editorPackages, 'com.example.editor-mismatch');
+  await write(path.join(mismatchedEditor, 'ShaderLibrary', 'Core.hlsl'));
+  await write(path.join(mismatchedEditor, 'package.json'), JSON.stringify({
+    name: 'com.example.editor-mismatch',
+    version: '17.6.0',
+  }));
   const cache = 'Library/PackageCache';
   const registry = await write(cache + '/com.example.registry@1.0.0/Shader.hlsl');
   await write(cache + '/com.example.registry@1.1.0/Shader.hlsl');
@@ -38,7 +51,10 @@ test('resolves project, editor and package includes using the active sources', a
     name: 'com.example.opaque',
     version: '1.0.0',
   }));
-  await write(cache + '/com.example.unlocked@1.0.0/Shader.hlsl');
+  const legacy = await write(cache + '/com.example.unlocked@1.0.0/Shader.hlsl');
+  await write(cache + '/com.example.unlocked@2.0.0/Other.hlsl');
+  await write(cache + '/com.example.range@2.0.0/Shader.hlsl');
+  await write(cache + '/com.example.editor@17.7.0/ShaderLibrary/Core.hlsl');
   const git = await write(cache + '/com.example.git@abcdef123456/Shader.hlsl');
   await write(cache + '/com.example.git@deadbeef1234/Shader.hlsl');
   await write('Packages/packages-lock.json', JSON.stringify({
@@ -46,6 +62,8 @@ test('resolves project, editor and package includes using the active sources', a
       'com.example.embedded': { source: 'registry', version: '1.0.0' },
       'com.example.local': { source: 'local', version: 'file:../../Local Package' },
       'com.example.registry': { source: 'registry', version: '1.0.0' },
+      'com.example.editor': { source: 'builtin', version: '17.7.0' },
+      'com.example.editor-mismatch': { source: 'builtin', version: '17.7.0' },
       'com.example.opaque': { source: 'registry', version: '2.0.0' },
       'com.example.git': {
         source: 'git',
@@ -58,6 +76,8 @@ test('resolves project, editor and package includes using the active sources', a
     dependencies: {
       'com.example.manifestlocal': 'file:../../Manifest%20Package',
       'com.example.unlocked': '1.0.0',
+      'com.example.range': '^2.0.0',
+      'com.example.opaque': '2.0.0',
     },
   }));
 
@@ -74,6 +94,10 @@ test('resolves project, editor and package includes using the active sources', a
   assert.equal(await resolve('Packages/com.example.registry/Other.hlsl'), undefined);
   assert.equal(await resolve('Packages/com.example.opaque/Shader.hlsl'), opaque);
   assert.equal(await resolve('Packages/com.example.git/Shader.hlsl'), git);
+  const editorInclude = 'Packages/com.example.editor/ShaderLibrary/Core.hlsl';
+  assert.equal(await resolve(editorInclude), editorShader);
+  assert.equal(await resolveInclude(editorInclude, source, project), undefined);
+  assert.equal(await resolve('Packages/com.example.editor-mismatch/ShaderLibrary/Core.hlsl'), undefined);
   assert.equal(await resolve('Packages/com.example.unlocked/Shader.hlsl'), undefined);
   assert.equal(await resolve('Packages/com.example.embedded'), undefined);
   assert.equal(await resolve('Missing.hlsl'), undefined);
@@ -86,4 +110,11 @@ test('resolves project, editor and package includes using the active sources', a
     version: '2.0.0',
   }));
   assert.equal(await resolve('Packages/com.example.opaque/Shader.hlsl'), undefined);
+
+  await fs.unlink(path.join(project, 'Packages', 'packages-lock.json'));
+  assert.equal(await resolve('Packages/com.example.unlocked/Shader.hlsl'), legacy);
+  assert.equal(await resolve('Packages/com.example.unlocked/Other.hlsl'), undefined);
+  assert.equal(await resolve('Packages/com.example.range/Shader.hlsl'), undefined);
+  assert.equal(await resolve('Packages/com.example.opaque/Shader.hlsl'), undefined);
+  assert.equal(await resolve(editorInclude), undefined);
 });

@@ -47,6 +47,7 @@ async function cachedPackageRoot(
   projectRoot: string,
   name: string,
   locked: LockedPackage,
+  allowOpaqueRegistryCache = true,
 ): Promise<string | undefined> {
   const cache = path.join(projectRoot, 'Library', 'PackageCache');
   if (locked.source === 'git' && typeof locked.hash === 'string' &&
@@ -68,6 +69,9 @@ async function cachedPackageRoot(
   if (await isDirectory(versioned)) {
     return versioned;
   }
+  if (!allowOpaqueRegistryCache) {
+    return undefined;
+  }
 
   // Newer Unity versions use opaque suffixes for registry packages.
   const entries = await readdir(cache).catch(() => [] as string[]);
@@ -83,19 +87,30 @@ async function cachedPackageRoot(
   return roots.length === 1 ? roots[0] : undefined;
 }
 
-async function packageRoot(projectRoot: string, name: string): Promise<string | undefined> {
+async function packageRoot(
+  projectRoot: string,
+  name: string,
+  editorIncludes?: string,
+): Promise<string | undefined> {
   const packages = path.join(projectRoot, 'Packages');
   const embedded = path.join(packages, name);
   if (await isDirectory(embedded)) {
     return embedded;
   }
 
-  const lock = await readJson<{ dependencies?: Record<string, LockedPackage> }>(
-    path.join(packages, 'packages-lock.json'),
-  );
+  const lockFile = path.join(packages, 'packages-lock.json');
+  const lock = await readJson<{ dependencies?: Record<string, LockedPackage> }>(lockFile);
   const locked = lock?.dependencies?.[name];
   if (locked?.source === 'local') {
     return localPackageRoot(packages, locked.version);
+  }
+  if (locked?.source === 'builtin') {
+    if (!editorIncludes || typeof locked.version !== 'string') {
+      return undefined;
+    }
+    const root = path.resolve(editorIncludes, '..', 'PackageManager', 'BuiltInPackages', name);
+    const manifest = await readJson<{ name?: string; version?: string }>(path.join(root, 'package.json'));
+    return manifest?.name === name && manifest.version === locked.version ? root : undefined;
   }
   if (locked) {
     return cachedPackageRoot(projectRoot, name, locked);
@@ -103,7 +118,12 @@ async function packageRoot(projectRoot: string, name: string): Promise<string | 
   const manifest = await readJson<{ dependencies?: Record<string, string> }>(
     path.join(packages, 'manifest.json'),
   );
-  return localPackageRoot(packages, manifest?.dependencies?.[name]);
+  const declared = manifest?.dependencies?.[name];
+  const local = localPackageRoot(packages, declared);
+  if (local || lock || await isFile(lockFile)) {
+    return local;
+  }
+  return cachedPackageRoot(projectRoot, name, { source: 'registry', version: declared }, false);
 }
 
 export async function resolveInclude(
@@ -127,7 +147,7 @@ export async function resolveInclude(
     if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name) || !segments.length) {
       return undefined;
     }
-    const root = await packageRoot(projectRoot, name);
+    const root = await packageRoot(projectRoot, name, editorIncludes);
     return root ? findFile(root, segments.join('/')) : undefined;
   }
 
