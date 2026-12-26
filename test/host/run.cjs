@@ -33,6 +33,27 @@ function write(name, content) {
 
 try {
     write('Assets/Math.hlsl', 'float4 ApplyTransform(float4 p) { return p; }\n');
+    if (env.ADA_COLOR_TEST) {
+        write('Assets/PropertyColors.shader', [
+            'Shader "Fixtures/PropertyColors" {',
+            '    Properties {',
+            '        [MainColor] _Tint("Paint (🎨)", Color) = (1, /* green */ 0.5,',
+            '            .25, 1)',
+            '        [HDR] _Bright("Intensity", Color) = (4, 2, 0.5, 1)',
+            '        _Vector("Offset", Vector) = (1, 0.5, 0.25, 1)',
+            '    }',
+            '    SubShader { Pass {',
+            '        HLSLPROGRAM',
+            '        #pragma vertex Vert',
+            '        #pragma fragment Frag',
+            '        float4 Vert(float4 p : POSITION) : SV_POSITION { return p; }',
+            '        float4 _Tint;',
+            '        float4 Frag() : SV_Target { return _Tint; }',
+            '        ENDHLSL',
+            '    } }',
+            '}', ''
+        ].join('\r\n'));
+    }
     if (env.ADA_SIGNATURE_TEST) {
         write('Assets/Signatures.hlsl', [
             'float MixFixture(float a, float b) { return a+b; }',
@@ -154,13 +175,15 @@ try {
         [env.ADA_COMPUTE_TEST, 'compute.cjs'],
         [env.ADA_SHADER_NAMES_TEST, 'shader-names.cjs'],
         [env.ADA_SIGNATURE_TEST, 'signatures.cjs'],
+        [env.ADA_COLOR_TEST, 'property-colors.cjs'],
         [env.ADA_TEMPLATE_TEST, 'templates.cjs']
     ];
     const testFile = testFiles.find(([enabled]) => enabled)?.[1] ?? 'navigation.cjs';
     const result = spawnSync(code, [
         '--user-data-dir=' + path.join(temp, 'profile'), '--extensions-dir=' + path.join(temp, 'extensions'),
         '--disable-updates', ...(env.ADA_UNITY_LANGUAGE_TEST ? [] : ['--disable-extensions']), '--disable-workspace-trust',
-        '--extensionDevelopmentPath=' + root, '--extensionTestsPath=' + path.join(__dirname, testFile), project
+        '--extensionDevelopmentPath=' + (env.ADA_EXTENSION_ROOT || root),
+        '--extensionTestsPath=' + path.join(__dirname, testFile), project
     ], {env, stdio:'inherit', timeout:120000});
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;

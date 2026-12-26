@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { LanguageClient, TransportKind } from 'vscode-languageclient/node';
 
 import { setupShaderTemplates } from './templateEditor';
+import { setupShaderColorEditor } from './shaderColorEditor';
 import { setupUnityDiagnostics } from './unityDiagnostics';
 import { setupUnityLiveEditor } from './unityLiveEditor';
 import { setupVariantEditor } from './variantEditor';
@@ -28,6 +29,7 @@ export async function activate(context: vscode.ExtensionContext) {
     setupVariantEditor(context, client);
     setupUnityDiagnostics(context, setupUnityLiveEditor(context, client));
     setupShaderTemplates(context);
+    setupShaderColorEditor(context);
 }
 
 export async function deactivate() {
