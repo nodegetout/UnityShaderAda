@@ -32,7 +32,7 @@ test('validates bounded RenderDoc replay fields, page continuity, ancestry, and 
     assert.equal(new RenderDocActionPages(0).append({actions:[],total:0,nextOffset:null}).nextOffset, null);
     assert.throws(() => readActionPage({actions:[{...action(1), name:'😀'.repeat(513)}],total:1,nextOffset:null},0,1), /action.name/);
 
-    const shader = {stage:'Pixel',resourceId:'ResourceId::7',entryPoint:'frag'};
+    const shader = {stage:'Pixel',resourceId:'ResourceId::7',entryPoint:'frag',name:'Example/Lit'};
     const binding = {usage:'read-only',stage:'Pixel',slot:4,arrayElement:2,resourceId:'ResourceId::8',
         name:'Source',width:128,height:64,depth:1,mips:8,arraySize:1,format:'RGBA8'};
     const target = {...binding,usage:'depth-target',stage:null,slot:0,arrayElement:null};
@@ -43,6 +43,7 @@ test('validates bounded RenderDoc replay fields, page continuity, ancestry, and 
     assert.throws(() => readEventDetails(event,9), /eventId/);
     for (const corrupted of [
         {...event,pipeline:{...pipeline,stages:[shader,shader]}},
+        {...event,pipeline:{...pipeline,stages:[{...shader,name:'name\0injection'}]}},
         {...event,textures:[{...binding,stage:'Vertex'}]},
         {...event,textures:[{...binding,usage:'color-target'}]},
         {...event,textures:[{...target,slot:2}]},
