@@ -48,6 +48,17 @@ export interface HlslSignature {
     parameters: [number, number][];
 }
 
+export function makeHlslSignature(returnType: string, name: string, args: readonly string[]): HlslSignature {
+    let label = returnType + ' ' + name + '(';
+    const parameters: [number, number][] = [];
+    for (const arg of args) {
+        if (parameters.length) label += ', ';
+        parameters.push([label.length, label.length + arg.length]);
+        label += arg;
+    }
+    return {label: label + ')', parameters};
+}
+
 export function hlslSignatures(segments: readonly Segment[], name: string): HlslSignature[] {
     if (!identifier.test(name) || notFunction.test(name)) return [];
     const signatures = new Map<string, HlslSignature>();
@@ -90,15 +101,8 @@ export function hlslSignatures(segments: readonly Segment[], name: string): Hlsl
                 (!identifier.test(lexed[end+2]?.[0] ?? '') || !['{',';'].includes(lexed[end+3]?.[0] ?? ''))) continue;
             if (args.length === 1 && args[0] === 'void') args.length = 0;
             if (!args.every(arg => /^[A-Za-z_]\w*(?:\s*::\s*\w+)*(?:\s*<[^]+?>)?\s+[A-Za-z_]/.test(arg))) continue;
-            let label = returnType + ' ' + name + '(';
-            const parameters: [number, number][] = [];
-            for (const arg of args) {
-                if (parameters.length) label += ', ';
-                parameters.push([label.length, label.length + arg.length]);
-                label += arg;
-            }
-            label += ')';
-            signatures.set(label, {label, parameters});
+            const signature = makeHlslSignature(returnType, name, args);
+            signatures.set(signature.label, signature);
         }
     }
     return [...signatures.values()];
