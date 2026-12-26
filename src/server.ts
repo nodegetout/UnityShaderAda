@@ -22,6 +22,7 @@ import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderRefe
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { hlslLocalDiagnostics } from './hlslUnusedLocals';
 import { inlineHlslLocal } from './hlslInlineLocal';
+import { extractHlslLocal } from './hlslExtractLocal';
 import { agreedVariantIssues, hlslVariantDiagnostics } from './hlslVariantDiagnostics';
 import { hlslOutputArgumentIssues } from './hlslOutputDiagnostics';
 import { hlslNumericIssues } from './hlslNumericDiagnostics';
@@ -75,6 +76,7 @@ function isCsharp(doc: TextDocument) {
 const includes = /^\s*#\s*include(?:_with_pragmas)?\s*["<]([^">\r\n]+)[">]/gm;
 const dynamicInclude = /^[ \t]*#\s*include(?:_with_pragmas)?\b[ \t]*(?![ \t]*["<])[A-Za-z_]/m;
 const unityShaderSpellingCode = 'unity-shader-spelling';
+const extractLocalKind = CodeActionKind.RefactorExtract + '.variable';
 
 let workspaceRoots: string[] = [];
 let supportsWatchers = false;
@@ -102,7 +104,7 @@ connection.onInitialize(params => {
             signatureHelpProvider: {triggerCharacters: ['(', ','], retriggerCharacters: [',']},
             completionProvider: { triggerCharacters: ['"', '/', '\\', '.'] }, hoverProvider: true,
             semanticTokensProvider: {legend: semanticLegend, full: true},
-            codeActionProvider: {codeActionKinds: [CodeActionKind.QuickFix, CodeActionKind.RefactorInline]},
+            codeActionProvider: {codeActionKinds: [CodeActionKind.QuickFix, CodeActionKind.RefactorInline, extractLocalKind]},
             diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
         }
     };
@@ -1586,14 +1588,47 @@ connection.onCodeAction(async (request, token) => {
     if (!doc) return [];
     const only = request.context.only;
     const actions: CodeAction[] = [];
+    const startOffset = doc.offsetAt(request.range.start);
+    const endOffset = doc.offsetAt(request.range.end);
+    const invoked = request.context.triggerKind !== CodeActionTriggerKind.Automatic;
+    const wantsExtract = !only || only.some(kind =>
+        kind === CodeActionKind.Refactor || kind === CodeActionKind.RefactorExtract || kind === extractLocalKind);
+    if (invoked && wantsExtract && startOffset < endOffset && endOffset - startOffset <= 2048 &&
+        doc.uri.startsWith('file:') && (isShaderLab(doc) || doc.languageId === 'hlsl')) {
+        const version = doc.version;
+        const source = doc.getText();
+        const scopes = visibleSegments(source, startOffset, isShaderLab(doc));
+        const active = scopes[0];
+        if (active && endOffset <= active.offset + active.text.length) {
+            const program = {offset: active.offset, text: source.slice(active.offset, active.offset + active.text.length)};
+            const segment = hlslMethodAt(program, startOffset)?.segment ?? program;
+            const context = await localMacroContext(doc, startOffset, scopes, token, true);
+            if (context && (!context.env.version || await canRenameShaderSource(context.env.root, context.file)) &&
+                doc.version === version && !token.isCancellationRequested) {
+                const macros = new Set([...context.macros].filter(name => !context.numericAliases.has(name)));
+                const plans = extractHlslLocal(segment, {start: startOffset, end: endOffset}, context.sources, macros,
+                    /\b__LINE__\b/.test(withoutComments(source)));
+                for (const plan of plans) {
+                    const edits = [TextEdit.insert(doc.positionAt(plan.insertion.start), plan.insertion.text),
+                        ...plan.replacements.map(span => TextEdit.replace(sourceRange(doc, span), span.text))];
+                    const edit = TextDocumentEdit.create({uri: doc.uri, version}, edits);
+                    const count = plan.replacements.length;
+                    actions.push({title: count === 1 ? `Extract to local '${plan.name}'` :
+                        `Extract ${count} matching expressions to '${plan.name}'`,
+                    kind: extractLocalKind, edit: {documentChanges: [edit]}});
+                }
+            }
+        }
+    }
     const wantsInline = !only || only.some(kind => kind === CodeActionKind.Refactor || kind === CodeActionKind.RefactorInline);
-    if (wantsInline && request.context.triggerKind !== CodeActionTriggerKind.Automatic) {
+    if (invoked && wantsInline && (startOffset === endOffset || /^[A-Za-z_]\w*$/.test(doc.getText(request.range)))) {
         const version = doc.version;
         const offset = doc.offsetAt(request.range.start);
         const local = await localShaderBinding(doc, offset, token, true, true);
         if (local?.binding.kind === 'variable' && doc.offsetAt(request.range.end) <= local.binding.range.end &&
             (!local.env.version || await canRenameShaderSource(local.env.root, local.file))) {
-            const plan = inlineHlslLocal(local.segment, local.binding, local.sources, local.macros);
+            const plan = inlineHlslLocal(local.segment, local.binding, local.sources, local.macros,
+                /\b__LINE__\b/.test(withoutComments(doc.getText())));
             if (plan && doc.version === version && !token.isCancellationRequested) {
                 const edits = [TextEdit.replace(sourceRange(doc, plan.removal), plan.removal.newText),
                     ...plan.replacements.map(span => TextEdit.replace(sourceRange(doc, span), plan.text))];
