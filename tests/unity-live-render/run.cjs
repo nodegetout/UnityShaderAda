@@ -25,6 +25,7 @@ const write = (relative, content) => {
 };
 const hash = relative => createHash('sha256').update(fs.readFileSync(path.join(project, relative))).digest('hex');
 fs.cpSync(path.join(__dirname, 'Assets'), path.join(project, 'Assets'), {recursive:true});
+if (process.env.ADA_RENDER_FIXTURE) fs.copyFileSync(process.env.ADA_RENDER_FIXTURE, path.join(project, asset));
 write(broken, fs.readFileSync(path.join(project, asset), 'utf8')
     .replace('/LiveRenderSmoke', '/LiveRenderBroken').replace('return float4(0, 0, 1, 1);', 'return PREVIEW_MISSING_FIXTURE;'));
 write('ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: ' + version + '\n');
