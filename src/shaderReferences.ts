@@ -19,16 +19,17 @@ export function canonicalUsePass(name: string): string {
     return name.slice(0, prefixEnd) + name.slice(prefixEnd).toUpperCase();
 }
 
-export function shaderReferences(source: string): {declarations: ShaderDeclaration[]; references: ShaderReference[]} {
+function scanShaderNames(source: string) {
     const declarations: ShaderDeclaration[] = [];
     const references: ShaderReference[] = [];
+    const slots: Omit<ShaderReference, 'name'>[] = [];
     const declared = new Set<string>();
     const blocks = regions(source);
     const byStart = new Map(blocks.map(block => [block.start, block]));
     const programs = blocks.filter(block => block.program);
     const scope: (Region | undefined)[] = [];
     const clean = withoutComments(source);
-    const tokens = clean.matchAll(/"(?:\\.|[^"\\\r\n])*"|[A-Za-z_]\w*|[^\s]/g);
+    const tokens = clean.matchAll(/"(?:\\.|[^"\\\r\n])*(?:(")|\\?(?=\r?$))|[A-Za-z_]\w*|[^\s]/gm);
     let programIndex = 0;
     let pending: Region | undefined;
     let last: RegExpMatchArray | undefined;
@@ -56,23 +57,40 @@ export function shaderReferences(source: string): {declarations: ShaderDeclarati
         } else if (value === '}') {
             scope.pop();
             pending = undefined;
-        } else if (value.startsWith('"') && value.endsWith('"') && value.length > 2) {
-            const range = {name: value.slice(1, -1), start: index + 1, end: index + value.length - 1};
+        } else if (value.startsWith('"')) {
+            const complete = token[1] === '"';
+            const start = index + 1;
+            const end = index + value.length - Number(complete);
+            const range = {name: source.slice(start, end), start, end};
             const current = scope.at(-1);
-            if (last?.[0] === 'Shader' && scope.length === 0 && pending?.name === 'Shader') {
+            if (complete && range.name && last?.[0] === 'Shader' && scope.length === 0 && pending?.name === 'Shader') {
                 add('shader', range);
-            } else if (last?.[0] === 'Name' && current?.name === 'Pass') {
+            } else if (complete && range.name && last?.[0] === 'Name' && current?.name === 'Pass') {
                 const shader = scope.find(parent => parent?.name === 'Shader');
                 if (shader?.label) add('pass', {...range, name: shader.label + '/' + range.name.toUpperCase()});
             } else if (last?.[0] === 'Fallback' && current?.name === 'Shader') {
-                references.push({kind: 'fallback', ...range});
-            } else if (last?.[0] === 'UsePass' && current?.name === 'SubShader' && range.name.includes('/')) {
-                references.push({kind: 'usePass', ...range, name: canonicalUsePass(range.name)});
+                slots.push({kind: 'fallback', start, end});
+                if (complete && range.name) references.push({kind: 'fallback', ...range});
+            } else if (last?.[0] === 'UsePass' && current?.name === 'SubShader') {
+                slots.push({kind: 'usePass', start, end});
+                if (complete && range.name.includes('/'))
+                    references.push({kind: 'usePass', ...range, name: canonicalUsePass(range.name)});
             }
         } else if (!byStart.has(index)) {
             pending = undefined;
         }
         last = token;
     }
+    return {declarations, references, slots};
+}
+
+export function shaderReferences(source: string): {declarations: ShaderDeclaration[]; references: ShaderReference[]} {
+    const {declarations, references} = scanShaderNames(source);
     return {declarations, references};
+}
+
+export function shaderReferenceCompletion(source: string, offset: number):
+    {kind: ShaderReference['kind']; start: number; end: number; prefix: string} | undefined {
+    const slot = scanShaderNames(source).slots.find(slot => slot.start <= offset && offset <= slot.end);
+    return slot && {...slot, prefix: source.slice(slot.start, offset)};
 }
