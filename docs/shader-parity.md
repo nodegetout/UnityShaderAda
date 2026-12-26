@@ -385,3 +385,13 @@
 覆盖能够从源码或已选 Pass 上下文确定的直接函数调用。完整参数类型转换、结构体方法调用的重载解析以及 Windows 原生 RenderDoc 调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-output-arguments/README.md) · [HLSL `sincos` 输出参数](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-sincos)
+
+## 0.46.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 向量与矩阵构造分量数 | VS Code 精确标记分量过多、过少和为空的构造器。测试覆盖标量和向量拼接、数组元素、swizzle、矩阵、嵌套构造和变体切换。Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 均拒绝四个分量数错误夹具和七个构造探针，并接受正例中的显式向量、矩阵转换。合法 Shader 中心像素均为 `[0, 255, 0, 255]`，Compute 读回均为 `1.0`。 |
+
+实参大小和宏状态可确定时才报告分量错误。完整表达式类型推导、不同图形后端的转换规则和 Windows 原生 RenderDoc 调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-constructor-components/README.md) · [HLSL 编译器错误参考](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/hlsl-errors-and-warnings)
