@@ -44,7 +44,8 @@ exports.run = async () => {
     const include = await open('DiagnosticContext.hlsl');
     const standalone = await open('StandaloneDiagnostics.hlsl');
     const compute = await open('KernelDiagnostics.compute');
-    const originals = [shader, include, standalone, compute].map(doc => [doc, doc.version, readFileSync(doc.uri.fsPath)]);
+    const embedded = await open('EmbeddedDiagnostics.shader');
+    const originals = [shader, include, standalone, compute, embedded].map(doc => [doc, doc.version, readFileSync(doc.uri.fsPath)]);
     const extension = vscode.extensions.getExtension('nodegetout.unity-shader-ada');
     await extension.activate();
     const {shaderPasses} = require(join(extension.extensionPath, 'out/passContexts'));
@@ -101,6 +102,19 @@ exports.run = async () => {
     await expectHints(compute, [kernelHint], [], 'DefaultKernel');
     assert.equal(await command('selectComputeKernel', {}), true);
     await expectHints(compute, [kernelHint], [], 'Compute selection cleared');
+
+    const embeddedEditor = await vscode.window.showTextDocument(embedded);
+    const embeddedChosen = hint(embedded, 'embeddedChosen', unusedAssignment, 'float embeddedChosen = 0.25;');
+    const unselectedMacros = ['fogOn', 'fogOff', 'gammaOn', 'gammaOff']
+        .map(name => hint(embedded, name, unusedAssignment, 'float ' + name + ' = 0.25;'));
+    const embeddedHints = [embeddedChosen, ...unselectedMacros];
+    embeddedEditor.selection = new vscode.Selection(embeddedChosen.range.start, embeddedChosen.range.start);
+    assert.equal(await command('selectVariant', {mode: 'default'}), true);
+    await expectHints(embedded, embeddedHints, [], 'embedded program default');
+    await selectKeyword('DIAG_ALT');
+    await expectHints(embedded, embeddedHints, [embeddedChosen], 'embedded program DIAG_ALT');
+    await selectKeyword('');
+    await expectHints(embedded, embeddedHints, [], 'embedded program keyword cleared');
 
     for (const [doc, version, original] of originals) {
         assert.equal(doc.version, version, doc.fileName);
