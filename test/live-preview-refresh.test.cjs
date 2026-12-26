@@ -39,3 +39,25 @@ test('refreshes the saved preview shader and includes owned by the same Unity pr
         projectRoot: '\\\\build\\Share\\Game', shaderPath: '\\\\build\\Share\\Game\\Assets\\Main.shader',
     }, {filePath: '//BUILD/share/Game/Assets/Common.hlsl', projectRoot: '//build/share/game'}, 'win32'), true);
 });
+
+test('a material preview refreshes only for its saved material in the same Unity project', () => {
+    const root = '/Volumes/Studio/Game';
+    const preview = {projectRoot: root, shaderPath: root + '/Assets/Main.shader',
+        materialPath: root + '/Assets/Materials/Selected [Preview].mat'};
+    const change = (filePath, projectRoot = root) => shouldRefreshLivePreview(preview, {filePath, projectRoot}, 'darwin');
+    assert.equal(change(preview.materialPath), true);
+    assert.equal(change(root + '/Assets/Materials/../Materials/Selected [Preview].mat'), true);
+    assert.equal(change(preview.materialPath, root + '/Assets/Materials'), false);
+    assert.equal(change(preview.materialPath, '/Volumes/Studio/OtherGame'), false);
+    assert.equal(change(root + '/Assets/Materials/Other.mat'), false);
+    assert.equal(change(root + '/Assets/Fx/Selected [Preview].mat'), false);
+    assert.equal(change(preview.materialPath + '.meta'), false);
+    assert.equal(shouldRefreshLivePreview(preview, {filePath: preview.materialPath}, 'darwin'), false);
+    assert.equal(change(root + '/Assets/Updated.hlsl'), true);
+    assert.equal(change(preview.shaderPath), true);
+
+    const windows = {projectRoot: 'D:/Projects/Game', shaderPath: 'D:/Projects/Game/Assets/Main.shader',
+        materialPath: 'D:/Projects/Game/Assets/Fx/Selected.MAT'};
+    assert.equal(shouldRefreshLivePreview(windows, {filePath: 'd:/projects/game/assets/fx/selected.mat',
+        projectRoot: 'd:/projects/game'}, 'win32'), true);
+});
