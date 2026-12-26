@@ -24,6 +24,7 @@ import { hlslFunctionSelection, hlslPrograms, indexHlslFunction } from './hlslFu
 import { analyzeVariant } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
 import { materialVariantSelections, readVariantGroups, selectedVariantMacros } from './variantGroups';
+import { readPassVariantGroups } from './variantPragmaIncludes';
 import { variantRequests, ShaderLocation, VariantState, VariantTargetSelection } from './variantProtocol';
 import { graphicsApis, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
@@ -155,17 +156,37 @@ function isPreviewEnabled(doc: TextDocument, pass: ShaderPassContext) {
     return preferences !== null && (preferences !== undefined || !isShaderLab(doc));
 }
 
+async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token: CancellationToken) {
+    const env = await environment(doc);
+    const resolve = (file: string, specifier: string) => resolveInclude(specifier, file, env.root, env.editorIncludes);
+    if (env.version && /^2019\./.test(env.version)) {
+        return {env, resolve, groups: readVariantGroups(pass.segments.map(segment => segment.text)), origins: {}, incomplete: false};
+    }
+    const source = await readSource(pass.file);
+    const segments = source === undefined ? pass.segments : pass.segments.map(segment => ({
+        offset: segment.offset, text: source.slice(segment.offset, segment.offset + segment.text.length)
+    }));
+    const catalog = await readPassVariantGroups({file: pass.file, segments}, readSource, resolve, () => token.isCancellationRequested);
+    const origins = Object.fromEntries(catalog.locations.filter(location => location.file !== pass.file)
+        .map(location => [location.groupId, {uri: pathToFileURL(location.file).href, line: location.line}]));
+    return {env, resolve, groups: catalog.groups, origins, incomplete: catalog.incomplete};
+}
+
 async function preview(doc: TextDocument, offset: number, token: CancellationToken) {
     if (!variantSelections.size && !selectedPasses.has(doc.uri)) return;
     const pass = await currentPass(doc, offset);
     if (!pass || !isPreviewEnabled(doc, pass)) return;
-    const groups = readVariantGroups(pass.segments.map(segment => segment.text));
+    return previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token));
+}
+
+async function previewInPass(doc: TextDocument, offset: number, token: CancellationToken, pass: ShaderPassContext,
+    {groups, env, resolve, incomplete}: Awaited<ReturnType<typeof variantCatalog>>) {
+    if (incomplete || token.isCancellationRequested) return;
     const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {});
-    const env = await environment(doc);
     const version = env.version && unityVersionMacro(env.version);
     if (version) macros.set('UNITY_VERSION', version);
     const analysis = await analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, readSource,
-        (file, specifier) => resolveInclude(specifier, file, env.root, env.editorIncludes),
+        resolve,
         () => token.isCancellationRequested, variantTargets.get(pass.id));
     return {analysis, keywords: groups.flatMap(group => group.keywords)};
 }
@@ -204,11 +225,12 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
     const offset = doc.offsetAt(request.position);
     const pass = await currentPass(doc, offset);
     if (!pass) return empty;
-    const groups = readVariantGroups(pass.segments.map(segment => segment.text));
+    const catalog = await variantCatalog(doc, pass, token);
     const selections = variantSelections.get(pass.id) ?? {};
-    const analyzed = await preview(doc, offset, token);
+    const analyzed = isPreviewEnabled(doc, pass) ? await previewInPass(doc, offset, token, pass, catalog) : undefined;
     return {
-        pass: describePass(pass), groups, selections, target: variantTargets.get(pass.id),
+        pass: describePass(pass), groups: catalog.groups, origins: catalog.origins, incomplete: catalog.incomplete,
+        selections, target: variantTargets.get(pass.id),
         analyzing: analyzed !== undefined,
         reachable: analyzed === undefined || analyzed.analysis.active !== undefined,
         inactive: (analyzed?.analysis.active?.inactive ?? []).map(range =>
@@ -218,7 +240,7 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
 
 connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocation & {
     mode?: 'static' | 'default'; groupId?: string; keyword?: string;
-}) => {
+}, token) => {
     const doc = documents.get(request.uri);
     if (!doc) return false;
     const pass = await currentPass(doc, doc.offsetAt(request.position));
@@ -228,7 +250,9 @@ connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocati
         variantSelections.set(pass.id, request.mode === 'static' ? null : {});
         return true;
     }
-    const group = readVariantGroups(pass.segments.map(segment => segment.text)).find(group => group.id === request.groupId);
+    const catalog = await variantCatalog(doc, pass, token);
+    if (token.isCancellationRequested) return false;
+    const group = catalog.groups.find(group => group.id === request.groupId);
     const keyword = request.keyword;
     if (!group || keyword === undefined || (!group.keywords.includes(keyword) && !(group.allowsNone && keyword === '')))
         return false;
@@ -260,13 +284,14 @@ connection.onRequest(variantRequests.selectTarget, async (request: ShaderLocatio
 
 connection.onRequest(variantRequests.selectMaterial, async (request: ShaderLocation & {
     passId: string; keywords: string[];
-}) => {
+}, token) => {
     const doc = documents.get(request.uri);
     if (!doc || !Array.isArray(request.keywords) ||
         !request.keywords.every(keyword => typeof keyword === 'string')) return;
     const pass = await currentPass(doc, doc.offsetAt(request.position));
     if (!pass || pass.id !== request.passId) return;
-    const groups = readVariantGroups(pass.segments.map(segment => segment.text));
+    const {groups, incomplete} = await variantCatalog(doc, pass, token);
+    if (incomplete || token.isCancellationRequested) return;
     if (!groups.length) return;
     const {selections, unresolved} = materialVariantSelections(groups, request.keywords);
     if (!unresolved.length) variantSelections.set(pass.id, selections);

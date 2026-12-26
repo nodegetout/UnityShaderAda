@@ -30,6 +30,7 @@ fi
 
 if "$editor" "${editor_args[@]}" &&
     grep -Fxq "UNITY_PRAGMA_INCLUDE_IMPORT_PASS $version" "$log"; then
+    grep '^UNITY_PRAGMA_INCLUDE_CASE ' "$log"
     echo "PASS $version"
 else
     if [[ -f "$log" ]]; then

@@ -38,6 +38,12 @@ exports.run = async () => {
     const caret = query('SelectedVariantColor');
     editor.selection = new vscode.Selection(caret, caret);
     assert.equal(await selectPass(0), true);
+    if (process.env.UNITY_EDITOR_VERSION?.startsWith('2019.')) {
+        assert.equal(await selectFeature(), false);
+        assert.ok(!(await macroNames()).includes('FEATURE_ON'));
+        console.log('ADA_CHECK Unity 2019 omits pragma-included variant groups');
+        return;
+    }
     assert.match(await definition('SelectedPassColor'), /1, 0, 0/);
     assert.equal(await selectFeature(), true);
     assert.match(await definition('SelectedVariantColor'), /0, 0, 1/);
@@ -54,5 +60,13 @@ exports.run = async () => {
     assert.match(await definition('SelectedVariantColor'), /0, 0, 1/);
     assert.equal(shader.isDirty, false);
     assert.equal(include.isDirty, false);
+
+    const shaderEditor = await vscode.window.showTextDocument(shader);
+    const pragma = shader.getText().indexOf('#include_with_pragmas');
+    assert.ok(pragma >= 0);
+    const position = shader.positionAt(pragma);
+    assert.ok(await shaderEditor.edit(edit => edit.insert(position, '#include_with_pragmas "Missing.hlsl"\n')));
+    await vscode.window.showTextDocument(include);
+    assert.ok(!(await macroNames()).includes('FEATURE_ON'), 'An incomplete pragma graph should keep source branches visible');
     console.log('ADA_CHECK pragma include contributes variant group, normal include exposes shared source only');
 };
