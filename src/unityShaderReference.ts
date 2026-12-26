@@ -87,3 +87,31 @@ add('macro', 'unity', textures, [
 export function lookupUnityShaderReference(name: string): UnityShaderReference | undefined {
     return entries.get(name);
 }
+
+function isSingleSpellingEdit(name: string, candidate: string): boolean {
+    if (name.length !== candidate.length) return false;
+    const first = [...name].findIndex((letter, index) => letter !== candidate[index]);
+    if (first < 0) return false;
+
+    // With one differing position a substitution is enough. Otherwise only
+    // a swapped adjacent pair can match the remaining unchanged suffix.
+    if (name.slice(first + 1) === candidate.slice(first + 1)) return true;
+    return name[first] === candidate[first + 1] && name[first + 1] === candidate[first] &&
+        name.slice(first + 2) === candidate.slice(first + 2);
+}
+
+export function suggestUnityShaderSpelling(
+    name: string, allowedAvailability: readonly UnityShaderReference['availability'][],
+    allowedKinds: readonly UnityShaderReference['kind'][],
+): UnityShaderReference | undefined {
+    if (!/^[A-Za-z_]\w*$/.test(name) || entries.has(name)) return undefined;
+
+    let suggestion: UnityShaderReference | undefined;
+    for (const entry of entries.values()) {
+        if (!allowedAvailability.includes(entry.availability) || !allowedKinds.includes(entry.kind) ||
+            !isSingleSpellingEdit(name, entry.name)) continue;
+        if (suggestion) return undefined;
+        suggestion = entry;
+    }
+    return suggestion;
+}

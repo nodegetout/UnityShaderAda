@@ -44,3 +44,25 @@ test('uses pipeline-specific metadata and preserves canonical spelling', () => {
         assert.equal(lookupUnityShaderReference(invalid), undefined);
     }
 });
+
+test('suggests only unique same-length spelling edits in the allowed Unity API scope', () => {
+    const {suggestUnityShaderSpelling} = require('../out/unityShaderReference');
+    const urpMethod = name => suggestUnityShaderSpelling(name, ['urp'], ['function'])?.name;
+    const unityMacro = name => suggestUnityShaderSpelling(name, ['unity'], ['macro'])?.name;
+    assert.equal(urpMethod('GetMainLigth'), 'GetMainLight');
+    assert.equal(urpMethod('GetMainLighx'), 'GetMainLight');
+    assert.equal(urpMethod('GetmainLight'), 'GetMainLight');
+    assert.equal(unityMacro('UNITY_MATIRX_MVP'), 'UNITY_MATRIX_MVP');
+    assert.deepEqual(
+        suggestUnityShaderSpelling('GetMainLigth', ['urp'], ['function']),
+        lookupUnityShaderReference('GetMainLight'),
+    );
+
+    assert.equal(unityMacro('UNITY_MATRIX_MP'), undefined); // Both MV and VP are one substitution away.
+    for (const input of ['GetMainLight', 'GetMainLigh', 'GetMainLightX', 'GetMainLIghT', 'GetMainLigh!', 'FakeSymbol']) {
+        assert.equal(urpMethod(input), undefined, input);
+    }
+    assert.equal(suggestUnityShaderSpelling('GetMainLigth', ['srp'], ['function']), undefined);
+    assert.equal(suggestUnityShaderSpelling('GetMainLigth', ['urp'], ['macro']), undefined);
+    assert.equal(suggestUnityShaderSpelling('UNITY_MATRIX_MV', ['urp'], ['function']), undefined);
+});
