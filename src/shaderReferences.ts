@@ -23,7 +23,6 @@ function scanShaderNames(source: string) {
     const declarations: ShaderDeclaration[] = [];
     const references: ShaderReference[] = [];
     const slots: Omit<ShaderReference, 'name'>[] = [];
-    const declared = new Set<string>();
     const blocks = regions(source);
     const byStart = new Map(blocks.map(block => [block.start, block]));
     const programs = blocks.filter(block => block.program);
@@ -34,12 +33,6 @@ function scanShaderNames(source: string) {
     let pending: Region | undefined;
     let last: RegExpMatchArray | undefined;
 
-    function add(kind: ShaderDeclaration['kind'], range: ShaderNameRange) {
-        const key = kind + '\0' + range.name;
-        if (declared.has(key)) return;
-        declared.add(key);
-        declarations.push({kind, ...range});
-    }
 
     for (const token of tokens) {
         const index = token.index!;
@@ -64,10 +57,10 @@ function scanShaderNames(source: string) {
             const range = {name: source.slice(start, end), start, end};
             const current = scope.at(-1);
             if (complete && range.name && last?.[0] === 'Shader' && scope.length === 0 && pending?.name === 'Shader') {
-                add('shader', range);
+                declarations.push({kind: 'shader', ...range});
             } else if (complete && range.name && last?.[0] === 'Name' && current?.name === 'Pass') {
                 const shader = scope.find(parent => parent?.name === 'Shader');
-                if (shader?.label) add('pass', {...range, name: shader.label + '/' + range.name.toUpperCase()});
+                if (shader?.label) declarations.push({kind: 'pass', ...range, name: shader.label + '/' + range.name.toUpperCase()});
             } else if (last?.[0] === 'Fallback' && current?.name === 'Shader') {
                 slots.push({kind: 'fallback', start, end});
                 if (complete && range.name) references.push({kind: 'fallback', ...range});
@@ -84,9 +77,23 @@ function scanShaderNames(source: string) {
     return {declarations, references, slots};
 }
 
-export function shaderReferences(source: string): {declarations: ShaderDeclaration[]; references: ShaderReference[]} {
+export function shaderOccurrences(source: string): {declarations: ShaderDeclaration[]; references: ShaderReference[]} {
     const {declarations, references} = scanShaderNames(source);
     return {declarations, references};
+}
+
+export function shaderReferences(source: string) {
+    const {declarations, references} = shaderOccurrences(source);
+    const seen = new Set<string>();
+    return {
+        declarations: declarations.filter(({kind, name}) => {
+            const key = kind + '\0' + name;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        }),
+        references
+    };
 }
 
 export function shaderReferenceCompletion(source: string, offset: number):
