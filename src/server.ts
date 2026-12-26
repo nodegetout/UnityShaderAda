@@ -3,10 +3,11 @@ import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
-    Location, Range, SymbolKind, CompletionItemKind, DiagnosticSeverity,
+    Location, Range, CompletionItemKind, DiagnosticSeverity,
     DocumentDiagnosticReportKind, CancellationToken
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { shaderOutline } from './outline';
 import { macEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
 import { missingLocalEntries } from './entries';
@@ -147,10 +148,7 @@ connection.onHover(async (request, token) => {
 connection.onDocumentSymbol(request => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc || doc.languageId !== 'shaderlab') return [];
-    return regions(doc.getText()).map(block => ({
-        name: block.name, kind: SymbolKind.Namespace,
-        location: at(doc, block.start, block.end - block.start), containerName: block.parent?.name
-    }));
+    return shaderOutline(doc);
 });
 connection.onFoldingRanges(request => {
     const doc = documents.get(request.textDocument.uri);

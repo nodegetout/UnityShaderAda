@@ -3,6 +3,7 @@ export interface Region {
     start: number;
     end: number;
     parent?: Region;
+    label?: string;
     program?: boolean;
     shared?: boolean;
 }
@@ -36,6 +37,12 @@ export function regions(source: string): Region[] {
             result.push(program);
         } else if (/^(Shader|SubShader|Properties|Pass|Tags)$/.test(word)) {
             pending = { name: word, start, end: source.length, parent: stack.at(-1) };
+        } else if (word.startsWith('"')) {
+            if (pending?.name === 'Shader') pending.label = word.slice(1, -1);
+            const current = stack.at(-1);
+            if (current?.name === 'Pass' && /\bName[ \t\r\n]*$/.test(clean.slice(current.start, start))) {
+                current.label = word.slice(1, -1);
+            }
         } else if (word === '{') {
             const region = pending ?? { name: '', start, end: source.length, parent: stack.at(-1) };
             if (region.name) result.push(region);
@@ -45,7 +52,7 @@ export function regions(source: string): Region[] {
             const region = stack.pop();
             if (region) region.end = start + 1;
             pending = undefined;
-        } else if (!word.startsWith('"')) {
+        } else {
             pending = undefined;
         }
     }
