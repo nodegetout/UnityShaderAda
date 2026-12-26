@@ -32,6 +32,7 @@ import { renderStateCompletion } from './shaderRenderStateCompletion';
 import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
 import { shaderOutline } from './outline';
 import { formatShader } from './shaderFormat';
+import { shaderTagsFormattingEdits } from './shaderTagsFormatting';
 import { macEditorIncludes, windowsEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
 import { shaderEntries } from './entries';
@@ -819,27 +820,41 @@ connection.onFoldingRanges(request => {
         startLine: doc.positionAt(block.start).line, endLine: doc.positionAt(block.end).line
     })).filter(range => range.endLine > range.startLine);
 });
-function formattingEdits(uri: string, options: FormattingOptions, startLine?: number, endLine?: number): TextEdit[] {
+async function formattingEdits(uri: string, options: FormattingOptions, selection?: Range): Promise<TextEdit[]> {
     const doc = documents.get(uri);
     if (!doc || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return [];
     const current = doc.getText();
+    const startLine = selection?.start.line;
+    const endLine = selection && selection.end.line - Number(selection.end.character === 0);
     const formatted = formatShader(current, {...options, shaderlab: isShaderLab(doc), startLine, endLine});
-    if (current === formatted) return [];
+    const collapseTags = isShaderLab(doc) && await connection.workspace.getConfiguration({
+        scopeUri: doc.uri, section: 'unityShaderAda.formatting.tagsSingleLine'
+    });
+    const tags = collapseTags === true ? shaderTagsFormattingEdits(current) : [];
+    const selected = selection ? tags.filter(edit =>
+        edit.start >= doc.offsetAt(selection.start) && edit.end <= doc.offsetAt(selection.end)) : tags;
+    if (current === formatted && !selected.length) return [];
     const lines = current.split(/\r\n|\n|\r/);
     const edits: TextEdit[] = [];
+    let nextTag = 0;
     for (const [line, result] of formatted.split(/\r\n|\n|\r/).entries()) {
         if (lines[line] === result) continue;
         const before = /^[ \t]*/.exec(lines[line])![0];
         const after = /^[ \t]*/.exec(result)![0];
+        const lineStart = doc.offsetAt(Position.create(line, 0));
+        while (selected[nextTag] && selected[nextTag].end <= lineStart) nextTag++;
+        const tag = selected[nextTag];
+        if (tag && lineStart >= tag.start) {
+            if (lineStart === tag.start) tag.text = after + tag.text;
+            continue;
+        }
         edits.push(TextEdit.replace(Range.create(line, 0, line, before.length), after));
     }
-    return edits;
+    return [...edits, ...selected.map(edit => TextEdit.replace(sourceRange(doc, edit), edit.text))];
 }
 
 connection.onDocumentFormatting(({textDocument, options}) => formattingEdits(textDocument.uri, options));
-connection.onDocumentRangeFormatting(({textDocument, options, range}) => formattingEdits(
-    textDocument.uri, options, range.start.line, range.end.line - Number(range.end.character === 0)
-));
+connection.onDocumentRangeFormatting(({textDocument, options, range}) => formattingEdits(textDocument.uri, options, range));
 connection.onCompletion(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return [];

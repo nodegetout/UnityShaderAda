@@ -45,14 +45,14 @@ exports.run = async () => {
     assert.ok(scoped.every(edit => edit.range.start.isAfterOrEqual(passStart) &&
         edit.range.end.isBeforeOrEqual(new vscode.Position(passEnd.line + 1, 0))));
     await apply(scoped);
-    const passOnly = collapse(original, pass, '      Tags { "LightMode"="Always" }');
+    const passOnly = collapse(original, pass, '      Tags { "LightMode" = "Always" }');
     assert.equal(doc.getText(), passOnly);
 
     const entire = await documentEdits();
     assert.ok(entire.length > 0);
     await apply(entire);
     assert.equal(doc.getText(), collapse(passOnly, subshader,
-        '    Tags { "Queue"="Geometry" "RenderType"="Opaque" }'));
+        '    Tags { "Queue" = "Geometry" "RenderType" = "Opaque" }'));
     assert.equal((await documentEdits())?.length ?? 0, 0);
     assert.equal(doc.eol, vscode.EndOfLine.CRLF);
     console.log('ADA_CHECK ShaderLab Tags default, opt-in, range, CRLF, preservation and idempotence');

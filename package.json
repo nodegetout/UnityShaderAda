@@ -50,6 +50,12 @@
           "scope": "resource",
           "description": "Absolute path to the CGIncludes directory of the project's Unity Editor. Empty uses standard Unity Hub installations."
         },
+        "unityShaderAda.formatting.tagsSingleLine": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "description": "Collapse complete ShaderLab Tags blocks to a single line when formatting."
+        },
         "unityShaderAda.renderDoc.pythonExecutable": {
           "type": "string",
           "default": "",
