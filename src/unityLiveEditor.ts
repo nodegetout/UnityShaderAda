@@ -4,17 +4,18 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type {LanguageClient} from 'vscode-languageclient/node';
 import {compilerDiagnostics, unityProjectForUri} from './unityDiagnostics';
-import {defaultUnityLiveCamera, isUnityLiveCamera, isUnityLiveMaterialPath, isUnityLiveMeshPath, requestUnityLive,
-    unityLiveMaterialHash, unityLiveMeshHash, UnityLiveCamera, UnityLiveMeshSelection, UnityLiveRequest, UnityLiveResponse
+import {defaultUnityLiveCamera, isUnityLiveCamera, isUnityLiveMaterialPath, isUnityLiveMeshPath, isUnityLiveScenePath, requestUnityLive,
+    unityLiveMaterialHash, unityLiveMeshHash, unityLiveSceneHash, UnityLiveCamera, UnityLiveMeshSelection, UnityLiveRequest, UnityLiveResponse,
+    UnityLiveSceneCamera
 } from './unityLiveClient';
 import {selectedVariantMacros} from './variantGroups';
 import {VariantState, variantRequests} from './variantProtocol';
 import {unityShaderPreview} from './unityShaderPreview';
-import {shouldRefreshLivePreview} from './livePreviewRefresh';
+import {LivePreviewSource, matchSavedSceneCamera, shouldRefreshLivePreview} from './livePreviewRefresh';
 
 const source = 'Unity live compiler';
 const shaderSource = /\.(?:shader|cginc|hlsl|hlslinc|hlsli|glslinc)$/i;
-const previewAsset = /\.(?:mat|asset|fbx|obj|dae)$/i;
+const previewAsset = /\.(?:mat|asset|fbx|obj|dae|unity)$/i;
 
 type MeshChoice = Extract<UnityLiveMeshSelection, {primitive: string}> |
     {assetPath: string; localId?: string; subMeshIndex?: number};
@@ -30,14 +31,12 @@ interface CompileSelection {
     meshLabel?: string;
 }
 
-interface PreviewTarget {
-    shaderPath: string;
-    projectRoot: string;
-    materialPath?: string;
-    meshPath?: string;
+interface SceneSelection {
+    uri?: vscode.Uri;
+    cameraId?: string;
 }
 
-interface PreviewRecipe extends PreviewTarget {
+interface PreviewRecipe extends LivePreviewSource {
     uri: vscode.Uri;
     passIndex?: number;
     passName?: string;
@@ -46,6 +45,7 @@ interface PreviewRecipe extends PreviewTarget {
     mesh?: MeshChoice;
     camera?: UnityLiveCamera;
     meshLabel?: string;
+    scene?: {camera: UnityLiveSceneCamera; sourceSha256: string};
 }
 
 export async function savedHash(file: string) {
@@ -81,7 +81,7 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
     const output = vscode.window.createOutputChannel('Unity Shader Live Testing');
     let active: AbortController | undefined;
     let projectFolder: string | undefined;
-    let rendering: PreviewTarget | undefined;
+    let rendering: LivePreviewSource | undefined;
     let recipe: PreviewRecipe | undefined;
     let previewRevision = 0;
     let pending: PreviewRecipe | undefined;
@@ -140,7 +140,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         pending = undefined;
         if (recipe !== next || !preview.open || !autoRefreshEnabled(next)) return;
         if (vscode.workspace.textDocuments.some(doc => doc.uri.toString() === next.uri.toString() && doc.isDirty)) return;
-        void requestPass(next.mesh ? 'renderMesh' : 'render', {uri: next.uri, keywords: next.keywords}, next);
+        if (next.scene) void requestScene({uri: next.uri}, next);
+        else void requestPass(next.mesh ? 'renderMesh' : 'render', {uri: next.uri, keywords: next.keywords}, next);
     }
 
     async function saved(uri: vscode.Uri) {
@@ -184,6 +185,20 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         } else {
             void vscode.window.showWarningMessage(message);
         }
+    }
+
+    function withLiveProgress<T>(title: string, operation: AbortController, refresh: PreviewRecipe | undefined,
+        task: () => Promise<T>) {
+        return refresh ? task() : vscode.window.withProgress({
+            location: vscode.ProgressLocation.Notification, title, cancellable: true
+        }, async (_, token) => {
+            const cancel = token.onCancellationRequested(() => operation.abort());
+            try {
+                return await task();
+            } finally {
+                cancel.dispose();
+            }
+        });
     }
 
     async function requestPass(action: LiveOperation, options: CompileSelection = {}, refresh?: PreviewRecipe,
@@ -277,16 +292,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
                 await checked(result);
                 return result;
             };
-            const run = (settings: Omit<UnityLiveRequest, 'assetPath' | 'sourceSha256'>) => refresh ? send(settings) : vscode.window.withProgress({
-                location: vscode.ProgressLocation.Notification, title, cancellable: true
-            }, async (_, token) => {
-                const cancel = token.onCancellationRequested(() => operation.abort());
-                try {
-                    return await send(settings);
-                } finally {
-                    cancel.dispose();
-                }
-            });
+            const run = (settings: Omit<UnityLiveRequest, 'assetPath' | 'sourceSha256'>) =>
+                withLiveProgress(title, operation, refresh, () => send(settings));
 
             const show = (result: UnityLiveResponse, label: string, details: Pick<PreviewRecipe,
                 'passIndex' | 'passName' | 'mesh' | 'meshPath' | 'camera' | 'keywords' | 'meshLabel'>, inputLabel?: string) => {
@@ -420,6 +427,97 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         }
     }
 
+    async function requestScene(options: SceneSelection = {}, refresh?: PreviewRecipe) {
+        const activeUri = vscode.window.activeTextEditor?.document.uri;
+        const uri = options.uri ?? (/\.unity$/i.test(activeUri?.fsPath ?? '') ? activeUri
+            : (await vscode.window.showOpenDialog({canSelectMany: false, filters: {'Unity Scenes': ['unity']}}))?.[0]);
+        if (!uri) return;
+        if (!refresh) cancelRefresh();
+        clear();
+        const operation = new AbortController();
+        active = operation;
+        const signal = operation.signal;
+        const requestOptions = {signal, timeoutMs: 60000};
+        try {
+            const project = await unityProjectForUri(uri);
+            const assetPath = project && path.relative(project, uri.fsPath).split(path.sep).join('/');
+            if (!project || !isUnityLiveScenePath(assetPath)) throw new Error('Choose a saved .unity Scene under Assets in the Unity project.');
+            const root = await realpath(project);
+            const dirty = () => vscode.workspace.textDocuments.some(doc => doc.uri.toString() === uri.toString() && doc.isDirty);
+            if (dirty()) throw new Error('Save the Scene before rendering its Camera.');
+            const sha = await unityLiveSceneHash(root, assetPath);
+            signal.throwIfAborted();
+            projectFolder = project;
+            rendering = {scenePath: uri.fsPath, projectRoot: project};
+
+            const run = (request: 'sceneCameras' | 'renderScene', cameraId?: string) =>
+                withLiveProgress('Preview Saved Unity Scene Camera', operation, refresh, async () => {
+                    const result = await requestUnityLive(root, {assetPath, operation: request, sourceSha256: sha, cameraId}, requestOptions);
+                    signal.throwIfAborted();
+                    if (dirty() || sha !== await unityLiveSceneHash(root, assetPath))
+                        throw new Error('The saved Scene changed before Unity returned its preview.');
+                    signal.throwIfAborted();
+                    return result;
+                });
+            const catalog = await run('sceneCameras');
+            if (!catalog.ok) {
+                reportFailure(catalog.error ?? 'Unity could not enumerate Cameras in this saved Scene.', refresh);
+                return catalog;
+            }
+            const cameras = catalog.cameras ?? [];
+            let chosen: UnityLiveSceneCamera | undefined;
+            if (refresh?.scene) {
+                chosen = matchSavedSceneCamera(cameras, refresh.scene.camera, refresh.scene.sourceSha256 === sha);
+                if (!chosen) {
+                    reportFailure('The saved Camera changed. Select a Camera to preview again.', refresh);
+                    return;
+                }
+            } else if (options.cameraId !== undefined) {
+                chosen = cameras.find(camera => camera.id === options.cameraId);
+            } else if (cameras.length === 1) {
+                chosen = cameras[0];
+            } else if (cameras.length) {
+                chosen = await vscode.window.showQuickPick(cameras.map(camera => ({
+                    ...camera, label: camera.name, description: camera.hierarchyPath, detail: camera.id
+                })), {placeHolder: 'Choose a Camera from the saved Scene'});
+            } else {
+                reportFailure('The saved Scene has no active Cameras.');
+                return;
+            }
+            const cameraId = chosen?.id ?? options.cameraId;
+            if (cameraId === undefined) return;
+            signal.throwIfAborted();
+            const result = await run('renderScene', cameraId);
+            if (!result.ok || !result.preview) {
+                reportFailure(result.error ?? 'Unity could not render the saved Scene Camera.', refresh);
+                return result;
+            }
+            output.appendLine(assetPath + ' · ' + (chosen?.hierarchyPath ?? cameraId));
+            if (!refresh || (recipe === refresh && preview.open)) {
+                const scene = {camera: chosen ?? {id: cameraId, name: cameraId, hierarchyPath: cameraId}, sourceSha256: sha};
+                const next: PreviewRecipe = {uri, scenePath: uri.fsPath, projectRoot: project, scene};
+                recipe = refresh ? Object.assign(refresh, next) : next;
+                watchAssets(uri.fsPath);
+                previewRevision++;
+                preview.show(assetPath, scene.camera.hierarchyPath, result.preview, [], !refresh, 'Saved Scene Camera');
+            }
+            return result;
+        } catch (error) {
+            if (signal.aborted) return;
+            const message = (error as NodeJS.ErrnoException).code === 'ENOENT'
+                ? 'Open this project in Unity with the UnityShaderAda Live Testing package installed.'
+                : error instanceof Error ? error.message : String(error);
+            output.appendLine(message);
+            reportFailure(message, refresh);
+        } finally {
+            if (active === operation) {
+                active = undefined;
+                rendering = undefined;
+                refreshIfReady();
+            }
+        }
+    }
+
     async function adjustMeshCamera(camera?: UnityLiveCamera) {
         const current = recipe;
         if (!current?.mesh || !preview.open) {
@@ -458,6 +556,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
             (options?: CompileSelection) => requestPass('render', options, undefined, true)),
         vscode.commands.registerCommand('unityShaderAda.previewShaderMesh',
             (options?: CompileSelection) => requestPass('renderMesh', options)),
+        vscode.commands.registerCommand('unityShaderAda.previewUnitySceneCamera',
+            (options?: SceneSelection) => requestScene(options)),
         vscode.commands.registerCommand('unityShaderAda.adjustUnityMeshPreviewCamera', adjustMeshCamera)
     );
     return clear;
