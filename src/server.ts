@@ -7,6 +7,7 @@ import {
     DocumentDiagnosticReportKind, CancellationToken
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { compatibilityIssues } from './compatibility';
 import { readEditorVersion } from './editor';
 import { resolveInclude } from './includes';
 import { regions, visibleSegments, functionOffset, withoutComments, Segment } from './shader';
@@ -151,6 +152,15 @@ connection.languages.diagnostics.on(async request => {
     if (doc) {
         const env = await environment(doc);
         const source = withoutComments(doc.getText());
+        if (env.version && doc.languageId === 'shaderlab') {
+            for (const issue of await compatibilityIssues(doc.getText(), env.root, env.version)) {
+                items.push({
+                    range: at(doc, issue.offset, issue.length).range,
+                    severity: issue.severity === 'error' ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+                    source: 'UnityShaderAda', message: issue.message
+                });
+            }
+        }
         for (const inc of source.matchAll(includes)) {
             const spec = inc[1];
             if (!await resolveInclude(spec, fileURLToPath(doc.uri), env.root, env.editorIncludes)) {
