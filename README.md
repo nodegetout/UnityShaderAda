@@ -24,6 +24,14 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.37.0 使用保存的 Unity 材质预览 Pass
+
+在 Unity 选择一个 `Assets/` 下保存的材质，或选择使用该材质的 GameObject。回到 VS Code 的对应 Shader，运行 **UnityShaderAda: Preview Shader Pass with Unity Material** 并选择 Pass。预览读取材质的颜色、贴图和本地关键字。要使用 Shader 默认属性，运行 **Preview Shader Pass in Unity**。
+
+安装或更新配套的 **UnityShaderAda Live Testing 0.4.0** Unity 包后才可使用此命令。启用 `unityShaderAda.livePreview.autoRefresh` 时，当前预览使用的材质保存后会自动刷新。
+
+[Live Testing 桥接](unity/com.nodegetout.unityshaderada/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.36.0 HLSL 字段引用与重命名
 
 可从结构体字段声明或使用位置在 VS Code 查找引用和重命名。索引覆盖同一 Unity 工程里引用该字段的 Shader Pass 和 include，包括嵌套字段和数组元素。编辑仅作用于能唯一确定的字段；若同一源码位置在不同 Pass 绑定到不同字段或向量分量，UnityShaderAda 会拒绝改名。
