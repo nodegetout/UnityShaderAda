@@ -74,3 +74,11 @@
 | 图形 API 与着色阶段 | 隔离 VS Code 使用同一 Shader 验证 Metal、Vulkan 和顶点、片元切换触发对应定义跳转及宏补全，自动选项保留未知分支。共享 include 继承选中 Pass 的目标。Unity 6.7.1f1 Metal 实际读取 `(255, 255, 255)`，三个通道分别来自顶点、片元和 Metal 分支。运行环境仍待覆盖其他图形 API、目标平台、着色阶段与 Compute。 |
 
 [图形 API 与阶段的渲染复现步骤](../tests/unity-platform-stage-import/README.md)
+
+## 0.10.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| 使用 Unity 材质进行变体预览 | Unity 6.7.1f1 的真实选择包含局部关键字不同的材质资产和 Renderer 共享材质。VS Code 读取两种选择后分别命中活动定义。测试覆盖重复材质、不同 Shader、空选择、过期源码和不能唯一匹配的关键字组，临时工程中的 Shader 与材质文件校验值一致。全局关键字、自动跟踪 Unity 选择变更和材质 Inspector 待验收。 |
+
+[材质变体的联测复现步骤](../tests/unity-material-selection/README.md)

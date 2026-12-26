@@ -24,6 +24,14 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.10.0 使用 Unity 材质的变体
+
+在 Unity 中选择材质资产，或选择带 Renderer 的 GameObject。在 VS Code 的 Shader 程序或已选 Pass 的共享 include 中运行 **UnityShaderAda: Use Selected Unity Material**。选定材质后，当前 Pass 的预览会按材质启用的局部关键字更新，影响代码灰显、补全和跳转。选择多个匹配材质时，可从列表中挑选一个。
+
+此功能要求附带的 UnityShaderAda Live Testing Editor 包 0.2.0。同步按需读取 Unity 当前选择，适用于可以从材质关键字确定的显式 Shader 变体组。全局关键字、材质 Inspector 属性和场景持续同步仍在对标矩阵中。
+
+[材质与 VS Code 联测步骤](tests/unity-material-selection/README.md)
+
 ### 0.9.0 图形 API 和着色阶段预览
 
 在 Shader 程序内运行 **UnityShaderAda: Select Variant Graphics API or Stage**，或在 **Select Shader Variant** 菜单中打开相同选项。每个 Pass 可独立选择 Direct3D 11、OpenGL Core、OpenGL ES 3、Metal 或 Vulkan，以及顶点或片元阶段。选择作用于灰显、宏补全和定义跳转，共享 include 跟随当前选定的 Pass。每一项都可单独切回 **Automatic**，在没有足够信息时保留可能的分支。
