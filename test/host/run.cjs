@@ -29,7 +29,7 @@ try {
     if (version) {
         write('ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: ' + version);
         env.ADA_LIBRARY_SYMBOL = symbol;
-        env.ADA_LIBRARY_FILE = pkg ? 'SpaceTransforms.hlsl' : 'UnityCG.cginc';
+        env.ADA_LIBRARY_FILE = pkg ? 'SpaceTransforms.hlsl' : 'UnityShaderUtilities.cginc';
         env.ADA_EDITOR_ROOT ||= '/Applications/Unity/Hub/Editor/' + version + '/';
     }
     if (pkg) {
