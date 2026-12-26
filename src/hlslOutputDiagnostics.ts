@@ -97,10 +97,12 @@ export function hlslOutputArgumentIssues(program: readonly Segment[], active: Hl
     const issues: (Span & {message: string})[] = [];
     const overlaps = (ranges: readonly Span[], start: number, end: number) =>
         ranges.some(range => range.start < end && start < range.end);
+    const macroArguments = current.scan.calls.filter(call => macros.has(call.name)).flatMap(call => call.arguments);
 
     for (const call of current.scan.calls) {
         if (call.qualified || call.conditional || macros.has(call.name) ||
             overlaps(current.uncertain, call.start, call.arguments.at(-1)?.end ?? call.end) ||
+            overlaps(macroArguments, call.start, call.end) ||
             scanned.some(({scan}) => scan.uncertainNames.includes(call.name))) continue;
         const matching = scanned.flatMap(({scan, uncertain}) => scan.declarations.filter(declaration => declaration.name === call.name)
             .map(declaration => ({declaration, uncertain})));
