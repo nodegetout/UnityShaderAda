@@ -127,20 +127,21 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
         return symbol;
     }
 
+    const includedValues = (name: string) => sources.filter(source => source.uri !== uri && source.text.includes(name))
+        .map(source => ({source, symbol: visible([source], name, source.offset + source.text.length + 1)}))
+        .filter(({symbol}) => symbol?.value);
     function valueAt(name: string, offset: number) {
         const local = visible(program, name, offset);
         if (local) return declaredValue(local,
             sources.find(source => source.uri === uri && source.offset === local.value?.segmentOffset));
-        const matches = sources.filter(source => source.uri !== uri)
-            .map(source => ({source, symbol: visible([source], name, source.offset + source.text.length + 1)}))
-            .filter(({symbol}) => symbol?.value);
+        const matches = includedValues(name);
         if (matches.length !== 1) return;
         return declaredValue(matches[0].symbol, matches[0].source);
     }
 
     let receiverType: string | undefined;
     if (access.receiverCall) {
-        if (visible(program, access.receiver, access.receiverOffset)?.value || valueAt(access.receiver, access.receiverOffset)) return;
+        if (visible(program, access.receiver, access.receiverOffset)?.value || includedValues(access.receiver).length) return;
         const active = sources.find(source => source.uri === uri && source.offset === program[0]?.offset);
         if (active) receiverType = callReceiverType(active, sources, access, isUncertain, valueAt, macros);
     } else {
