@@ -19,6 +19,10 @@ function write(name, content) {
 
 try {
     write('Assets/Math.hlsl', 'float4 ApplyTransform(float4 p) { return p; }\n');
+    if (env.ADA_EXTERNAL_TEST) {
+        write('Packages/com.example.math/Functions.hlsl', 'float4 ApplyMath(float4 p) { return p; }');
+        write('../external/Bridge.hlsl', '#include "Packages/com.example.math/Functions.hlsl"\nfloat4 Bridge(float4 p) { return ApplyMath(p); }');
+    }
     if (env.ADA_HOVER_TEST) write('ProjectSettings/GraphicsSettings.asset', 'GraphicsSettings:\n  m_CustomRenderPipeline: {fileID: 0}\n');
     if (env.ADA_SURFACE_TEST) write('Assets/Legacy.shader', 'Shader "Legacy" { SubShader {\nCGPROGRAM\n#pragma surface surf Standard\nENDCG\n} }');
     write('Assets/Example.shader', [
@@ -45,7 +49,7 @@ try {
     const result = spawnSync(code, [
         '--user-data-dir=' + path.join(temp, 'profile'), '--extensions-dir=' + path.join(temp, 'extensions'),
         '--disable-updates', '--disable-extensions', '--disable-workspace-trust',
-        '--extensionDevelopmentPath=' + root, '--extensionTestsPath=' + path.join(__dirname, env.ADA_HOVER_TEST ? 'hover.cjs' : env.ADA_SURFACE_TEST ? 'surface.cjs' : 'navigation.cjs'), project
+        '--extensionDevelopmentPath=' + root, '--extensionTestsPath=' + path.join(__dirname, env.ADA_EXTERNAL_TEST ? 'external.cjs' : env.ADA_HOVER_TEST ? 'hover.cjs' : env.ADA_SURFACE_TEST ? 'surface.cjs' : 'navigation.cjs'), project
     ], {env, stdio:'inherit', timeout:120000});
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;

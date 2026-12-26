@@ -20,14 +20,19 @@ const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
 const includes = /^\s*#\s*include(?:_with_pragmas)?\s*["<]([^">\r\n]+)[">]/gm;
 
-connection.onInitialize(() => ({
-    capabilities: {
-        textDocumentSync: TextDocumentSyncKind.Incremental,
-        definitionProvider: true, documentSymbolProvider: true, foldingRangeProvider: true,
-        completionProvider: { triggerCharacters: ['"', '/', '\\'] }, hoverProvider: true,
-        diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
-    }
-}));
+let workspaceRoots: string[] = [];
+connection.onInitialize(params => {
+    const folders = params.workspaceFolders?.map(folder => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
+    workspaceRoots = folders.filter(uri => uri.startsWith('file:')).map(uri => fileURLToPath(uri));
+    return {
+        capabilities: {
+            textDocumentSync: TextDocumentSyncKind.Incremental,
+            definitionProvider: true, documentSymbolProvider: true, foldingRangeProvider: true,
+            completionProvider: { triggerCharacters: ['"', '/', '\\'] }, hoverProvider: true,
+            diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
+        }
+    };
+});
 
 async function environment(doc: TextDocument) {
     const directory = path.dirname(fileURLToPath(doc.uri));
@@ -37,6 +42,14 @@ async function environment(doc: TextDocument) {
         version = await readEditorVersion(root);
         if (version || path.dirname(root) === root) break;
         root = path.dirname(root);
+    }
+    // External includes opened by F12 may live outside the project's ancestor tree.
+    if (!version && workspaceRoots.length === 1) {
+        const workspaceVersion = await readEditorVersion(workspaceRoots[0]);
+        if (workspaceVersion) {
+            root = workspaceRoots[0];
+            version = workspaceVersion;
+        }
     }
     const configured = await connection.workspace.getConfiguration({
         scopeUri: doc.uri, section: 'unityShaderAda.editorIncludes'
