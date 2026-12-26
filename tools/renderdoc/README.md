@@ -30,6 +30,7 @@ Send one UTF-8 JSON object per line, using `id` (a nonempty string of up to 128 
 | --- | --- | --- |
 | `open` | `path`: absolute local `.rdc` path | `graphicsApi`, `actionCount` |
 | `actions` | Optional `offset` and `limit`. Defaults are 0 and 100, with a limit of 250. | Flat pre-order `actions` with `eventId`, `actionId`, `parentEventId`, `depth`, `name`, `flags`, `indexCount`, `instanceCount`; plus `total` and nullable `nextOffset`. |
+| `filterActions` | Optional `query` (up to 256 characters), `drawsOnly`, `offset`, and `limit`. Same paging bounds as `actions`. | Trimmed `query`, `drawsOnly`, filtered `actions` with ancestors, `total`, `matchCount`, nullable `nextOffset`. |
 | `inspect` | `eventId` from an action in the open capture | `eventId`, `pipeline` (API, topology and bound shader stage IDs and entry points), `textures` (used shader textures and bound color/depth outputs), `truncated`. |
 | `texture` | `eventId`, bound `resourceId`, optional zero-based `mip` and `slice`. | `eventId`, `resourceId`, actual `mip` and `slice`, `width`, `height`, `outputAttachment`, and `pngBase64`. |
 | `pixel` | Bound `eventId` and `resourceId`, zero-based `mip`, `slice`, `x`, `y`, optional `sample` (default 0). | The echoed selection, `sampleCount`, native mip `width` and `height`, `format`, numeric `kind`, and one to four `values`. |
@@ -37,6 +38,8 @@ Send one UTF-8 JSON object per line, using `id` (a nonempty string of up to 128 
 | `debug` | `eventId`, `stage`, `selection`, and optional `maxSteps` (default 128, max 512). | `eventId`, `stage`, `steps`, `inputs`, `complete`, `truncated`, `sourceMapping`, and optional `reason`. |
 | `close` | None | Closes the capture and replay controller. |
 | `shutdown` | None | Closes the capture, shuts down the replay subsystem and exits. |
+
+Action filters search displayed names case-insensitively. A query consisting entirely of ASCII digits selects an exact event ID. The draws-only filter uses RenderDoc's native Drawcall flag. Ancestors remain visible in capture order with their original parent IDs and depths. The `total` counts visible rows, including ancestors, while `matchCount` counts only rows satisfying the filter.
 
 Texture `slot` is the reflected resource index for shader textures and the attachment index for outputs. Shader rows include the stage and reflected array element. Texture entries reference a resource ID and carry its label, size, mip count, array size and format. Up to 512 entries are returned per action. The texture operation adds a bounded PNG preview. [Rider Frame Viewer scope](https://www.jetbrains.com/help/rider/Frame_Viewer.html)
 

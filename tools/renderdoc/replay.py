@@ -16,6 +16,7 @@ from debug_selection import debug_invocation, is_output_attachment
 MAX_LINE = 64 * 1024
 MAX_OUTPUT = 1024 * 1024
 MAX_ACTIONS = 100_000
+MAX_ACTION_QUERY = 256
 MAX_TEXTURES = 512
 MAX_PNG_BYTES = 700 * 1024
 MAX_PREVIEW_DIMENSION = 1024
@@ -73,6 +74,7 @@ class Replay:
 
     def clear_capture(self):
         self.actions = []
+        self.filtered_actions = None
         self.native_actions = {}
         self.events = set()
         self.graphics_api = None
@@ -173,6 +175,54 @@ class Replay:
         end = min(offset + limit, len(self.actions))
         return {'actions': self.actions[offset:end], 'total': len(self.actions),
                 'nextOffset': end if end < len(self.actions) else None}
+
+    def filter_actions(self, params):
+        self.require_capture()
+        if params.keys() - {'query', 'drawsOnly', 'offset', 'limit'}:
+            raise ReplayError('invalid_request', 'Unknown action filter parameter.')
+        query = params.get('query', '')
+        if (not isinstance(query, str) or len(query) > MAX_ACTION_QUERY or
+                any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in query)):
+            raise ReplayError('invalid_request', 'Provide an action query of at most 256 characters without controls.')
+        draws_only = params.get('drawsOnly', False)
+        if type(draws_only) is not bool:
+            raise ReplayError('invalid_request', 'drawsOnly must be a boolean.')
+        offset = integer(params.get('offset', 0), 'offset', 0, MAX_ACTIONS)
+        limit = integer(params.get('limit', 100), 'limit', 1, 250)
+        query = query.strip()
+        key = (query.casefold(), draws_only)
+        if self.filtered_actions is None or self.filtered_actions[0] != key:
+            rows, count = self.match_actions(*key)
+            self.filtered_actions = (key, rows, count)
+        _, rows, count = self.filtered_actions
+        end = min(offset + limit, len(rows))
+        return {'query': query, 'drawsOnly': draws_only, 'actions': rows[offset:end],
+                'total': len(rows), 'matchCount': count, 'nextOffset': end if end < len(rows) else None}
+
+    def match_actions(self, query, draws_only):
+        if not query and not draws_only:
+            return self.actions, len(self.actions)
+        drawcall = getattr(getattr(self.backend, 'ActionFlags', None), 'Drawcall', None)
+        if draws_only and drawcall is None:
+            raise ReplayError('unsupported_backend', 'RenderDoc 1.43 action flags are required to filter draws.')
+        numeric = int(query) if query.isascii() and query.isdecimal() else None
+        ancestors = []
+        visible = set()
+        count = 0
+        for index, row in enumerate(self.actions):
+            del ancestors[row['depth']:]
+            native = self.native_actions.get(row['eventId'])
+            draw_matches = not draws_only or (native is not None and native.flags & drawcall)
+            query_matches = row['eventId'] == numeric if numeric is not None else query in row['name'].casefold()
+            if draw_matches and query_matches:
+                count += 1
+                visible.add(index)
+                for ancestor in reversed(ancestors):
+                    if ancestor in visible:
+                        break
+                    visible.add(ancestor)
+            ancestors.append(index)
+        return [row for index, row in enumerate(self.actions) if index in visible], count
 
     def require_capture(self):
         if self.controller is None:
@@ -321,6 +371,7 @@ def serve(stdin, output, replay):
     dispatch = {
         'open': lambda p: replay.open(p.get('path')),
         'actions': lambda p: replay.list_actions(p.get('offset', 0), p.get('limit', 100)),
+        'filterActions': replay.filter_actions,
         'inspect': lambda p: replay.inspect(p.get('eventId')),
         'texture': replay.texture,
         'pixel': lambda p: read_pixel(replay, p, integer, label, ReplayError),
