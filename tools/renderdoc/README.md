@@ -52,3 +52,24 @@ The isolated VS Code host test loads the bundled Python adapter with a mock Rend
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --vertices
 ```
+
+The replay worker also accepts `debug` with `eventId`, `stage` (`vertex`
+or `pixel`), `selection`, and optional `maxSteps`. The vertex selection is
+`{element, instance?, view?}`, where `element` is a zero-based draw element.
+The worker resolves the original bound index for indexed draws. For non-indexed
+draws the replay driver applies the draw's start vertex. The pixel selection is
+`{resourceId, mip, slice, x, y, sample?, primitive?, view?}`. This implementation
+accepts the exact bound mip and first slice of a color or depth attachment, and
+therefore only accepts view 0. Coordinates are relative to the attachment mip
+and measured from the top left. Debug source and line annotations rely on capture
+symbols, and can fall back to disassembly line information when supplied.
+
+Selection logic was verified with Python replay mocks. Windows native replay
+and an actual debuggable Unity capture still require validation. RenderDoc
+1.43 API and selection references:
+
+- [Replay controller debug API](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/renderdoc_replay.h#L884-L950)
+- [Original draw index binding](https://github.com/baldurk/renderdoc/blob/v1.43/qrenderdoc/Windows/BufferViewer.cpp#L2055-L2095)
+- [Vertex debugger selection](https://github.com/baldurk/renderdoc/blob/v1.43/qrenderdoc/Windows/BufferViewer.cpp#L6772-L6808)
+- [D3D11 vertex offset handling](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/driver/d3d11/d3d11_shaderdebug.cpp#L1498-L1511)
+- [Pixel debugger selection](https://github.com/baldurk/renderdoc/blob/v1.43/qrenderdoc/Windows/TextureViewer.cpp#L4101-L4130)

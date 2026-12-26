@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from vertices import read_vertices
+from debug_selection import debug_invocation
 
 MAX_LINE = 64 * 1024
 MAX_OUTPUT = 1024 * 1024
@@ -71,6 +72,7 @@ class Replay:
 
     def clear_capture(self):
         self.actions = []
+        self.native_actions = {}
         self.events = set()
         self.graphics_api = None
         self.textures = {}
@@ -158,6 +160,7 @@ class Replay:
             })
             if event_id > 0:
                 self.events.add(event_id)
+                self.native_actions[event_id] = action
             if action.children:
                 pending.append(iter(action.children))
                 parents.append(event_id)
@@ -230,6 +233,9 @@ class Replay:
                 'topology': enum_label(state.GetPrimitiveTopology()), 'stages': stages},
                 'textures': textures, 'truncated': truncated}
 
+
+    def debug(self, params):
+        return debug_invocation(self, params, integer, ReplayError)
 
     def texture(self, params):
         if params.keys() - {'eventId', 'resourceId', 'mip', 'slice'}:
@@ -314,6 +320,7 @@ def serve(stdin, output, replay):
         'inspect': lambda p: replay.inspect(p.get('eventId')),
         'texture': replay.texture,
         'vertices': lambda p: read_vertices(replay, p, integer, ReplayError),
+        'debug': replay.debug,
         'close': lambda p: replay.close(),
         'shutdown': lambda p: replay.shutdown(),
     }
