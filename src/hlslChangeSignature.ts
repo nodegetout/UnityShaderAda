@@ -5,6 +5,7 @@ import {hlslSignatureArguments} from './hlslSignatureArgument';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
 import {withoutComments} from './shader';
 import type {SourceSnapshot} from './shaderRefactorIndex';
+import {findLocalBinding, hlslLocalProbe} from './sourceSymbols';
 
 interface Replacement { start: number; end: number; text: string }
 
@@ -13,7 +14,7 @@ export interface HlslSignatureEdit {
     replacements: Replacement[];
 }
 
-export interface HlslSignatureMove {
+export interface HlslSignaturePlan {
     title: string;
     files: HlslSignatureEdit[];
 }
@@ -23,18 +24,26 @@ type BoundIndex = Extract<Index, {ambiguous: false}>;
 
 const specialFunctions = /^(?:sincos|frexp|modf|asuint|asfloat|asint|asdouble|atan2|ldexp|faceforward|fma|fmod|mad|dst|lit|msad4|GetAttributeAtVertex|Barrier|(?:dot[24]add_|Interlocked|EvaluateAttribute|Wave|Quad)\w+|tex(?:1D|2D|3D|CUBE)\w*|Process\w+TessFactors\w*)$/;
 
+type EditableOccurrence = FunctionOccurrence & {kind: 'declaration' | 'call'};
+type EditableSignature = EditableOccurrence & {macros: ReadonlySet<string>; segment: NonNullable<FunctionOccurrence['segment']>};
+
+function hasEditableSignature(occurrence: FunctionOccurrence): occurrence is EditableSignature {
+    if (occurrence.kind === 'entry' || !occurrence.macros || !occurrence.segment) return false;
+    if (occurrence.kind === 'declaration' &&
+        (occurrence.token.semantic || occurrence.token.attributed || occurrence.token.exported)) return false;
+    const list = withoutComments(occurrence.source.text.slice(occurrence.token.list.start, occurrence.token.list.end));
+    return !/^[ \t]*#|\\(?:\r\n|\n|\r)/m.test(list);
+}
+
 function swapArguments(occurrence: FunctionOccurrence, first: number, second: number): Replacement[] | undefined {
-    if (occurrence.kind === 'entry' || !occurrence.macros || !occurrence.segment) return;
+    if (!hasEditableSignature(occurrence)) return;
     const {source, token} = occurrence;
     const {text} = source;
     const slots = token.list.slots;
     if (slots.length <= Math.max(first, second)) return;
-    const list = withoutComments(text.slice(token.list.start, token.list.end));
-    if (/^[ \t]*#|\\(?:\r\n|\n|\r)/m.test(list)) return;
     if (occurrence.kind === 'declaration') {
         if (occurrence.token.parameters.some(parameter => parameter.hasDefault ||
-            parameter.qualifier === 'out' || parameter.qualifier === 'inout') ||
-            occurrence.token.attributed || occurrence.token.semantic) return;
+            parameter.qualifier === 'out' || parameter.qualifier === 'inout')) return;
         for (const index of [first, second]) {
             const slice = cleanHlsl(text.slice(slots[index].start, slots[index].end));
             if (hlslTokens(slice).some(item => occurrence.macros!.has(item[0]))) return;
@@ -52,19 +61,89 @@ function swapArguments(occurrence: FunctionOccurrence, first: number, second: nu
         const end = start + body.length;
         return {start, end, body, after: text.slice(end, span.end)};
     });
-    return payloads.flatMap((slot, index) => {
+    const edits = payloads.flatMap((slot, index) => {
         const moved = payloads[1 - index].body;
         // Keep a line-comment terminator between the moved item and its delimiter.
         if (/\/\/[^\r\n]*$/.test(moved) && !/[\r\n]/.test(slot.after)) return [];
         return [{start: slot.start, end: slot.end, text: moved}];
     });
+    if (edits.length === 2) return edits;
 }
 
-function collect(bound: BoundIndex, from: number, to: number) {
+function parameterIsUnused(occurrence: EditableSignature, index: number) {
+    if (occurrence.kind !== 'declaration') return false;
+    const {definition, parameters} = occurrence.token;
+    const parameter = parameters[index];
+    if (!definition || !parameter || parameter.qualifier === 'out' || parameter.qualifier === 'inout') return false;
+    const raw = occurrence.source.text.slice(definition.body, definition.end);
+    if (/^[ \t]*#|\\(?:\r\n|\n|\r)/m.test(withoutComments(raw))) return false;
+    const tokens = hlslTokens(cleanHlsl(raw, true));
+    if (tokens.some(token => occurrence.macros.has(token[0]))) return false;
+    const spellings = tokens.filter((token, tokenIndex) => token[0] === parameter.name &&
+        !['.', '->', '::'].includes(tokens[tokenIndex - 1]?.[0] ?? '') && tokens[tokenIndex + 1]?.[0] !== '::');
+    if (!spellings.length) return true;
+
+    const fn = {offset: definition.start, text: occurrence.source.text.slice(definition.start, definition.end)};
+    const parameterBinding = findLocalBinding(fn, parameter.nameRange.start, occurrence.macros);
+    if (parameterBinding?.kind !== 'parameter' || parameterBinding.references.length ||
+        parameterBinding.declaration.start !== parameter.nameRange.start) return false;
+    const probe = hlslLocalProbe(fn);
+    return spellings.every(spelling => {
+        const bound = probe(parameter.name, definition.body + spelling.index).declaration;
+        return bound && bound.start !== parameter.nameRange.start;
+    });
+}
+
+function removeParameter(occurrence: FunctionOccurrence, index: number): Replacement[] | undefined {
+    if (!hasEditableSignature(occurrence)) return;
+    const {text} = occurrence.source;
+    const {list} = occurrence.token;
+    const slot = list.slots[index];
+    const read = hlslSignatureArguments(occurrence.segment, occurrence.macros);
+    if (occurrence.kind === 'declaration') {
+        const parameter = occurrence.token.parameters[index];
+        if (!slot || !parameter || parameter.semantic || parameter.qualifier === 'out' || parameter.qualifier === 'inout') return;
+        const tokens = (span: {start: number; end: number}) => hlslTokens(cleanHlsl(text.slice(span.start, span.end), true));
+        if (tokens(list).some(token => occurrence.macros.has(token[0])) ||
+            list.slots.some((other, position) => position !== index && tokens(other).some(token => token[0] === parameter.name))) return;
+        if (parameter.defaultValue && !read.constant(parameter.defaultValue)) return;
+    } else {
+        // The index has already verified the visible default for an omitted argument.
+        if (!slot) return [];
+        if (!read.pure(occurrence.token.arguments[index])) return;
+    }
+    if (!slot) return;
+
+    let start = slot.start;
+    let end = slot.end;
+    let retained = '';
+    if (index > 0) {
+        start--; // Remove the preceding comma, keeping the prior slot intact.
+        if (index === list.slots.length - 1) end -= /\s*$/.exec(text.slice(slot.start, slot.end))![0].length;
+    } else if (list.slots.length > 1) {
+        const next = list.slots[1];
+        const nextPrefix = /^\s*/.exec(text.slice(next.start, next.end))![0];
+        end = next.start;
+        if (!/[\r\n]/.test(nextPrefix)) {
+            end += nextPrefix.length;
+            retained = /^\s*/.exec(text.slice(slot.start, slot.end))![0];
+        }
+    }
+    // Keep line-dependent macros in this or another program at the same physical line.
+    if (occurrence.lineSensitive || /\b__LINE__\b/.test(withoutComments(text))) {
+        const original = text.slice(start, end).match(/\r\n|\r|\n/g) ?? [];
+        const kept = retained.match(/\r\n|\r|\n/g)?.length ?? 0;
+        retained += original.slice(kept).join('');
+    }
+    return [{start, end, text: retained}];
+}
+
+function collect(bound: BoundIndex, edit: (occurrence: FunctionOccurrence) => Replacement[] | undefined) {
     const grouped = new Map<string, HlslSignatureEdit>();
     for (const occurrence of bound.occurrences) {
-        const edits = swapArguments(occurrence, from, to);
-        if (edits?.length !== 2) return;
+        const edits = edit(occurrence);
+        if (!edits) return;
+        if (!edits.length) continue;
         const file = occurrence.source.file;
         if (!grouped.has(file)) grouped.set(file, {source: occurrence.source, replacements: []});
         grouped.get(file)!.replacements.push(...edits);
@@ -116,7 +195,7 @@ async function sameBindings(sel: HlslFunctionSelection, file: string, input: Hls
 }
 
 export async function hlslChangeSignature(sel: HlslFunctionSelection, index: number, file: string,
-    inputs: HlslFunctionIndexInputs, fallback?: HlslFunctionIndexInputs): Promise<HlslSignatureMove[]> {
+    inputs: HlslFunctionIndexInputs, fallback?: HlslFunctionIndexInputs): Promise<HlslSignaturePlan[]> {
     if (sel.occurrence.kind === 'entry' || hlslIntrinsic(sel.name) || specialFunctions.test(sel.name)) return [];
     let input = {...inputs, signature: true};
     let bound = await indexHlslFunction(sel, file, input);
@@ -131,13 +210,19 @@ export async function hlslChangeSignature(sel: HlslFunctionSelection, index: num
     const name = sel.occurrence.kind === 'declaration' ? sel.occurrence.token.parameters[index]?.name :
         parameters[index].name;
     if (!name) return [];
-    const result: HlslSignatureMove[] = [];
+    const result: HlslSignaturePlan[] = [];
     for (const delta of [-1, 1]) {
         const other = index + delta;
         if (other < 0 || other >= parameters.length || input.cancelled()) continue;
-        const changes = collect(bound, index, other);
+        const changes = collect(bound, occurrence => swapArguments(occurrence, index, other));
         if (changes && await sameBindings(sel, file, input, bound, changes))
             result.push({title: `Move parameter '${name}' ${delta < 0 ? 'left' : 'right'}`, files: [...changes.values()]});
+    }
+    const definition = bound.occurrences.find(occurrence => occurrence.kind === 'declaration' && !occurrence.token.prototype);
+    if (definition && hasEditableSignature(definition) && parameterIsUnused(definition, index) && !input.cancelled()) {
+        const changes = collect(bound, occurrence => removeParameter(occurrence, index));
+        if (changes && await sameBindings(sel, file, input, bound, changes))
+            result.push({title: `Remove unused parameter '${name}'`, files: [...changes.values()]});
     }
     return result;
 }

@@ -15,9 +15,12 @@ interface Occurrence extends OffsetRange {
 
 export interface HlslParameter {
     name: string;
+    nameRange: OffsetRange;
     type: string;
     qualifier?: 'in' | 'out' | 'inout';
     hasDefault: boolean;
+    defaultValue?: OffsetRange;
+    semantic?: true;
 }
 
 export interface HlslFunctionDeclaration extends Occurrence {
@@ -25,6 +28,7 @@ export interface HlslFunctionDeclaration extends Occurrence {
     list: HlslParameterList;
     attributed?: true;
     semantic?: true;
+    exported?: true;
     returnType?: string;
     prototype: boolean;
     qualified: boolean;
@@ -150,16 +154,23 @@ export function scanHlslDirectives(segment: Segment) {
     return {entries, includes, macroNames, uncertainNames, ranges, guarded: guard, balanced: complete && depth === 0};
 }
 
-function parameter(text: string): HlslParameter | undefined {
-    const head = text.split('=', 1)[0].split(/(?<!:):(?!:)/, 1)[0].trim();
-    const split = /^(.*?)[ \t\r\n]+([A-Za-z_]\w*)[ \t\r\n]*((?:\[[^\]]*\][ \t\r\n]*)*)$/.exec(head);
+function parameter(text: string, offset: number): HlslParameter | undefined {
+    const equals = text.indexOf('=');
+    const [declaration, semantic] = text.split('=', 1)[0].split(/(?<!:):(?!:)/, 2);
+    const head = declaration.trim();
+    const split = /^(.*?)[ \t\r\n]+([A-Za-z_]\w*)[ \t\r\n]*((?:\[[^\]]*\][ \t\r\n]*)*)$/s.exec(head);
     if (!split) return;
     const markers = /^(?:(?:inout|in|out|const|uniform|precise|volatile|linear|centroid|nointerpolation|noperspective|sample|row_major|column_major)\s+)*/;
     const prefix = markers.exec(split[1])![0];
     const qualifier = /\b(inout|in|out)\b/.exec(prefix)?.[1] as HlslParameter['qualifier'];
     const type = (split[1].slice(prefix.length) + split[3]).replace(/\s+/g, '');
     if (!/^[A-Za-z_]\w*(?:::\w+)*(?:<[^;{}()]+>)?(?:\[[^\]]*\])*$/.test(type)) return;
-    return {name: split[2], type, qualifier, hasDefault: text.includes('=')};
+    const typeEnd = split[1].length;
+    const name = split[2];
+    const start = offset + declaration.indexOf(head) + typeEnd + /^\s+/.exec(head.slice(typeEnd))![0].length;
+    return {name, nameRange: {start, end: start + name.length}, type, qualifier, hasDefault: equals >= 0,
+        ...(equals >= 0 ? {defaultValue: {start: offset + equals + 1, end: offset + text.length}} : {}),
+        ...(semantic !== undefined ? {semantic: true} : {})};
 }
 
 function scalarLiteral(text: string): string | undefined {
@@ -281,7 +292,7 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
         const functionLike = i > statement && returnType.test(namePrefix) && !controls.test(namePrefix);
         if (functionLike && ['{', ';'].includes(word(after))) {
             const parameters = arguments_.map(([first, last]) =>
-                parameter(source.slice(tokens[first].index, tokens[last].index)));
+                parameter(source.slice(tokens[first].index, tokens[last].index), segment.offset + tokens[first].index));
             if (arguments_.length === 1 && word(arguments_[0][0]) === 'void' && arguments_[0][1] - arguments_[0][0] === 1)
                 parameters.length = 0;
             if (parameters.every(item => item !== undefined)) {
@@ -291,6 +302,7 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
                     body: segment.offset + tokens[after].index, end: segment.offset + tokens[bodyEnd].index + 1};
                 declarations.push({...occurrence, qualified: occurrence.qualified || scopes.includes(false), parameters, list: list(),
                     ...(semantic ? {semantic: true} : {}), ...(prefix.includes('[') ? {attributed: true} : {}),
+                    ...(/\bexport\b/.test(namePrefix) ? {exported: true} : {}),
                     ...(identifier.test(type) ? {returnType: type} : {}), ...(definition ? {definition} : {}), prototype: word(after) === ';'});
                 continue;
             }

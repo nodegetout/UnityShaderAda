@@ -44,12 +44,12 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
             !macros.has(symbol.detail) && hlslNumericShape(symbol.detail)) return symbol;
     }
 
-    function pure(node: HlslExpression): boolean {
-        if (node.kind === 'name') return Boolean(numericLocal(node));
+    function pure(node: HlslExpression, locals: boolean): boolean {
+        if (node.kind === 'name') return locals && Boolean(numericLocal(node));
         if (node.kind === 'call') return false;
         // Numeric members and indices can only read a value that was already
         // available in this invocation. Resource loads and calls are excluded.
-        return node.children.every(pure);
+        return node.children.every(child => pure(child, locals));
     }
 
     function exact(node: HlslExpression): string | undefined {
@@ -69,7 +69,11 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
     return {
         pure(argument: Argument) {
             const node = expression(argument);
-            return Boolean(node && pure(node));
+            return Boolean(node && pure(node, true));
+        },
+        constant(argument: Argument) {
+            const node = expression(argument);
+            return Boolean(node && pure(node, false));
         },
         exact(argument: Argument) {
             const node = expression(argument);
