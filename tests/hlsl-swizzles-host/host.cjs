@@ -7,16 +7,19 @@ const vscode = require('vscode');
 const diagnostics = doc => vscode.languages.getDiagnostics(doc.uri).filter(issue => issue.code === 'hlsl-invalid-swizzle');
 const key = range => [range.start.line, range.start.character, range.end.line, range.end.character].join(':');
 
-function memberRange(doc, expression) {
+function memberRange(doc, expression, member = expression.slice(expression.lastIndexOf('.') + 1)) {
     const start = doc.getText().indexOf(expression);
     assert.ok(start >= 0, expression);
-    const dot = expression.lastIndexOf('.');
+    const dot = expression.indexOf('.' + member);
     assert.ok(dot > 0, expression);
-    return new vscode.Range(doc.positionAt(start + dot + 1), doc.positionAt(start + expression.length));
+    const fieldStart = start + dot + 1;
+    return new vscode.Range(doc.positionAt(fieldStart), doc.positionAt(fieldStart + member.length));
 }
 
 async function expectWarnings(doc, expressions, reason) {
-    const ranges = expressions.map(expression => memberRange(doc, expression));
+    const ranges = expressions.map(expression => Array.isArray(expression)
+        ? memberRange(doc, ...expression)
+        : memberRange(doc, expression));
     const wanted = ranges.map(key).sort();
     const report = () => diagnostics(doc).map(issue => key(issue.range)).sort();
     let actual = report();
@@ -41,8 +44,11 @@ exports.run = async () => {
     await extension.activate();
 
     await vscode.window.showTextDocument(doc);
-    await expectWarnings(doc, ['shortVector.z', 'fullVector.xr', 'fullVector.xyzwx', 'matrix._m02', 'matrix._m00_11', 'fullVector.xx'],
-        'Expected warnings only on invalid vector/matrix selections and repeated write channels');
+    await expectWarnings(doc, [
+        'shortVector.z', 'fullVector.xr', 'fullVector.xyzwx', 'matrix._m02', 'matrix._m00_11',
+        ['fullVector.xx =', 'xx'], ['fullVector.xx.xy =', 'xx'], ['fullVector.xx.x =', 'xx'],
+        ['(fullVector.xx) =', 'xx'], 'matrix._m00_m00', '++fullVector.xx',
+    ], 'Expected warnings only on invalid vector/matrix selections and repeated write channels');
 
     const editor = await vscode.window.showTextDocument(shared);
     const selection = memberRange(shared, 'sample.z');
