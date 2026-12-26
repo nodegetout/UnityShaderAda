@@ -8,7 +8,16 @@ Shader "Hidden/UnityShaderAda/HlslDocumentation"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_local _ DOCUMENTED_FEATURE
             #include "Documented.hlsl"
+
+            #if defined(DOCUMENTED_FEATURE)
+            /// @brief Feature-on branch adds a bias.
+            float FeatureHelper(float value) { return value + 1; }
+            #else
+            /// @brief Default branch returns the input.
+            float FeatureHelper(float value) { return value; }
+            #endif
 
             /*!
              * @brief First pass helper offsets brightness.
@@ -20,7 +29,7 @@ Shader "Hidden/UnityShaderAda/HlslDocumentation"
             float4 vert(float4 position : POSITION) : SV_Position { return position; }
             float4 frag() : SV_Target
             {
-                float brightness = ApplyBrightness(0.4);
+                float brightness = ApplyBrightness(0.4) + FeatureHelper(0.3);
                 float calibrated = Calibrate(0.6);
                 float adjusted = PassHelper(0.8);
                 return float4(brightness, calibrated, adjusted, 1);
