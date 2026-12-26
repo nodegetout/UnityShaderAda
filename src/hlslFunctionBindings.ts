@@ -28,7 +28,7 @@ export interface HlslFunctionDeclaration extends Occurrence {
     list: HlslParameterList;
     attributed?: true;
     semantic?: true;
-    exported?: true;
+    external?: true;
     returnType?: string;
     prototype: boolean;
     qualified: boolean;
@@ -302,7 +302,7 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
                     body: segment.offset + tokens[after].index, end: segment.offset + tokens[bodyEnd].index + 1};
                 declarations.push({...occurrence, qualified: occurrence.qualified || scopes.includes(false), parameters, list: list(),
                     ...(semantic ? {semantic: true} : {}), ...(prefix.includes('[') ? {attributed: true} : {}),
-                    ...(/\bexport\b/.test(namePrefix) ? {exported: true} : {}),
+                    ...(/\b(?:extern|export)\b/.test(namePrefix) ? {external: true} : {}),
                     ...(identifier.test(type) ? {returnType: type} : {}), ...(definition ? {definition} : {}), prototype: word(after) === ';'});
                 continue;
             }

@@ -30,7 +30,7 @@ type EditableSignature = EditableOccurrence & {macros: ReadonlySet<string>; segm
 function hasEditableSignature(occurrence: FunctionOccurrence): occurrence is EditableSignature {
     if (occurrence.kind === 'entry' || !occurrence.macros || !occurrence.segment) return false;
     if (occurrence.kind === 'declaration' &&
-        (occurrence.token.semantic || occurrence.token.attributed || occurrence.token.exported)) return false;
+        (occurrence.token.semantic || occurrence.token.attributed || occurrence.token.external)) return false;
     const list = withoutComments(occurrence.source.text.slice(occurrence.token.list.start, occurrence.token.list.end));
     return !/^[ \t]*#|\\(?:\r\n|\n|\r)/m.test(list);
 }
@@ -133,7 +133,8 @@ function removeParameter(occurrence: FunctionOccurrence, index: number): Replace
     if (occurrence.lineSensitive || /\b__LINE__\b/.test(withoutComments(text))) {
         const original = text.slice(start, end).match(/\r\n|\r|\n/g) ?? [];
         const kept = retained.match(/\r\n|\r|\n/g)?.length ?? 0;
-        retained += original.slice(kept).join('');
+        const indent = /[ \t]*$/.exec(retained)!;
+        retained = retained.slice(0, indent.index) + original.slice(kept).join('') + indent[0];
     }
     return [{start, end, text: retained}];
 }
