@@ -7,5 +7,6 @@ struct IncludedData
 struct DataContainer
 {
     IncludedData inner;
+    IncludedData entries[2];
     float marker;
 };

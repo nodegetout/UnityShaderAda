@@ -66,9 +66,11 @@ Shader "Hidden/UnityShaderAda/HlslMember"
                 state.onlyFirst = 1;
                 DataContainer container;
                 container.inner.position = float3(0, 0, 0);
+                container.entries[1].texCoord = float2(0, 0);
                 IncludedData elements[1];
                 elements[0].position = float3(0, 0, 0);
-                return float4(state.onlyFirst, container.inner.position.x, elements[0].position.x, 1);
+                return float4(state.onlyFirst, container.inner.position.x,
+                    elements[0].position.x + container.entries[1].texCoord.x, 1);
             }
             ENDHLSL
         }
