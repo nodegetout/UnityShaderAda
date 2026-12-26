@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from vertices import read_vertices
+
 MAX_LINE = 64 * 1024
 MAX_OUTPUT = 1024 * 1024
 MAX_ACTIONS = 100_000
@@ -311,6 +313,7 @@ def serve(stdin, output, replay):
         'actions': lambda p: replay.list_actions(p.get('offset', 0), p.get('limit', 100)),
         'inspect': lambda p: replay.inspect(p.get('eventId')),
         'texture': replay.texture,
+        'vertices': lambda p: read_vertices(replay, p, integer, ReplayError),
         'close': lambda p: replay.close(),
         'shutdown': lambda p: replay.shutdown(),
     }

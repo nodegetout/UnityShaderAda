@@ -10,6 +10,7 @@ from types import SimpleNamespace as Record
 import unittest
 
 PATH = Path(__file__).resolve().parents[2] / 'tools/renderdoc/replay.py'
+sys.path.insert(0, str(PATH.parent))
 SPEC = importlib.util.spec_from_file_location('ada_replay', PATH)
 adapter = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(adapter)
