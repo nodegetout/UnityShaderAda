@@ -20,7 +20,8 @@ test('completes typed ShaderLab render-state operands and respects command, stag
     assert.equal(source.slice(result.start, result.end), 'One');
     assert.equal(source.slice(result.end), ' Zero // retain comment\n} } }');
     assert.ok(result.values.includes('SrcAlpha'));
-    assert.ok(!result.values.includes('Off'));
+    assert.ok(!result.values.includes('Off') && !result.values.includes('0'));
+    assert.deepEqual(values('Blend 2| One Zero', ['7']), ['0', '1', '2', '3', '4', '5', '6', '7']);
     values('Blend |', ['Off', '0', '7', 'SrcAlphaSaturate']);
     const second = values('Blend 2 [Source] |', ['OneMinusDstColor']);
     assert.ok(!second.includes('0') && !second.includes('Off'));

@@ -24,6 +24,8 @@ import { variantRequests, ShaderLocation, VariantState, VariantTargetSelection }
 import { graphicsApis, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
 import { inCommentOrString, shaderKeywords } from './shaderCompletion';
+import { shaderLabDocumentation } from './shaderLabDocumentation';
+import { renderStateCompletion } from './shaderRenderStateCompletion';
 import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
 import { shaderOutline } from './outline';
 import { formatShader } from './shaderFormat';
@@ -600,20 +602,27 @@ connection.onDefinition(async (request, token) => {
 connection.onHover(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return;
+    const offset = doc.offsetAt(request.position);
+    const source = doc.getText();
+    const documentation = isShaderLab(doc) ? shaderLabDocumentation(source, offset) : undefined;
+    const contents: (string | { language: string; value: string })[] = [];
+    if (documentation) {
+        contents.push(`**${documentation.name}**\n\n${documentation.summary}\n\n` +
+            '```text\n' + documentation.syntax + '\n```\n\n' + `[Unity Manual](${documentation.url})`);
+    }
     const lineText = doc.getText(Range.create(request.position.line, 0, request.position.line + 1, 0));
     const header = /^\s*Shader\s+"[^"]+"/.exec(lineText);
     if (isShaderLab(doc) && header && request.position.character < header[0].length) {
         const env = await environment(doc);
         if (env.version) {
             const pipeline = await readPipelineContext(env.root, env.editorIncludes);
-            return {contents: {kind: 'plaintext', value: 'Unity ' + env.version + '\n' + pipeline}};
+            contents.push({language: 'text', value: 'Unity ' + env.version + '\n' + pipeline});
         }
     }
-    const offset = doc.offsetAt(request.position);
+    if (contents.length) return {contents, range: documentation && sourceRange(doc, documentation)};
     const macro = [...lineText.matchAll(/\bUNITY_VERSION\b/g)].some(match =>
         match.index <= request.position.character && request.position.character <= match.index + match[0].length);
     if (macro && (doc.languageId === 'hlsl' || isShaderLab(doc))) {
-        const source = doc.getText();
         const segment = visibleSegments(source, offset, isShaderLab(doc))[0];
         if (segment && !inCommentOrString(source.slice(segment.offset, offset))) {
             const env = await environment(doc);
@@ -700,6 +709,12 @@ connection.onCompletion(async (request, token) => {
             item.name.toLowerCase().startsWith(prefix)).map(item => item.name));
         const range = Range.create(doc.positionAt(reference.start), doc.positionAt(reference.end));
         return [...names].map(name => ({label: name, kind: CompletionItemKind.Reference, textEdit: {range, newText: name}}));
+    }
+    const renderState = isShaderLab(doc) ? renderStateCompletion(source, offset) : undefined;
+    if (renderState) {
+        const range = sourceRange(doc, renderState);
+        return renderState.values.map(value => ({label: value, kind: CompletionItemKind.EnumMember,
+            textEdit: TextEdit.replace(range, value)}));
     }
     const evaluated = await preview(doc, offset, token);
     const view = evaluated?.analysis.active;

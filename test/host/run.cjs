@@ -59,6 +59,17 @@ try {
             'ENDHLSL } } }'
         ].join('\n'));
     }
+    if (env.ADA_SHADERLAB_INSIGHT_TEST) {
+        const base = fs.readFileSync(path.join(root, 'tests/unity-live-render/Assets/Preview.shader'), 'utf8');
+        write('Assets/RenderState.shader', base
+            .replace('    SubShader', '    Properties { _Tint("Blend", Color) = (1, 1, 1, 1) }\n    SubShader')
+            .replace('            Name "PREVIEW"', [
+                '            Name "PREVIEW"', '            Blend One Zero // keep destination',
+                '            BlendOp Add', '            ColorMask RGBA',
+                '            Stencil {', '                Ref 1', '                Comp Always',
+                '                Pass Keep', '            }'
+            ].join('\n')));
+    }
     if (env.ADA_COLOR_TEST) {
         write('Assets/PropertyColors.shader', [
             'Shader "Fixtures/PropertyColors" {',
@@ -208,6 +219,7 @@ try {
         [env.ADA_SIGNATURE_TEST, 'signatures.cjs'],
         [env.ADA_HLSL_LOCAL_TEST, 'hlsl-local-rename.cjs'],
         [env.ADA_UNITY_MACRO_TEST, 'unity-version-macro.cjs'],
+        [env.ADA_SHADERLAB_INSIGHT_TEST, 'shaderlab-insight.cjs'],
         [env.ADA_COLOR_TEST, 'property-colors.cjs'],
         [env.ADA_TEMPLATE_TEST, 'templates.cjs']
     ];

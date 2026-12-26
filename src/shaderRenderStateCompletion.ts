@@ -26,7 +26,7 @@ function isValue(token: string, values: readonly string[]): boolean {
     return token.startsWith('[') || values.some(value => value.toLowerCase() === token.toLowerCase());
 }
 
-function valuesAfter(command: string, previous: string[], suffix: string[], stencil: boolean): string[] {
+function valuesAfter(command: string, word: string, previous: string[], suffix: string[], stencil: boolean): string[] {
     if (stencil) {
         if (previous.length || /^(?:ref|readmask|writemask)$/.test(command)) return [];
         return command.startsWith('comp') ? compare : stencilOps;
@@ -35,9 +35,15 @@ function valuesAfter(command: string, previous: string[], suffix: string[], sten
     if (command === 'blend' || command === 'blendop') {
         const hasTarget = targets.includes(previous[0]);
         const operands = hasTarget ? previous.slice(1) : previous;
-        const targetOptions = previous.length ? [] : targets;
         const comma = operands.indexOf(',');
         const nextIsComma = suffix[0] === ',';
+        const nextOperand = suffix[0] ?? '';
+        const nextFactor = isValue(nextOperand, factors);
+        if (!previous.length && targets.includes(word) &&
+            (command === 'blend' ? nextFactor : isValue(nextOperand, arithmeticOps) || isValue(nextOperand, logicalOps)))
+            return targets;
+        const replacesSingleFactor = command === 'blend' && nextFactor && !isValue(suffix[1] ?? '', factors);
+        const targetOptions = previous.length || nextIsComma || replacesSingleFactor ? [] : targets;
         if (command === 'blendop') {
             if (comma === -1 && !operands.length) {
                 return [...targetOptions, ...arithmeticOps, ...(nextIsComma ? [] : logicalOps)];
@@ -45,7 +51,7 @@ function valuesAfter(command: string, previous: string[], suffix: string[], sten
             return comma === 1 && operands.length === 2 && isValue(operands[0], arithmeticOps) ? arithmeticOps : [];
         }
         if (comma === -1) {
-            if (!operands.length) return [...targetOptions, ...(isValue(suffix[0] ?? '', factors) ? [] : ['Off']), ...factors];
+            if (!operands.length) return [...targetOptions, ...(nextFactor ? [] : ['Off']), ...factors];
             if (operands.length === 1 && isValue(operands[0], factors)) return factors;
             return [];
         }
@@ -100,7 +106,7 @@ export function renderStateCompletion(source: string, offset: number):
     let commandIndex = tokens.length - 1;
     while (commandIndex >= 0 && !commands.includes(tokens[commandIndex].toLowerCase())) commandIndex--;
     if (commandIndex < 0) return;
-    const values = valuesAfter(tokens[commandIndex].toLowerCase(), tokens.slice(commandIndex + 1),
+    const values = valuesAfter(tokens[commandIndex].toLowerCase(), word, tokens.slice(commandIndex + 1),
         clean.slice(end, lineEnd < 0 ? clean.length : lineEnd).match(parameterToken) ?? [], stencil);
     if (word && commands.some(command => command.startsWith(word)) &&
         !values.some(value => value.toLowerCase().startsWith(word))) return;
