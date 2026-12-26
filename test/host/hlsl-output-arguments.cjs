@@ -42,7 +42,9 @@ exports.run = async () => {
         ['ArgumentControls.hlsl', 'Witness(1.25);', '1.25'],
     ];
     const rejected = await Promise.all(cases.map(async ([name, call, argument]) => [await open(name), call, argument]));
-    const originals = [...clean, ...rejected.map(([doc]) => doc)].map(doc => [doc, doc.version, readFileSync(doc.uri.fsPath)]);
+    const variant = await open('VariantOutput.shader');
+    const shared = await open('VariantOutput.hlsl');
+    const originals = [...clean, ...rejected.map(([doc]) => doc), variant, shared].map(doc => [doc, doc.version, readFileSync(doc.uri.fsPath)]);
 
     for (const doc of clean) await vscode.window.showTextDocument(doc);
     for (const [doc, call, argument] of rejected) {
@@ -53,6 +55,24 @@ exports.run = async () => {
     for (const doc of clean) {
         assert.deepEqual(diagnostics(doc), [], doc.fileName);
     }
+    const editor = await vscode.window.showTextDocument(variant);
+    const call = 'ChooseLocal(0.25);';
+    const offset = variant.getText().indexOf(call);
+    assert.ok(offset >= 0, call);
+    const caret = variant.positionAt(offset + 1);
+    editor.selection = new vscode.Selection(caret, caret);
+    const select = selection => vscode.commands.executeCommand('unityShaderAda.selectVariant', selection);
+    const groupId = JSON.stringify(['multi_compile_local', ['OUTPUT_REQUIRED'], true]);
+
+    assert.equal(await select({mode: 'default'}), true);
+    assert.deepEqual(diagnostics(variant), []);
+    assert.equal(await select({groupId, keyword: 'OUTPUT_REQUIRED'}), true);
+    await assertWarning(variant, call, '0.25');
+    assert.equal(await select({groupId, keyword: ''}), true);
+    const deadline = Date.now() + 10000;
+    while (diagnostics(variant).length && Date.now() < deadline) await delay(75);
+    assert.deepEqual(diagnostics(variant), [], 'Clearing the output keyword should remove the warning');
+
     for (const [doc, version, original] of originals) {
         assert.equal(doc.version, version);
         assert.equal(doc.isDirty, false);
