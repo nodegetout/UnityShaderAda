@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 2 || ! "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+[abfp][0-9]+$ ]]; then
-    echo "Usage: $0 /path/to/Unity VERSION" >&2
+if [[ $# -lt 2 || $# -gt 3 || ! "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+[abfp][0-9]+$ ||
+    ( $# -eq 3 && "$3" != "-noUpm" ) ]]; then
+    echo "Usage: $0 /path/to/Unity VERSION [-noUpm]" >&2
     exit 2
 fi
 
@@ -22,8 +23,12 @@ printf '{"dependencies":{}}\n' > "$project/Packages/manifest.json"
 log="$project/Editor.log"
 printf 'Project: %s\nLog: %s\n' "$project" "$log"
 
-if "$editor" -batchmode -quit -projectPath "$project" \
-    -executeMethod ImportSmoke.Run -logFile "$log" &&
+editor_args=(-batchmode -quit -projectPath "$project" -executeMethod ImportSmoke.Run -logFile "$log")
+if [[ $# -eq 3 ]]; then
+    editor_args+=("$3")
+fi
+
+if "$editor" "${editor_args[@]}" &&
     grep -Fxq "UNITY_SHADER_IMPORT_PASS $version" "$log"; then
     echo "PASS $version"
 else
