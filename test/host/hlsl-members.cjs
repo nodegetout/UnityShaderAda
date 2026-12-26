@@ -76,6 +76,10 @@ exports.run = async () => {
     await expectIncludeField('elements[0].position =', 'position', /float3 position;/);
     await expectLabels('container.entries[1].texCoord =', 'texCoord', ['position', 'texCoord']);
     await expectIncludeField('container.entries[1].texCoord =', 'texCoord', /float2 texCoord;/);
+    const nestedArrayHovers = await vscode.commands.executeCommand(
+        'vscode.executeHoverProvider', doc.uri, fieldPosition(doc, 'container.entries[1].texCoord =', 'texCoord', 1));
+    assert.match(nestedArrayHovers.flatMap(hover => hover.contents.map(content =>
+        typeof content === 'string' ? content : content.value)).join('\n'), /\bfloat2\s+texCoord\b/);
     await expectIncludeField('container.entries[1].texCoord =', 'entries', /IncludedData entries\[2\];/);
 
     for (const [source, expression, field] of [
