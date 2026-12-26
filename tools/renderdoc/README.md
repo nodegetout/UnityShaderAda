@@ -12,6 +12,8 @@ Select a 2D texture row to open its image. Choose an available mip and slice usi
 
 Select **VSOut positions** from an event with a vertex shader to inspect clip-space positions. **Show** selects a draw instance and broadcast view. **Previous** and **Next** move through up to 96 elements per page. Selecting another event or closing the capture closes the panel.
 
+For a debuggable Unity Direct3D capture, compile the relevant shader with `#pragma enable_d3d11_debug_symbols` before recording. Use **Debug** on a VSOut row, or click a pixel in an active color or depth output and select **Debug pixel**. VS Code opens the captured HLSL or ShaderLab as a read-only source document. Set a line breakpoint in that document or step through the invocation. The debugger shows captured inputs and changes for the current step. It lists the source text included in the recorded steps and preserves original line numbers. Only the currently bound output mip and first slice support pixel debugging. [Unity pragma directives](https://docs.unity3d.com/Manual/SL-PragmaDirectives.html)
+
 [RenderDoc official source v1.43](https://github.com/baldurk/renderdoc/tree/v1.43) · [Standalone Python replay setup and ABI requirements](https://github.com/baldurk/renderdoc/blob/v1.43/docs/python_api/examples/renderdoc_intro.rst) · [Replay pipeline API](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/pipestate.h)
 
 ```sh
@@ -27,12 +29,13 @@ Send one UTF-8 JSON object per line, using `id` (a nonempty string of up to 128 
 | `open` | `path`: absolute local `.rdc` path | `graphicsApi`, `actionCount` |
 | `actions` | Optional `offset` and `limit`. Defaults are 0 and 100, with a limit of 250. | Flat pre-order `actions` with `eventId`, `actionId`, `parentEventId`, `depth`, `name`, `flags`, `indexCount`, `instanceCount`; plus `total` and nullable `nextOffset`. |
 | `inspect` | `eventId` from an action in the open capture | `eventId`, `pipeline` (API, topology and bound shader stage IDs and entry points), `textures` (used shader textures and bound color/depth outputs), `truncated`. |
-| `texture` | `eventId`, bound `resourceId`, optional zero-based `mip` and `slice`. | `eventId`, `resourceId`, actual `mip` and `slice`, `width`, `height`, and `pngBase64`. |
+| `texture` | `eventId`, bound `resourceId`, optional zero-based `mip` and `slice`. | `eventId`, `resourceId`, actual `mip` and `slice`, `width`, `height`, `outputAttachment`, and `pngBase64`. |
 | `vertices` | `eventId`, optional zero-based `instance`, `view`, and `offset` (default 0), and `limit` (default 100, max 128). | `eventId`, `instance`, `view`, `stage: "vs-out"`, `indexed`, `offset`, `total`, nullable `nextOffset`, and `rows`. |
+| `debug` | `eventId`, `stage`, `selection`, and optional `maxSteps` (default 128, max 512). | `eventId`, `stage`, `steps`, `inputs`, `complete`, `truncated`, `sourceMapping`, and optional `reason`. |
 | `close` | None | Closes the capture and replay controller. |
 | `shutdown` | None | Closes the capture, shuts down the replay subsystem and exits. |
 
-Texture `slot` is the reflected resource index for shader textures and the attachment index for outputs. Shader rows include the stage and reflected array element. Texture entries reference a resource ID and carry its label, size, mip count, array size and format. Up to 512 entries are returned per action. The current view covers the draw/action tree, bound pipeline stages and texture metadata. The texture operation adds a bounded PNG preview. Pixel and vertex debugging and Shader source breakpoints remain separate. [Rider Frame Viewer scope](https://www.jetbrains.com/help/rider/Frame_Viewer.html)
+Texture `slot` is the reflected resource index for shader textures and the attachment index for outputs. Shader rows include the stage and reflected array element. Texture entries reference a resource ID and carry its label, size, mip count, array size and format. Up to 512 entries are returned per action. The texture operation adds a bounded PNG preview. [Rider Frame Viewer scope](https://www.jetbrains.com/help/rider/Frame_Viewer.html)
 
 The texture request replays the specified event and checks the requested resource against its visible texture bindings. The first matching view supplies default mip and slice. With mip omitted, the bridge selects the first native mip within the 1024-per-side, 512²-pixel and 700 KiB PNG limits. An explicit mip must fit at its native dimensions. The current export covers 2D textures and individual 2D array or cubemap slices. Volume textures remain metadata-only. PNG bytes come from RenderDoc's `SaveTexture` in an isolated temporary directory that is removed after success or failure. [RenderDoc v1.43 SaveTexture declarations](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/renderdoc_replay.h) · [TextureSave and slice mapping](https://github.com/baldurk/renderdoc/blob/v1.43/renderdoc/api/replay/control_types.h)
 
@@ -51,6 +54,7 @@ The isolated VS Code host test loads the bundled Python adapter with a mock Rend
 ```sh
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python
 node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --vertices
+node tests/renderdoc-replay/run-host.cjs /absolute/path/to/python --debug
 ```
 
 The replay worker also accepts `debug` with `eventId`, `stage` (`vertex`

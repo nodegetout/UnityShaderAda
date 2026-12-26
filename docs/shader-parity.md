@@ -147,3 +147,11 @@
 | RenderDoc 顶点输出预览 | 隔离 VS Code 联测 VSOut 分页、选择实例和广播视图、XYZW 坐标及面板关闭和重开。Python 和 TypeScript 单元测试覆盖索引宽度、偏移、基顶点、分页和无效数据。Windows 原生捕获、其他顶点属性及源码调试仍待验收。 |
 
 [顶点输出联测步骤](../tools/renderdoc/README.md)
+
+## 0.19.0 验收进展
+
+| 能力 | 复现方式和覆盖范围 |
+| --- | --- |
+| RenderDoc 顶点与片元调试预览 | macOS 隔离 VS Code 与模拟回放模块验证了选择顶点和输出像素、打开捕获源码、编辑器断点、单步、调用栈、输入和每步变量变化。测试覆盖原始顶点索引解析、无效像素和重放资源清理。Windows 原生 Unity 捕获、工作区源码关联、全部变量和原始 GPU 像素仍待验收。 |
+
+[调试联测步骤](../tools/renderdoc/README.md) · [Rider 帧调试范围](https://www.jetbrains.com/help/rider/Frame_Viewer.html)
