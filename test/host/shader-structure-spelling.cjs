@@ -15,7 +15,6 @@ exports.run = async () => {
     const balanced = await open('BuiltIn', 'Balanced');
     const bracket = await open('BuiltIn', 'Unbalanced');
     const typo = await open('Urp', 'Spelling');
-    await vscode.window.showTextDocument(typo);
 
     const byCode = (doc, code) => vscode.languages.getDiagnostics(doc.uri).filter(item => item.code === code);
     async function waitFor(doc, code) {
@@ -27,15 +26,24 @@ exports.run = async () => {
         assert.fail('Missing ' + code + ' diagnostic in ' + doc.fileName);
     }
 
+    await vscode.window.showTextDocument(bracket);
     const mismatches = await waitFor(bracket, delimiter);
     const brokenOffset = bracket.getText().indexOf('2.0]') + '2.0'.length;
     const mismatchedSpan = new vscode.Range(bracket.positionAt(brokenOffset), bracket.positionAt(brokenOffset + 1));
     assert.ok(mismatches.some(item => item.range.isEqual(mismatchedSpan) && bracket.getText(item.range) === ']'));
 
+    await vscode.window.showTextDocument(typo);
     const typos = await waitFor(typo, spelling);
     assert.equal(typos.length, 1);
     assert.equal(typo.getText(typos[0].range), 'GetMainLigth');
     assert.match(typos[0].message, /\bGetMainLight\b/);
+    const actions = await vscode.commands.executeCommand('vscode.executeCodeActionProvider',
+        typo.uri, typos[0].range, vscode.CodeActionKind.QuickFix.value);
+    const fix = actions.find(action => action.title === 'Replace with GetMainLight');
+    assert.ok(fix?.edit, 'A spelling hint should offer a text edit');
+    const original = typo.getText();
+    assert.ok(await vscode.workspace.applyEdit(fix.edit));
+    assert.equal(typo.getText(), original.replace('GetMainLigth', 'GetMainLight'));
 
     assert.deepEqual(byCode(unrelated, spelling), []);
     assert.deepEqual(byCode(local, spelling), []);

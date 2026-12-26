@@ -6,7 +6,7 @@ import {
     Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity,
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification,
     Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat,
-    SemanticTokensBuilder, SemanticTokenTypes, SemanticTokenModifiers
+    SemanticTokensBuilder, SemanticTokenTypes, SemanticTokenModifiers, Diagnostic, CodeAction, CodeActionKind
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
@@ -14,7 +14,7 @@ import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './s
 import { csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName } from './csharpShaderNames';
 import { activeHlslCall, cleanHlsl, hlslSignatures, hlslTokens } from './hlslSignatures';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
-import { lookupUnityShaderReference, UnityShaderReference } from './unityShaderReference';
+import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { invalidateShaderCatalog, isUnityProjectSource, LocatedShader, shaderCatalog, unityProjectFiles } from './shaderCatalog';
 import { shaderReferences, shaderReferenceCompletion } from './shaderReferences';
@@ -37,6 +37,7 @@ import { renderStateCompletion } from './shaderRenderStateCompletion';
 import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
 import { shaderOutline } from './outline';
 import { formatShader } from './shaderFormat';
+import { shaderDelimiterIssues } from './shaderDelimiterDiagnostics';
 import { shaderTagsFormattingEdits } from './shaderTagsFormatting';
 import { macEditorIncludes, windowsEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
@@ -63,6 +64,8 @@ function isCsharp(doc: TextDocument) {
     return doc.languageId === 'csharp';
 }
 const includes = /^\s*#\s*include(?:_with_pragmas)?\s*["<]([^">\r\n]+)[">]/gm;
+const dynamicInclude = /^[ \t]*#\s*include(?:_with_pragmas)?\b[ \t]*(?![ \t]*["<])[A-Za-z_]/m;
+const unityShaderSpellingCode = 'unity-shader-spelling';
 
 let workspaceRoots: string[] = [];
 let supportsWatchers = false;
@@ -86,6 +89,7 @@ connection.onInitialize(params => {
             signatureHelpProvider: {triggerCharacters: ['(', ','], retriggerCharacters: [',']},
             completionProvider: { triggerCharacters: ['"', '/', '\\'] }, hoverProvider: true,
             semanticTokensProvider: {legend: semanticLegend, full: true},
+            codeActionProvider: {codeActionKinds: [CodeActionKind.QuickFix]},
             diagnosticProvider: { interFileDependencies: true, workspaceDiagnostics: false }
         }
     };
@@ -492,7 +496,7 @@ async function findFunction(document: TextDocument, segments: Segment[], name: s
         }
         for (const segment of visible) {
             // The static resolver cannot evaluate a filename supplied by a macro.
-            if (/^[ \t]*#\s*include(?:_with_pragmas)?\b[ \t]*(?![ \t]*["<])[A-Za-z_]/m.test(segment.text))
+            if (dynamicInclude.test(segment.text))
                 incomplete = true;
             for (const inc of segment.text.matchAll(includes)) {
                 if (token.isCancellationRequested) return;
@@ -869,6 +873,13 @@ function unityReferenceMatches(reference: UnityShaderReference, builtin: boolean
     return true;
 }
 
+function availableShaderLibraries(segments: readonly Segment[], file: string) {
+    const headers = segments.flatMap(segment => [...segment.text.matchAll(includes)].map(match => match[1]));
+    const builtin = /^\s*CG(?:PROGRAM|INCLUDE)\b/.test(segments[0].text) ||
+        headers.some(header => /^Unity(?:CG|ShaderVariables|ShaderUtilities|Instancing)\.cginc$/.test(header));
+    return {builtin, libraries: [...headers.map(shaderLibrary), shaderLibrary(file)]};
+}
+
 function unityDocumentation(reference: UnityShaderReference) {
     const include = reference.include ? '\n\nShader library: `' + reference.include + '`' : '';
     return `**${reference.name}**\n\n${reference.summary}\n\n` +
@@ -938,10 +949,7 @@ connection.onHover(async (request, token) => {
     const evaluated = await preview(doc, offset, token);
     if (evaluated?.analysis.active?.inactive.some(range => offset >= range.start && offset < range.end)) return;
     if (unity) {
-        const headers = segments.flatMap(segment => [...segment.text.matchAll(includes)].map(match => match[1]));
-        const builtin = /^\s*CG(?:PROGRAM|INCLUDE)\b/.test(active.text) ||
-            headers.some(header => /^Unity(?:CG|ShaderVariables|ShaderUtilities|Instancing)\.cginc$/.test(header));
-        const libraries = [...headers.map(shaderLibrary), shaderLibrary(fileURLToPath(doc.uri))];
+        const {builtin, libraries} = availableShaderLibraries(segments, fileURLToPath(doc.uri));
         const name = unity.reference.name;
         if (!unityReferenceMatches(unity.reference, builtin, libraries) ||
             macroDeclarations(segments).has(name) || evaluated?.analysis.active?.cursorMacros?.has(name) ||
@@ -1167,33 +1175,46 @@ connection.onCompletion(async (request, token) => {
     ];
 });
 async function signatureCandidates(doc: TextDocument, segments: Segment[],
-    evaluated: Awaited<ReturnType<typeof preview>>, token: CancellationToken) {
+    evaluated: Awaited<ReturnType<typeof preview>>, token: CancellationToken, requireComplete = false) {
     const view = evaluated?.analysis.active;
     if (view && evaluated) {
         return evaluated.analysis.sources.flatMap(file => file.segments);
     }
+    if (requireComplete && segments.some(segment => dynamicInclude.test(segment.text))) return [];
     if (doc.uri.startsWith('file:') && segments.some(segment => segment.text.match(includes))) {
         const env = await environment(doc);
         const visited = new Set([doc.uri]);
+        let incomplete = false;
         const scan = async (file: TextDocument, scope: Segment[]): Promise<Segment[]> => {
             const discovered: Segment[] = [];
             for (const segment of scope) {
+                if (requireComplete && dynamicInclude.test(segment.text)) incomplete = true;
                 for (const inc of segment.text.matchAll(includes)) {
-                    if (token.isCancellationRequested || visited.size >= 128) return discovered;
+                    if (token.isCancellationRequested || visited.size >= 128) {
+                        incomplete = true;
+                        return discovered;
+                    }
                     const resolved = await resolveInclude(inc[1], fileURLToPath(file.uri), env.root, env.editorIncludes);
-                    if (!resolved) continue;
+                    if (!resolved) {
+                        incomplete = true;
+                        continue;
+                    }
                     const uri = pathToFileURL(resolved).href;
                     if (visited.has(uri)) continue;
                     visited.add(uri);
                     const dependency = await loadDocument(resolved);
-                    if (!dependency) continue;
+                    if (!dependency) {
+                        incomplete = true;
+                        continue;
+                    }
                     const visible = visibleSegments(dependency.getText(), 0, false);
                     discovered.push(...visible, ...await scan(dependency, visible));
                 }
             }
             return discovered;
         };
-        return [...segments, ...await scan(doc, segments)];
+        const dependencies = await scan(doc, segments);
+        return requireComplete && incomplete ? [] : [...segments, ...dependencies];
     }
     return segments;
 }
@@ -1231,12 +1252,77 @@ connection.onSignatureHelp(async (request, token) => {
     };
 });
 
+async function spellingDiagnostics(doc: TextDocument, scopes: Segment[][], token: CancellationToken) {
+    const issues: Diagnostic[] = [];
+    const file = fileURLToPath(doc.uri);
+    for (const segments of scopes) {
+        const active = segments[0];
+        if (token.isCancellationRequested) break;
+        if (segments.some(segment => /^[ \t]*#[ \t]*(?:if|ifdef|ifndef)\b/m.test(segment.text))) continue;
+        const {builtin, libraries} = availableShaderLibraries(segments, file);
+        if (!builtin && !libraries.some(Boolean)) continue;
+        const allowed: UnityShaderReference['availability'][] = ['unity'];
+        if (builtin) allowed.push('builtin');
+        if (libraries.includes('universal')) allowed.push('urp');
+        if (libraries.some(Boolean)) allowed.push('srp');
+        const tokens = hlslTokens(cleanHlsl(active.text));
+        const suggestions: {name: string; offset: number; replacement: string}[] = [];
+        for (const [index, item] of tokens.entries()) {
+            const name = item[0];
+            if (!/^[A-Z][A-Za-z0-9_]*$/.test(name) || ['.', '::', '->'].includes(tokens[index - 1]?.[0] ?? '') ||
+                tokens[index + 1]?.[0] === '::') continue;
+            const call = tokens[index + 1]?.[0] === '(';
+            if (!call && !name.startsWith('UNITY_')) continue;
+            const reference = suggestUnityShaderSpelling(name, allowed, call ? ['function', 'macro'] : ['macro']);
+            if (reference) suggestions.push({name, offset: active.offset + item.index, replacement: reference.name});
+        }
+        if (!suggestions.length) continue;
+        const candidates = await signatureCandidates(doc, segments, undefined, token, true);
+        if (!candidates.length || token.isCancellationRequested) continue;
+        const declared = macroDeclarations(candidates);
+        const checked = new Map<string, boolean>();
+        for (const {name, offset, replacement} of suggestions) {
+            if (!checked.has(name)) checked.set(name, declared.has(name) || hlslSignatures(candidates, name).length > 0);
+            if (checked.get(name) || visibleSourceSymbols(segments, offset).some(symbol => symbol.name === name)) continue;
+            issues.push({range: at(doc, offset, name.length).range, severity: DiagnosticSeverity.Hint,
+                source: 'UnityShaderAda', code: unityShaderSpellingCode, message: `Did you mean ${replacement}?`,
+                data: {name, replacement, version: doc.version}});
+        }
+    }
+    return issues;
+}
+
+connection.onCodeAction(request => {
+    const doc = documents.get(request.textDocument.uri);
+    if (!doc || (request.context.only && !request.context.only.some(kind => kind === CodeActionKind.QuickFix))) return [];
+    const actions: CodeAction[] = [];
+    for (const diagnostic of request.context.diagnostics) {
+        if (diagnostic.source !== 'UnityShaderAda' || diagnostic.code !== unityShaderSpellingCode) continue;
+        const {name, replacement, version} = diagnostic.data ?? {};
+        const reference = typeof replacement === 'string' ? lookupUnityShaderReference(replacement) : undefined;
+        if (!reference || version !== doc.version || typeof name !== 'string' || doc.getText(diagnostic.range) !== name ||
+            suggestUnityShaderSpelling(name, [reference.availability], [reference.kind])?.name !== replacement) continue;
+        const edit = TextDocumentEdit.create({uri: doc.uri, version: doc.version}, [TextEdit.replace(diagnostic.range, replacement)]);
+        actions.push({title: 'Replace with ' + replacement, kind: CodeActionKind.QuickFix, diagnostics: [diagnostic],
+            edit: {documentChanges: [edit]}, isPreferred: true});
+    }
+    return actions;
+});
+
 connection.languages.diagnostics.on(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     const items = [];
     if (doc && !isCsharp(doc)) {
         const env = await environment(doc);
-        const source = withoutComments(doc.getText());
+        const original = doc.getText();
+        const source = withoutComments(original);
+        for (const issue of shaderDelimiterIssues(original, isShaderLab(doc))) {
+            items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning,
+                source: 'UnityShaderAda', code: 'shader-delimiter', message: issue.message});
+        }
+        const programScopes = isShaderLab(doc) ? shaderProgramScopes(original) : [];
+        const spellingScopes = isShaderLab(doc) ? programScopes.map(scope => scope.segments) : [[{text: original, offset: 0}]];
+        items.push(...await spellingDiagnostics(doc, spellingScopes, token));
         if (isShaderLab(doc)) {
             const resolve = (file: TextDocument, spec: string) =>
                 resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes);
@@ -1271,7 +1357,7 @@ connection.languages.diagnostics.on(async (request, token) => {
                 });
             }
         }
-        const programs = isShaderLab(doc) ? shaderProgramScopes(source).filter(scope => scope.block.name === 'HLSLPROGRAM')
+        const programs = isShaderLab(doc) ? programScopes.filter(scope => scope.block.name === 'HLSLPROGRAM')
             .map(scope => scope.segments) : isCompute(doc) ? [[{text: source, offset: 0}]] : [];
         for (const segments of programs) {
             if (token.isCancellationRequested) break;
