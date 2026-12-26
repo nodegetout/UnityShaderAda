@@ -35,6 +35,15 @@ def open_file():
         for bound in state.GetReadOnlyResources(4, True):
             bound.descriptor.firstMip = 1
             bound.descriptor.firstSlice = 1
+        if os.environ.get('ADA_RENDERDOC_PIXEL_FIXTURE') == '1':
+            texture.format = SimpleNamespace(Name=lambda: 'R32G32B32A32_FLOAT',
+                                             compType=CompType.Float, compCount=4, compByteWidth=4,
+                                             Special=lambda: False)
+            texture.msSamp = 1
+            texture.dimension = 2
+            texture.creationFlags = 0
+            controller.GetFatalErrorStatus = lambda: mock.ResultCode.Succeeded
+            controller.PickPixel = pick_pixel
         controller.SaveTexture = save_texture
         state.GetShaderReflection = lambda stage: SimpleNamespace(
             outputSignature=[SimpleNamespace(systemValue='Position', varType='Float', compCount=4)])
@@ -69,6 +78,13 @@ def buffer_bytes(resource, byte_offset, length):
     return struct.pack('<4f', row, int(instance), int(view), 1)
 
 
+def pick_pixel(resource, x, y, subresource, type_cast):
+    assert resource == 'Texture/1' and type_cast == CompType.Typeless
+    trace.append(('pick-pixel', resource, x, y, subresource.mip, subresource.slice, subresource.sample))
+    assert 0 <= x < (48 >> subresource.mip) and 0 <= y < (24 >> subresource.mip)
+    return SimpleNamespace(floatValue=[-0.5, x + 0.125, y + 0.25, subresource.slice + 0.5])
+
+
 def save_texture(options, filename):
     trace.append(('texture', options.mip, options.slice.sliceIndex))
     width, height = 48 >> options.mip, 24 >> options.mip
@@ -100,3 +116,9 @@ MeshDataStage = SimpleNamespace(VSOut='VSOut')
 if os.environ.get('ADA_RENDERDOC_DEBUG_SOURCE'):
     from shader_debug_fixture import ActionFlags
     DebugPixelInputs = lambda: SimpleNamespace(sample=0xffffffff, primitive=0xffffffff, view=0xffffffff)
+
+if os.environ.get('ADA_RENDERDOC_PIXEL_FIXTURE') == '1':
+    CompType = SimpleNamespace(Typeless='Typeless', Float='Float', UNorm='UNorm', SNorm='SNorm',
+                               UInt='UInt', SInt='SInt', Depth='Depth', UNormSRGB='UNormSRGB')
+    TextureCategory = SimpleNamespace(DepthTarget=1)
+    Subresource = lambda mip=0, slice=0, sample=0: SimpleNamespace(mip=mip, slice=slice, sample=sample)
