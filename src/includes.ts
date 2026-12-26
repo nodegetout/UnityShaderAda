@@ -2,6 +2,8 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const packageNamePattern = /^[a-z0-9][a-z0-9._-]*$/i;
+
 interface LockedPackage {
   source?: string;
   version?: string;
@@ -87,11 +89,14 @@ async function cachedPackageRoot(
   return roots.length === 1 ? roots[0] : undefined;
 }
 
-async function packageRoot(
+export async function packageRoot(
   projectRoot: string,
   name: string,
   editorIncludes?: string,
 ): Promise<string | undefined> {
+  if (!packageNamePattern.test(name)) {
+    return undefined;
+  }
   const packages = path.join(projectRoot, 'Packages');
   const embedded = path.join(packages, name);
   if (await isDirectory(embedded)) {
@@ -126,6 +131,30 @@ async function packageRoot(
   return cachedPackageRoot(projectRoot, name, { source: 'registry', version: declared }, false);
 }
 
+export async function resolvedPackageNames(
+  projectRoot: string,
+  prefix: string,
+  editorIncludes?: string,
+): Promise<string[]> {
+  const packages = path.join(projectRoot, 'Packages');
+  const [entries, lock, manifest] = await Promise.all([
+    readdir(packages).catch(() => [] as string[]),
+    readJson<{ dependencies?: Record<string, LockedPackage> }>(path.join(packages, 'packages-lock.json')),
+    readJson<{ dependencies?: Record<string, string> }>(path.join(packages, 'manifest.json')),
+  ]);
+  const names = new Set([
+    ...entries,
+    ...Object.keys(lock?.dependencies ?? {}),
+    ...Object.keys(manifest?.dependencies ?? {}),
+  ]);
+  const candidates = [...names].filter(name => name.startsWith(prefix) && packageNamePattern.test(name));
+  const resolved = await Promise.all(candidates.map(async name => {
+    const root = await packageRoot(projectRoot, name, editorIncludes);
+    return root && await isDirectory(root) ? name : undefined;
+  }));
+  return resolved.filter(name => name !== undefined);
+}
+
 export async function resolveInclude(
   specifier: string,
   sourcePath: string,
@@ -144,7 +173,7 @@ export async function resolveInclude(
     if (kind === 'Assets') {
       return findFile(projectRoot, include);
     }
-    if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name) || !segments.length) {
+    if (!segments.length) {
       return undefined;
     }
     const root = await packageRoot(projectRoot, name, editorIncludes);
