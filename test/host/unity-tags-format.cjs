@@ -16,8 +16,8 @@ exports.run = async () => {
     const change = new vscode.WorkspaceEdit();
     change.set(uri, edits);
     assert.ok(await vscode.workspace.applyEdit(change));
-    assert.match(doc.getText(), /^ +Tags \{ "Queue"="Geometry" "RenderType"="Opaque" "AdaTag"="SubShader Value" \}$/m);
-    assert.match(doc.getText(), /^ +Tags \{ "LightMode"="Always" "AdaPassTag"="Pass Value" \}$/m);
+    assert.match(doc.getText(), /^ +Tags \{ "Queue" = "Geometry" "RenderType" = "Opaque" "AdaTag" = "SubShader Value" \}$/m);
+    assert.match(doc.getText(), /^ +Tags \{ "LightMode" = "Always" "AdaPassTag" = "Pass Value" \}$/m);
     assert.ok(await doc.save());
     console.log('ADA_CHECK Saved the formatted Unity ShaderLab Tags fixture');
 };
