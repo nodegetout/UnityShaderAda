@@ -8,9 +8,13 @@ const {setTimeout: delay} = require('node:timers/promises');
 const {centerPixel} = require('../unity-live-render/pixels.cjs');
 const {runLiveHost} = require('../unity-live-host.cjs');
 
-const [editor, version = '6000.7.1f1', ...extra] = process.argv.slice(2);
+const urp = process.env.ADA_MESH_URP === '1';
+const urpEditor = '7000.0.0b2';
+const [editor, version = urp ? urpEditor : '6000.7.1f1', ...extra] = process.argv.slice(2);
 if (!editor || !fs.existsSync(editor) || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version) || extra.length)
     throw new Error('Usage: node tests/unity-mesh-preview/run.cjs /path/to/Unity VERSION');
+if (urp && version !== urpEditor)
+    throw new Error('ADA_MESH_URP=1 requires Unity ' + urpEditor + ' with built-in URP 17.7.0');
 
 const extensionRoot = path.resolve(process.env.ADA_EXTENSION_ROOT || path.join(__dirname, '../..'));
 const project = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'ada-mesh-preview-')));
@@ -33,14 +37,20 @@ const json = file => {
 
 fs.cpSync(path.join(__dirname, 'Assets'), path.join(project, 'Assets'), {recursive: true});
 write('ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: ' + version + '\n');
-write('Packages/manifest.json', '{"dependencies":{}}\n');
+if (urp) {
+    write('Packages/manifest.json', text(path.join(__dirname, '../unity7-urp-import/Packages/manifest.json')));
+    write(asset, text(path.join(__dirname, 'URP/PreviewMesh.shader')));
+    write('Assets/Editor/MeshPreviewUrpSmoke.cs', text(path.join(__dirname, 'URP/MeshPreviewUrpSmoke.cs')));
+} else {
+    write('Packages/manifest.json', '{"dependencies":{}}\n');
+}
 fs.cpSync(path.join(extensionRoot, 'unity', 'com.nodegetout.unityshaderada'),
     path.join(project, 'Packages', 'com.nodegetout.unityshaderada'), {recursive: true});
 
 console.log('Project:', project);
 console.log('Log:', log);
 const unity = spawn(editor, ['-batchmode', '-projectPath', project,
-    '-executeMethod', 'MeshPreviewSmoke.Setup', '-logFile', log], {stdio: 'ignore'});
+    '-executeMethod', urp ? 'MeshPreviewUrpSmoke.Setup' : 'MeshPreviewSmoke.Setup', '-logFile', log], {stdio: 'ignore'});
 let stopped = false;
 let spawnError;
 unity.on('exit', () => { stopped = true; });
@@ -61,6 +71,11 @@ async function waitFor(description, read, timeout = 30000) {
 async function main() {
     const heartbeat = await waitFor('bridge heartbeat', () => json(path.join(queue, 'status.json')), 90000);
     await waitFor('Mesh fixture', () => text(log).includes('UNITY_ADA_MESH_PREVIEW_READY'));
+    if (urp) {
+        const active = 'UNITY_ADA_MESH_URP_ACTIVE ' + urpEditor + ' 17.7.0 BuiltIn';
+        await waitFor('active URP renderer', () => text(log).split(/\r?\n/).includes(active));
+        console.log(active);
+    }
     assert.match(heartbeat.session, /^[a-f0-9]{32}$/);
     const before = new Map([asset, meshAsset, materialAsset].map(file => [file, hash(file)]));
     const request = async (operation, overrides = {}) => {
