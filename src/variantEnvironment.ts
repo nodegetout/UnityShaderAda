@@ -37,6 +37,26 @@ const platformMacros: Record<PlatformClass, string> = {
     mobile: 'SHADER_API_MOBILE',
 };
 
+// BuiltinShaderDefine supplies these independently of the explicit keyword selection.
+// https://docs.unity.com/en-us/engine/6000.0/script-reference/unityengine/rendering/builtinshaderdefine
+const compilerMacros = new Set([
+    'SHADER_TARGET', 'UNITY_VERSION', 'UNITY_EDITOR', 'UNITY_REVERSED_Z', 'UNITY_UV_STARTS_AT_TOP',
+    'UNITY_NEAR_CLIP_VALUE', 'UNITY_COLORSPACE_GAMMA', 'UNITY_ASTC_NORMALMAP_ENCODING',
+    'UNITY_ENABLE_DETAIL_NORMALMAP', 'UNITY_ENABLE_REFLECTION_BUFFERS', 'UNITY_ENABLE_NATIVE_SHADOW_LOOKUPS',
+    'UNITY_FRAMEBUFFER_FETCH_AVAILABLE', 'UNITY_HARDWARE_TIER1', 'UNITY_HARDWARE_TIER2', 'UNITY_HARDWARE_TIER3',
+    'UNITY_LIGHT_PROBE_PROXY_VOLUME', 'UNITY_LIGHTMAP_FULL_HDR', 'UNITY_LIGHTMAP_DLDR_ENCODING', 'UNITY_LIGHTMAP_RGBM_ENCODING',
+    'UNITY_METAL_SHADOWS_USE_POINT_FILTERING', 'UNITY_NEEDS_RENDERPASS_FBFETCH_FALLBACK',
+    'UNITY_NO_RGBM', 'UNITY_NO_DXT5nm', 'UNITY_NO_SCREENSPACE_SHADOWS',
+    'UNITY_PBS_USE_BRDF1', 'UNITY_PBS_USE_BRDF2', 'UNITY_PBS_USE_BRDF3', 'UNITY_PLATFORM_SUPPORTS_DEPTH_FETCH',
+    'UNITY_PLATFORM_SUPPORTS_WAVE_32', 'UNITY_PLATFORM_SUPPORTS_WAVE_64', 'UNITY_PRETRANSFORM_TO_DISPLAY_ORIENTATION',
+    'UNITY_SPECCUBE_BLENDING', 'UNITY_SPECCUBE_BOX_PROJECTION', 'UNITY_UNIFIED_SHADER_PRECISION_MODEL',
+    'UNITY_USE_DITHER_MASK_FOR_ALPHABLENDED_SHADOWS', 'UNITY_VIRTUAL_TEXTURING',
+]);
+
+export function isCompilerVariantMacro(name: string): boolean {
+    return compilerMacros.has(name) || /^(?:SHADER_(?:API|STAGE)_|UNITY_PASS_)/.test(name);
+}
+
 // https://docs.unity3d.com/Manual/SL-BuiltinMacros.html
 export function variantEnvironmentMacros(environment: VariantEnvironment = {}): Map<string, string> {
     const macros = new Map<string, string>();

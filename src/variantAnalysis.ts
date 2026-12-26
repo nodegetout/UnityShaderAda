@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import { ShaderPassContext } from './passContexts';
 import { analyzePreprocessor, unknownMacro } from './preprocessor';
 import { Segment, withoutComments } from './shader';
-import { resolvesVariantMacro, VariantEnvironment, variantEnvironmentMacros } from './variantEnvironment';
+import { isCompilerVariantMacro, resolvesVariantMacro, VariantEnvironment, variantEnvironmentMacros } from './variantEnvironment';
 
 export interface VariantSource {
     file: string;
@@ -57,9 +57,10 @@ export async function analyzeVariant(
                 ? offset - segment.offset : undefined;
             const known = new Map(macros);
             // Leave compiler macros that are outside the selected context unknown.
-            for (const symbol of segment.text.matchAll(/\b(?:SHADER_(?:API_\w+|STAGE_\w+|TARGET)|UNITY_(?:VERSION|EDITOR|REVERSED_Z|UV_STARTS_AT_TOP|NEAR_CLIP_VALUE))\b/g)) {
+            for (const symbol of segment.text.matchAll(/\b(?:SHADER|UNITY)_\w+/g)) {
                 const name = symbol[0];
-                if (!known.has(name) && !resolvesVariantMacro(name, environment)) known.set(name, unknownMacro);
+                if (isCompilerVariantMacro(name) && !known.has(name) && !resolvesVariantMacro(name, environment))
+                    known.set(name, unknownMacro);
             }
             const parsed = await analyzePreprocessor(segment.text, known, async (specifier, _includeOffset, includeMacros) => {
                 if (cancelled() || remainingIncludes <= 0 || stack.size >= 64) return;

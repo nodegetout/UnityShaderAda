@@ -1,7 +1,7 @@
 import {normalize} from 'node:path';
 import type {ShaderPassContext} from './passContexts';
 import {withoutComments} from './shader';
-import {readVariantGroups, type VariantGroup} from './variantGroups';
+import {readVariantPragmas, type VariantGroup} from './variantGroups';
 
 const maxDepth = 16;
 const maxFiles = 128;
@@ -20,7 +20,7 @@ interface VariantGroupLocation {
 interface PassVariantGroups {
     groups: VariantGroup[];
     locations: VariantGroupLocation[];
-    /** Unconditional pragma directives in discovery order. */
+    /** Unconditional pragmas and possibly applicable implicit keyword shortcuts. */
     pragmaSources: string[];
     /** Conditional, unsupported, unresolved, cancelled or bounded work was skipped. */
     incomplete: boolean;
@@ -99,9 +99,10 @@ export async function readPassVariantGroups(
                 return;
             } else if (directive === 'pragma') {
                 const pragma = match[0].trimStart();
-                if (!conditionalDepth) pragmaSources.push(pragma);
+                const parsed = readVariantPragmas([pragma]);
+                if (!conditionalDepth || parsed.implicitKeywords.length) pragmaSources.push(pragma);
                 else if (/^[ \t]*skip_variants\b/.test(args)) incomplete = true;
-                for (const group of readVariantGroups([pragma])) {
+                for (const group of parsed.groups) {
                     if (conditionalDepth) {
                         incomplete = true;
                     } else if (!groups.has(group.id)) {
