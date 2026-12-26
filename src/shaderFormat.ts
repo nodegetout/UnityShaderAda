@@ -4,6 +4,7 @@ interface FormatOptions {
     shaderlab: boolean;
     startLine?: number;
     endLine?: number;
+    indentCbuffer?: boolean;
 }
 
 interface LexicalState {
@@ -12,7 +13,7 @@ interface LexicalState {
     lineComment: boolean;
 }
 
-function codeOnLine(line: string, state: LexicalState): string {
+function codeOnLine(line: string, state: LexicalState, keepQuoteToken: boolean): string {
     let code = '';
     for (let index = 0; index < line.length; index++) {
         const char = line[index];
@@ -34,7 +35,7 @@ function codeOnLine(line: string, state: LexicalState): string {
             code += ' ';
         } else if (char === '"' || char === "'") {
             state.quote = char;
-            code += ' ';
+            code += keepQuoteToken ? '@' : ' ';
         } else {
             code += char;
         }
@@ -42,28 +43,91 @@ function codeOnLine(line: string, state: LexicalState): string {
     return code.trim();
 }
 
+const shaderLabTokens = /[{}]|\b(?:CGPROGRAM|CGINCLUDE|HLSLPROGRAM|HLSLINCLUDE|ENDCG|ENDHLSL)\b/g;
+const programStart = /^(?:CG|HLSL)(?:PROGRAM|INCLUDE)$/;
+const directiveName = /^#[ \t]*([A-Za-z_]\w*)/;
+const cbufferStart = /^CBUFFER_START[ \t]*\([ \t]*[A-Za-z_]\w*[ \t]*\)$/;
+
+function* shaderLines(lines: readonly string[], keepQuoteToken = false) {
+    const state: LexicalState = {blockComment: false, quote: '', lineComment: false};
+    let continuation = false;
+    for (let index = 0; index < lines.length; index += 2) {
+        const line = lines[index];
+        const preserve = state.blockComment || Boolean(state.quote) || continuation;
+        const continued = continuation;
+        const code = state.lineComment ? '' : codeOnLine(line, state, keepQuoteToken);
+        continuation = line.endsWith('\\');
+        state.lineComment &&= continuation;
+        yield {index, line, code, preserve, continued, continuation};
+    }
+}
+
+function cbufferIndentation(lines: readonly string[], shaderlab: boolean): Set<number> {
+    const interiors = new Set<number>();
+    const starts: {index: number; conditional: number; brace: number; invalid: boolean}[] = [];
+    let programEnd: string | undefined;
+    let conditional = 0;
+    let brace = 0;
+    for (const {index, code, preserve, continued, continuation} of shaderLines(lines, true)) {
+        if (continued || continuation) continue;
+        const directive = directiveName.exec(code)?.[1];
+        if (directive) {
+            if (directive === 'if' || directive === 'ifdef' || directive === 'ifndef') conditional++;
+            else if (directive === 'elif' || directive === 'else' || directive === 'endif') {
+                while (starts.length && starts[starts.length - 1].conditional >= conditional) starts.pop();
+                if (directive === 'endif') conditional = Math.max(0, conditional - 1);
+            }
+            continue;
+        }
+        if ((!shaderlab || programEnd) && !preserve) {
+            if (cbufferStart.test(code)) {
+                if (starts.length) starts[starts.length - 1].invalid = true;
+                starts.push({index, conditional, brace, invalid: starts.length > 0});
+            } else if (code === 'CBUFFER_END') {
+                const start = starts.at(-1);
+                if (start && start.conditional === conditional) {
+                    starts.pop();
+                    if (!start.invalid && start.brace === brace) {
+                        for (let inside = start.index + 2; inside < index; inside += 2) interiors.add(inside);
+                    }
+                } else if (start) {
+                    start.invalid = true;
+                }
+            }
+        }
+        for (const [token] of code.matchAll(shaderlab ? shaderLabTokens : /[{}]/g)) {
+            if (token === '{') brace++;
+            else if (token === '}') {
+                brace = Math.max(0, brace - 1);
+                while (starts.length && starts[starts.length - 1].brace > brace) starts.pop();
+            } else if (token === programEnd) {
+                programEnd = undefined;
+                starts.length = 0;
+                brace = 0;
+            } else if (!programEnd && programStart.test(token)) {
+                programEnd = token.startsWith('CG') ? 'ENDCG' : 'ENDHLSL';
+                starts.length = 0;
+                brace = 0;
+            }
+        }
+    }
+    return interiors;
+}
+
 /** Change only leading indentation. Line bounds are zero-based and inclusive. */
 export function formatShader(source: string, options: FormatOptions): string {
     const tabSize = Number.isFinite(options.tabSize) ? Math.min(16, Math.max(1, Math.floor(options.tabSize))) : 4;
     const indent = options.insertSpaces ? ' '.repeat(tabSize) : '\t';
     const lines = source.split(/(\r\n|\n|\r)/);
-    const state: LexicalState = {blockComment: false, quote: '', lineComment: false};
+    const cbufferLines = options.indentCbuffer ? cbufferIndentation(lines, options.shaderlab) : undefined;
     const conditions: {base: number; branches: number[]; hasElse: boolean}[] = [];
     let depth = 0;
     let program: {end: string; base: number} | undefined;
-    let continuation = false;
-
-    for (let index = 0; index < lines.length; index += 2) {
+    for (const {index, line, code, preserve, continued} of shaderLines(lines)) {
         const lineNumber = index / 2;
-        const line = lines[index];
-        const preserve = state.blockComment || Boolean(state.quote) || continuation;
-        const code = state.lineComment ? '' : codeOnLine(line, state);
-        const continued = continuation;
-        continuation = line.endsWith('\\');
-        state.lineComment &&= continuation;
         if (continued) continue;
 
-        const directive = /^#[ \t]*([A-Za-z_]\w*)/.exec(code)?.[1];
+        const directive = directiveName.exec(code)?.[1];
         const nested = ['if', 'ifdef', 'ifndef'].includes(directive ?? '');
         const sibling = directive === 'elif' || directive === 'else';
         const closesCondition = directive === 'endif';
@@ -82,7 +146,8 @@ export function formatShader(source: string, options: FormatOptions): string {
         const closesProgram = program && new RegExp('^' + program.end + '\\b').test(code);
         const leadingClosers = /^(?:}\s*)+/.exec(code)?.[0].match(/}/g)?.length ?? 0;
         const ppDepth = conditions.length - Number(Boolean(condition && sibling));
-        const lineDepth = Math.max(0, (closesProgram && program ? program.base : depth - leadingClosers) + ppDepth);
+        const cbufferDepth = !directive && cbufferLines?.has(index) ? 1 : 0;
+        const lineDepth = Math.max(0, (closesProgram && program ? program.base : depth - leadingClosers) + ppDepth + cbufferDepth);
         if (!preserve && line.trim() && lineNumber >= (options.startLine ?? 0)
             && lineNumber <= (options.endLine ?? Number.POSITIVE_INFINITY)) {
             lines[index] = indent.repeat(lineDepth) + line.replace(/^[ \t]+/, '');
@@ -93,7 +158,7 @@ export function formatShader(source: string, options: FormatOptions): string {
             depth = condition.branches[0];
         }
         if (directive) continue;
-        const tokens = options.shaderlab ? /[{}]|\b(?:CGPROGRAM|CGINCLUDE|HLSLPROGRAM|HLSLINCLUDE|ENDCG|ENDHLSL)\b/g : /[{}]/g;
+        const tokens = options.shaderlab ? shaderLabTokens : /[{}]/g;
         for (const [token] of code.matchAll(tokens)) {
             if (token === '{') depth++;
             else if (token === '}') depth = Math.max(0, depth - 1);
