@@ -24,7 +24,9 @@ exports.run = async function () {
     assert.equal(entry.uri.fsPath, uri.fsPath);
     assert.equal(doc.getText(entry.range), 'vert');
     const symbols = await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', uri);
-    assert.equal(symbols[0]?.name, 'Shader Example');
+    const name = /^\s*Shader\s+"([^"]+)"/.exec(doc.getText())?.[1];
+    assert.ok(name);
+    assert.equal(symbols[0]?.name, 'Shader ' + name);
     assert.equal(symbols[0]?.children[0]?.children[0]?.name, 'Pass');
     const pragma = doc.positionAt(doc.getText().indexOf('#pragma vertex') + '#pragma '.length);
     const completions = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, pragma);
