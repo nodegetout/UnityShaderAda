@@ -7,6 +7,8 @@ import {
     DocumentDiagnosticReportKind, CancellationToken
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { shaderKeywords } from './shaderCompletion';
+import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
 import { shaderOutline } from './outline';
 import { macEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
@@ -19,6 +21,12 @@ import { regions, visibleSegments, functionOffset, withoutComments, Segment } fr
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
+const warnAboutHdrp = createHdrpDeprecationNotifier(projectRoot => {
+    void connection.sendNotification(hdrpDeprecatedNotification, {projectRoot});
+});
+function isShaderLab(doc: TextDocument): boolean {
+    return doc.languageId === 'shaderlab' || doc.languageId === 'UnityShader';
+}
 const includes = /^\s*#\s*include(?:_with_pragmas)?\s*["<]([^">\r\n]+)[">]/gm;
 
 let workspaceRoots: string[] = [];
@@ -78,7 +86,7 @@ function at(doc: TextDocument, offset: number, length: number) {
 
 async function target(doc: TextDocument, offset: number, token: CancellationToken) {
     const source = doc.getText();
-    const isShader = doc.languageId === 'shaderlab';
+    const isShader = isShaderLab(doc);
     const segments = visibleSegments(source, offset, isShader);
     if (!segments.length) return;
     const env = await environment(doc);
@@ -151,7 +159,7 @@ connection.onHover(async (request, token) => {
     if (!doc) return;
     const lineText = doc.getText(Range.create(request.position.line, 0, request.position.line + 1, 0));
     const header = /^\s*Shader\s+"[^"]+"/.exec(lineText);
-    if (doc.languageId === 'shaderlab' && header && request.position.character < header[0].length) {
+    if (isShaderLab(doc) && header && request.position.character < header[0].length) {
         const env = await environment(doc);
         if (env.version) {
             const pipeline = await readPipelineContext(env.root, env.editorIncludes);
@@ -168,12 +176,12 @@ connection.onHover(async (request, token) => {
 });
 connection.onDocumentSymbol(request => {
     const doc = documents.get(request.textDocument.uri);
-    if (!doc || doc.languageId !== 'shaderlab') return [];
+    if (!doc || !isShaderLab(doc)) return [];
     return shaderOutline(doc);
 });
 connection.onFoldingRanges(request => {
     const doc = documents.get(request.textDocument.uri);
-    if (!doc || doc.languageId !== 'shaderlab') return [];
+    if (!doc || !isShaderLab(doc)) return [];
     return regions(doc.getText()).map(block => ({
         startLine: doc.positionAt(block.start).line, endLine: doc.positionAt(block.end).line
     })).filter(range => range.endLine > range.startLine);
@@ -183,7 +191,7 @@ connection.onCompletion(async request => {
     if (!doc) return [];
     const offset = doc.offsetAt(request.position);
     const source = doc.getText();
-    const embedded = visibleSegments(source, Math.min(offset, source.length - 1), doc.languageId === 'shaderlab');
+    const embedded = visibleSegments(source, Math.min(offset, source.length - 1), isShaderLab(doc));
     const active = embedded[0];
     if (active && doc.uri.startsWith('file:')) {
         const lineStart = doc.offsetAt({ line: request.position.line, character: 0 });
@@ -209,8 +217,8 @@ connection.onCompletion(async request => {
             });
         }
     }
-    const words = embedded.length ? ['float', 'float2', 'float3', 'float4', 'half', 'SV_POSITION', 'SV_Target']
-        : ['Shader', 'SubShader', 'Properties', 'Pass', 'Tags', 'HLSLPROGRAM', 'HLSLINCLUDE'];
+    const words = isShaderLab(doc) ? shaderKeywords(source, offset)
+        : ['float', 'float2', 'float3', 'float4', 'half', 'SV_POSITION', 'SV_Target'];
     return words.map(label => ({ label, kind: CompletionItemKind.Keyword }));
 });
 connection.languages.diagnostics.on(async (request, token) => {
@@ -219,7 +227,7 @@ connection.languages.diagnostics.on(async (request, token) => {
     if (doc) {
         const env = await environment(doc);
         const source = withoutComments(doc.getText());
-        if (doc.languageId === 'shaderlab') {
+        if (isShaderLab(doc)) {
             const resolve = (file: TextDocument, spec: string) =>
                 resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes);
             const results = new Map<number, boolean>();
@@ -239,7 +247,7 @@ connection.languages.diagnostics.on(async (request, token) => {
                 });
             }
         }
-        if (env.version && doc.languageId === 'shaderlab') {
+        if (env.version && isShaderLab(doc)) {
             for (const issue of await compatibilityIssues(doc.getText(), env.root, env.version)) {
                 items.push({
                     range: at(doc, issue.offset, issue.length).range,
@@ -258,6 +266,15 @@ connection.languages.diagnostics.on(async (request, token) => {
         }
     }
     return {kind: DocumentDiagnosticReportKind.Full, items};
+});
+documents.onDidOpen(async ({document}) => {
+    if (!document.uri.startsWith('file:')) return;
+    try {
+        const env = await environment(document);
+        await warnAboutHdrp(env.root, env.version, env.editorIncludes);
+    } catch (error) {
+        connection.console.warn('Could not check the Unity project for HDRP: ' + String(error));
+    }
 });
 documents.listen(connection);
 connection.listen();

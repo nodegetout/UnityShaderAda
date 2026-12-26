@@ -81,11 +81,20 @@ try {
             dependencies['com.unity.render-pipelines.' + id] = {source:'builtin', version:pipeline.version};
         write('Packages/packages-lock.json', JSON.stringify({dependencies}));
     }
+    if (env.ADA_UNITY_LANGUAGE_TEST) {
+        const unityIntegration = path.join(temp, 'extensions', 'fixture.unity-language');
+        fs.mkdirSync(unityIntegration, {recursive: true});
+        fs.writeFileSync(path.join(unityIntegration, 'package.json'), JSON.stringify({
+            name: 'unity-language', publisher: 'fixture', version: '1.0.0', engines: {vscode: '*'},
+            contributes: {languages: [{id: 'UnityShader', extensions: ['.shader']}]}
+        }));
+        write('.vscode/settings.json', JSON.stringify({ 'files.associations': {'*.shader': 'UnityShader'} }));
+    }
     delete env.ELECTRON_RUN_AS_NODE;
     const code = env.VSCODE_EXECUTABLE || '/Applications/Visual Studio Code.app/Contents/MacOS/Code';
     const result = spawnSync(code, [
         '--user-data-dir=' + path.join(temp, 'profile'), '--extensions-dir=' + path.join(temp, 'extensions'),
-        '--disable-updates', '--disable-extensions', '--disable-workspace-trust',
+        '--disable-updates', ...(env.ADA_UNITY_LANGUAGE_TEST ? [] : ['--disable-extensions']), '--disable-workspace-trust',
         '--extensionDevelopmentPath=' + root, '--extensionTestsPath=' + path.join(__dirname, env.ADA_ENTRY_TEST ? 'entries.cjs' : env.ADA_EXTERNAL_TEST ? 'external.cjs' : env.ADA_HOVER_TEST ? 'hover.cjs' : env.ADA_SURFACE_TEST ? 'surface.cjs' : 'navigation.cjs'), project
     ], {env, stdio:'inherit', timeout:120000});
     if (result.error) throw result.error;
