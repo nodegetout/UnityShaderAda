@@ -1,17 +1,14 @@
 import { shaderOccurrences } from './shaderReferences';
-import type {CsharpShaderNamePart} from './csharpShaderNames';
+import type {CsharpShaderName} from './csharpShaderNames';
 
 export interface ShaderIdentity {
     kind: 'shader' | 'pass';
     name: string;
 }
 
-export interface ShaderUse extends ShaderIdentity {
-    start: number;
-    end: number;
+export interface ShaderUse extends ShaderIdentity, Omit<CsharpShaderName, 'style'> {
     declaration?: true;
-    style: 'shaderlab' | 'regular' | 'verbatim';
-    parts?: CsharpShaderNamePart[];
+    style: 'shaderlab' | CsharpShaderName['style'];
 }
 
 export function shaderLabUses(source: string): ShaderUse[] {

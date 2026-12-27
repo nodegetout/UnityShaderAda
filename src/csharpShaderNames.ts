@@ -205,8 +205,25 @@ export interface CsharpShaderNamePart {
     style: Style;
 }
 
-interface CsharpShaderName extends CsharpShaderNamePart {
+export interface CsharpShaderName {
+    name: string;
+    start: number;
+    end: number;
+    style: Style | 'expression';
     parts?: CsharpShaderNamePart[];
+}
+
+export interface CsharpShaderCompletionPart {
+    start: number;
+    end: number;
+    style: Style;
+    before: string;
+    after: string;
+}
+
+export function completeCsharpShaderPart(source: string, offset: number, part: CsharpShaderCompletionPart) {
+    const prefix = decode(source.slice(part.start, offset), part.style);
+    if (prefix !== undefined) return {...part, prefix: part.before + prefix};
 }
 
 export function csharpShaderNames(source: string): CsharpShaderName[] {
