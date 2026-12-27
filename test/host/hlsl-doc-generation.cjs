@@ -106,5 +106,10 @@ exports.run = async () => {
     }
     assert.deepEqual(readFileSync(header.uri.fsPath), headerBytes);
     assert.deepEqual(readFileSync(shader.uri.fsPath), shaderBytes);
+    if (process.env.ADA_HLSL_DOC_OUTPUT) {
+        assert.equal(await header.save(), true);
+        assert.equal(readFileSync(header.uri.fsPath, 'utf8'), header.getText());
+        assert.deepEqual(readFileSync(shader.uri.fsPath), shaderBytes);
+    }
     console.log('ADA_CHECK typed HLSL documentation generation and structured XML/Doxygen help');
 };
