@@ -107,7 +107,7 @@ exports.run = async () => {
         ['VectorMatrixIndex', index, '[int2(0, 1)]', 'int2(0, 1)'],
         ['ScalarIndex', index, 'value[0]', '0'],
         ['ScalarOutOfBoundsIndex', index, 'value[1]', '1'],
-        ['OutOfBoundsArray', index, 'values[2]', '2'],
+        ['OutOfBoundsArray', index, 'return values[2]', '2'],
         ['OutOfBoundsVector', index, 'v[2]', '2'],
         ['OutOfBoundsMatrix', index, 'm[2]', '2'],
         ['NegativeArrayIndex', index, 'values[-1]', '-1'],
