@@ -27,6 +27,29 @@ public static class MaterialSelectionSmoke
         Debug.Log("UNITY_ADA_MATERIAL_SELECTION_READY");
     }
 
+    public static void SetupConflicted()
+    {
+        var shader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Selected.shader");
+        if (shader == null)
+            throw new InvalidOperationException("The conflicted Material Shader did not import.");
+
+        var direct = new Material(shader) { name = "Direct asset" };
+        var blue = shader.keywordSpace.FindKeyword("SELECTED_BLUE");
+        var red = shader.keywordSpace.FindKeyword("SELECTED_RED");
+        if (!blue.isValid || !red.isValid)
+            throw new InvalidOperationException("Expected both local keyword definitions.");
+        direct.EnableKeyword(blue);
+        direct.EnableKeyword(red);
+        if (!direct.IsKeywordEnabled(blue) || !direct.IsKeywordEnabled(red))
+            throw new InvalidOperationException("The Material must retain both enabled local keywords.");
+
+        AssetDatabase.CreateAsset(direct, "Assets/Direct asset.mat");
+        AssetDatabase.SaveAssets();
+        Selection.activeObject = direct;
+        EditorApplication.update += ClearWhenRequested;
+        Debug.Log("UNITY_ADA_MATERIAL_SELECTION_READY");
+    }
+
     private static void ClearWhenRequested()
     {
         if (!File.Exists(ClearFlag))
