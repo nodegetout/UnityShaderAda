@@ -460,3 +460,14 @@
 覆盖从一个额外实参出发、能验证绑定且可推导数值类型的签名变更。自定义其他调用的参数值、改变参数或返回类型，以及 Windows 原生 RenderDoc 帧分析和源码调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-add-parameter/README.md) · [Rider 修改签名](https://www.jetbrains.com/help/rider/Refactorings__Change_Signature.html)
+
+## 0.53.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 逐调用配置实参 | VS Code 重构菜单按文件和行号列出其他绑定调用。宿主测试通过注册命令为同文件 Shader 和跨文件 Compute 调用分别设置不同表达式，检查原型、定义和每个实参的精确内容。测试确认无效表达式或过期操作均会拒绝整次编辑，也覆盖原有实参可能写入局部变量的情况。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上运行原始及 VS Code 保存的四个文件。两组文件的 Shader 中心像素均为 `[0, 255, 0, 255]`，Compute 均读回 `1.0`。 |
+
+逐调用配置覆盖新增必填数值参数。补充值支持可判定类型和作用域的无副作用数值表达式。已声明参数和返回类型的迁移、对更多表达式的支持，以及 Windows 原生 RenderDoc 帧分析和源码调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-configure-arguments/README.md) · [Rider 修改签名](https://www.jetbrains.com/help/rider/Refactorings__Change_Signature.html)
