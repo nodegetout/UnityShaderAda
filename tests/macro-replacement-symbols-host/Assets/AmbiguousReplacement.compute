@@ -1,0 +1,15 @@
+#pragma kernel ObserveAmbiguous
+
+#define AMBIGUOUS_ALIAS AMBIGUOUS_SOURCE
+#define AMBIGUOUS_SOURCE 3
+uint EarlierValue() { return AMBIGUOUS_ALIAS; }
+#undef AMBIGUOUS_SOURCE
+#define AMBIGUOUS_SOURCE 5
+uint LaterValue() { return AMBIGUOUS_ALIAS; }
+
+RWStructuredBuffer<uint> Output;
+[numthreads(1, 1, 1)]
+void ObserveAmbiguous(uint3 id : SV_DispatchThreadID)
+{
+    Output[id.x] = EarlierValue() + LaterValue();
+}
