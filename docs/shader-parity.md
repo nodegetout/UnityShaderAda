@@ -723,3 +723,14 @@ C# 常量标识符、插值表达式和完整符号绑定仍待验收。
 宏替换列表的动态绑定、有歧义的跨 Pass 使用，以及可能改变序列化数据的材质属性维持保守重构。命名空间、枚举、通用类型诊断和更广的 HLSL 语义仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-symbol-binding/README.md) · [Omni Pro 对标清单](omni-pro-parity.md)
+
+## 0.79.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 宏替换列表绑定 | 隔离 VS Code 验证在共享头文件的替换列表中 F12、引用和跨文件重命名，以及对象式别名和多层函数宏转发。测试覆盖调用间重定义、取消定义、某个 Pass 未调用、字符串化和标记拼接。仅在调用均可绑定同一声明时更新替换列表。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 均编译 VS Code 保存的重命名版本。两个 Shader Pass 的红色通道与两个 Compute Kernel 分别读回 `17` 和 `29`，与原始夹具一致。 |
+
+扩展目前优先处理可直接追踪的宏替换列表。依赖参数生成的标记，以及命名空间、枚举和通用类型诊断仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-macro-replacement-symbols/README.md)

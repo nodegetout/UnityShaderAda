@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.79.0 HLSL 宏替换列表的符号绑定
+
+`#define` 替换列表中的宏名称按实际调用位置绑定。对象式别名和嵌套转发可跳转到调用时可见的定义，引用和重命名使用同一绑定。同一片段在不同调用处绑定不同定义，或涉及依赖原始拼写的字符串化和标记拼接时，保留不确定状态。
+
+[VS Code 与 Unity 复现](tests/unity-macro-replacement-symbols/README.md)
+
 ### 0.78.0 HLSL 全局变量、类型和宏的共享绑定
 
 ShaderLab 的 HLSL/CG 程序、Compute 与 include 使用同一套符号绑定处理全局变量、结构体、typedef 和源码宏。补全、F12、引用和重命名按局部遮蔽、include 顺序、Pass 和 Kernel 上下文解析。在能确定可见作用域的简单表达式中，未解析的值会显示警告。跨变体存在不一致的绑定或未知 include 时，重命名会保留源码并提示原因。
