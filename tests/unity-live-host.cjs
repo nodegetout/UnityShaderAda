@@ -4,13 +4,13 @@ const {existsSync, mkdtempSync, readFileSync, writeFileSync} = require('node:fs'
 const {tmpdir} = require('node:os');
 const path = require('node:path');
 
-async function runLiveHost(project, testFile, extensionRoot) {
+async function runLiveHost(project, testFile, extensionRoot, options = {}) {
     const app = '/Applications/Visual Studio Code.app';
-    const code = process.env.VSCODE_EXECUTABLE || path.join(app, 'Contents/MacOS/Code');
-    const launchServices = process.platform === 'darwin' && !process.env.VSCODE_EXECUTABLE;
-    const temp = mkdtempSync(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'ada-live-'));
+    const env = {...(options.env ?? process.env)};
+    const code = env.VSCODE_EXECUTABLE || path.join(app, 'Contents/MacOS/Code');
+    const launchServices = process.platform === 'darwin' && !env.VSCODE_EXECUTABLE;
+    const temp = options.temp ?? mkdtempSync(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'ada-live-'));
     console.log('VS Code profile:', temp);
-    const env = {...process.env};
     delete env.ELECTRON_RUN_AS_NODE;
     const original = path.resolve(__dirname, '..', 'test', 'host', testFile);
     const output = path.join(temp, 'host-stdout.log');
@@ -26,7 +26,7 @@ async function runLiveHost(project, testFile, extensionRoot) {
     }
     const arguments_ = [
         '--user-data-dir=' + path.join(temp, 'profile'), '--extensions-dir=' + path.join(temp, 'extensions'),
-        '--disable-updates', '--disable-extensions', '--disable-workspace-trust',
+        '--disable-updates', ...(options.disableExtensions === false ? [] : ['--disable-extensions']), '--disable-workspace-trust',
         '--extensionDevelopmentPath=' + extensionRoot,
         '--extensionTestsPath=' + (launchServices ? bootstrap : original), project
     ];

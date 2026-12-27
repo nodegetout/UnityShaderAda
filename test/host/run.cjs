@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {spawnSync} = require('node:child_process');
+const {runLiveHost} = require('../../tests/unity-live-host.cjs');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'unityshaderada-vscode-'));
 const project = path.join(temp, 'project');
@@ -31,7 +31,7 @@ function write(name, content) {
     fs.writeFileSync(file, content);
 }
 
-try {
+async function main() {
     write('Assets/Math.hlsl', 'float4 ApplyTransform(float4 p) { return p; }\n');
     if (env.ADA_HLSL_FUNCTION_TEST) {
         for (const name of ['ScalarConsumer.shader', 'VectorConsumer.shader', 'IndependentConsumer.shader',
@@ -210,8 +210,6 @@ try {
         }));
         write('.vscode/settings.json', JSON.stringify({ 'files.associations': {'*.shader': 'UnityShader'} }));
     }
-    delete env.ELECTRON_RUN_AS_NODE;
-    const code = env.VSCODE_EXECUTABLE || '/Applications/Visual Studio Code.app/Contents/MacOS/Code';
     const testFiles = [
         [env.ADA_ENTRY_TEST, 'entries.cjs'],
         [env.ADA_EXTERNAL_TEST, 'external.cjs'],
@@ -231,14 +229,12 @@ try {
         [env.ADA_TEMPLATE_TEST, 'templates.cjs']
     ];
     const testFile = testFiles.find(([enabled]) => enabled)?.[1] ?? 'navigation.cjs';
-    const result = spawnSync(code, [
-        '--user-data-dir=' + path.join(temp, 'profile'), '--extensions-dir=' + path.join(temp, 'extensions'),
-        '--disable-updates', ...(env.ADA_UNITY_LANGUAGE_TEST ? [] : ['--disable-extensions']), '--disable-workspace-trust',
-        '--extensionDevelopmentPath=' + (env.ADA_EXTENSION_ROOT || root),
-        '--extensionTestsPath=' + path.join(__dirname, testFile), project
-    ], {env, stdio:'inherit', timeout:120000});
-    if (result.error) throw result.error;
-    process.exitCode = result.status ?? 1;
-} finally {
-    fs.rmSync(temp, {recursive:true, force:true, maxRetries:3});
+    await runLiveHost(project, testFile, env.ADA_EXTENSION_ROOT || root, {temp, env, disableExtensions: !env.ADA_UNITY_LANGUAGE_TEST});
 }
+
+main().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+}).finally(() => {
+    fs.rmSync(temp, {recursive:true, force:true, maxRetries:3});
+});
