@@ -1,0 +1,22 @@
+#pragma kernel KernelA MODE=1
+#pragma kernel KernelB MODE=2
+
+#if MODE == 2
+#define HEADER "VariantSecondary.hlsl"
+#else
+#define HEADER "VariantPrimary.hlsl"
+#endif
+#include HEADER
+
+RWStructuredBuffer<uint> Output;
+
+void WriteShade() {
+    Output[0] = (uint)Scope::Shade(1.0f); // KERNEL_SCALAR
+    Output[1] = (uint)Scope::Shade(float2(1, 2)); // KERNEL_VECTOR
+}
+
+[numthreads(1, 1, 1)]
+void KernelA(uint3 id : SV_DispatchThreadID) { WriteShade(); }
+
+[numthreads(1, 1, 1)]
+void KernelB(uint3 id : SV_DispatchThreadID) { WriteShade(); }
