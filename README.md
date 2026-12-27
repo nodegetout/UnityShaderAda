@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.74.0 宏生成的 pragma include
+
+`#include_with_pragmas` 可使用能确定路径的对象式宏或字符串化宏。选中 Pass 后，可切换头文件声明的关键字，预览其 `target` 和渲染器限制，并跳转到解析出的头文件。普通 include 也支持宏生成的尖括号路径。基于实测，Unity 2022.3 会从普通项目头文件读取编译 pragma，Unity 6.7 和 7 Beta 的同组测试只导入 HLSL。
+
+[VS Code 与 Unity 复现](tests/unity-macro-pragma-include/README.md) · [Unity Include 指令](https://docs.unity3d.com/6000.0/Documentation/Manual/shader-include-directives.html)
+
 ### 0.73.0 宏生成的普通 include 路径
 
 在选定的 Shader 变体或 Compute Kernel 中，普通 `#include` 可解析由对象式宏、定参函数式宏或 `#` 字符串化生成的带引号路径。对 include 实参按 F12 可打开活动头文件。代码补全和函数跳转使用这个上下文已经访问的头文件。带空格的文件名和原有字面路径也可以解析。

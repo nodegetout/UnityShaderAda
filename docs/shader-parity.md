@@ -669,3 +669,14 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 宏参数形式的 `#include_with_pragmas`、计算出的尖括号路径以及从这类头文件反向发现所属 Pass 仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-macro-operators/README.md) · [HLSL 函数式宏参考](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-appendix-pre-define-2)
+
+## 0.74.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 宏生成的 pragma include | 隔离 VS Code 按 Unity 2022.3、6.7 和 7 Beta 工程版本验证继承宏、嵌套字符串化、关键字选择、F12、`SHADER_TARGET` 和 Pass 隔离。单元测试覆盖普通头文件提供的宏、连续行位置、渲染器和目标顺序，以及条件导致的未知路径。 |
+| Unity 实机 | 三个 Editor 的 Built-in Metal 均验证了八种配置。带引号的对象宏和字符串化宏都转发 `target 4.5` 和 `multi_compile_local`。宏生成的尖括号路径可以导入 HLSL。普通头文件中的两条 pragma 在 2022.3.62f3 生效，在 6.7.1f1 与 7.0.0b2 的本组用例中被忽略。 |
+
+变体目录只登记可确定的 pragma 来源。前置 include 无法解析或宏路径依赖未知条件时，目录会保留不完整状态。从宏引入的头文件反向发现所属 Pass 继续验收。
+
+[VS Code 与 Unity 复现](../tests/unity-macro-pragma-include/README.md) · [Unity Include 指令](https://docs.unity3d.com/6000.0/Documentation/Manual/shader-include-directives.html)
