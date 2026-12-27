@@ -42,6 +42,7 @@ import { configureHlslArgumentsCommand, hlslArgumentRequests, type HlslArgumentC
     type HlslArgumentRequest, type HlslArgumentResult } from './hlslArgumentProtocol';
 import { analyzeVariant, inactiveVariantDirectives } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
+import {findComputedPassContexts} from './computedPassOwners';
 import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros, variantGroupState } from './variantGroups';
 import { VariantKeywordPreferences, variantProjectScope } from './variantPreferences';
 import { countVariantCombinations } from './variantCombinations';
@@ -321,6 +322,12 @@ function isPreviewEnabled(doc: TextDocument, pass: ShaderPassContext) {
     return preferences !== null && (preferences !== undefined || !isShaderLab(doc));
 }
 
+// Unity 2022.3.62f3 accepts Unity pragmas from ordinary project includes on Metal.
+function legacyProjectInclude(env: Awaited<ReturnType<typeof environment>>) {
+    return env.version?.startsWith('2022.3.') ? (file: string) =>
+        isUnityProjectSource(env.root, file) || /^Library[\\/]PackageCache[\\/]/.test(path.relative(env.root, file)) : undefined;
+}
+
 async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token: CancellationToken) {
     const env = await environment(doc, pass.file);
     const resolve = (file: string, specifier: string) => resolveInclude(specifier, file, env.root, env.editorIncludes, env.includePaths);
@@ -336,9 +343,7 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
             targetPragmas: staticShaderTargetPragmas(sources), conditionalCompilerIncludes, legacyOrdinaryInclude: undefined,
             rendererPragmas: [], rendererOrderIncomplete: true};
     }
-    // Unity 2022.3.62f3 accepts Unity pragmas from ordinary project includes on Metal.
-    const legacyOrdinaryInclude = env.version?.startsWith('2022.3.') ? (file: string) =>
-        isUnityProjectSource(env.root, file) || /^Library[\\/]PackageCache[\\/]/.test(path.relative(env.root, file)) : undefined;
+    const legacyOrdinaryInclude = legacyProjectInclude(env);
     const catalog = await readPassVariantGroups({file: pass.file, segments}, readSource, resolve,
         () => token.isCancellationRequested, {legacyOrdinaryInclude});
     const origins = Object.fromEntries(catalog.locations.filter(location => location.file !== pass.file)
@@ -463,9 +468,14 @@ connection.onRequest(variantRequests.passes, async ({uri, shaders}: {uri: string
             return relative && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative) &&
                 (!env.version || isUnityProjectSource(env.root, file));
         });
-    const passes = await findPassContexts(fileURLToPath(uri), candidates, readSource,
+    const passes = await findComputedPassContexts(fileURLToPath(uri), candidates, readSource,
         (from, specifier) => resolveInclude(specifier, from, env.root, env.editorIncludes, env.includePaths),
-        () => token.isCancellationRequested);
+        () => token.isCancellationRequested, {
+            version: env.version,
+            legacyOrdinaryInclude: legacyProjectInclude(env),
+            selections: pass => variantSelections.get(pass.id) ?? {},
+            environment: pass => passVariantEnvironment(doc, pass)
+        });
     if (!token.isCancellationRequested) passOptions.set(uri, new Map(passes.map(pass => [pass.id, pass])));
     return passes.map(describePass);
 });
