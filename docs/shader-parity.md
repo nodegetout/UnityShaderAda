@@ -700,3 +700,14 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Dispatch 均读回 `17`、`29`、`5`。前两个 Kernel 用不同宏写法引入同一头文件并使用各自的局部宏，第三个 Kernel 使用备用头文件。 |
 
 [VS Code 与 Unity 复现](../tests/unity-compute-include-owner/README.md)
+
+## 0.77.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| C# `Shader.Find` 的字面字符串拼接 | 无其他 C# 或 Unity 扩展的 VS Code 宿主从同一调用的两个片段精确跳转，按调用列出引用，并根据其他片段补全当前字符串。跨语言重命名同时修改 Shader 声明和两个 C# 调用的片段，保留注释、括号和引号。单元测试验证命名参数、混合引号、Unicode 偏移和动态反例。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 验证命名参数和字符串拼接，并编译由 VS Code 重命名保存的 Shader 和 C#。两次调用都通过真实 `Shader.Find` 返回重命名后的 Shader 资产。 |
+
+C# 常量标识符、插值表达式和完整符号绑定仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-csharp-concat-shader-find/README.md) · [C# 字符串拼接](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/addition-operator)

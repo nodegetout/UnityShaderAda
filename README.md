@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.77.0 C# `Shader.Find` 拼接字符串
+
+`Shader.Find` 的普通和逐字字符串字面量可用 `+` 拼接，并支持括号和 `name:` 命名参数。可从任一字符串片段跳到 Shader，引用列表按调用计数，补全会利用同一调用中的其他片段。跨语言重命名保留拼接、注释和原有引号形式。
+
+[VS Code 与 Unity 复现](tests/unity-csharp-concat-shader-find/README.md) · [Unity Shader.Find](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Shader.Find.html)
+
 ### 0.76.0 从共享 HLSL 选择 Compute Kernel
 
 在共享头文件打开 **Select Include Context**，可以选择 ShaderLab Pass 或确实引用这个文件的 Compute Kernel。插件按 Kernel 宏解析字面和宏生成的 include 路径，并在选择后刷新条件分支和 F12。共享头文件与 `.compute` 编辑器可分别选择 Kernel。
