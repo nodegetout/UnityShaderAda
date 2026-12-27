@@ -73,6 +73,7 @@ import { agreedMissingEntries, variantEntryStates, type EntryLocation, type Entr
 import { compatibilityIssues } from './compatibility';
 import { enclosingWorkspace, findUnityProject, readEditorVersion, workspaceProjectFilesRequest } from './editor';
 import { unityVersionMacro } from './unityVersionMacro';
+import { analyzedShaderTargetPragmas, shaderTargetMacro, staticShaderTargetPragmas } from './shaderTarget';
 import { completeInclude } from './includeCompletion';
 import { configuredIncludePaths, resolveInclude } from './includes';
 import { regions, shaderProgramScopes, visibleSegments, functionOffset, withoutComments, Segment } from './shader';
@@ -327,8 +328,11 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
         offset: segment.offset, text: source.slice(segment.offset, segment.offset + segment.text.length)
     }));
     if (env.version && /^2019\./.test(env.version)) {
-        const {groups, skippedKeywords, implicitKeywords} = readVariantPragmas(segments.map(segment => segment.text));
-        return {env, resolve, groups: applyVariantSkips(groups, skippedKeywords), implicitKeywords, origins: {}, incomplete: false, legacyOrdinaryInclude: undefined};
+        const sources = segments.map(segment => segment.text);
+        const {groups, skippedKeywords, implicitKeywords} = readVariantPragmas(sources);
+        const conditionalCompilerIncludes = sources.some(text => /^[ \t]*#[ \t]*if(?:def|ndef)?\b/m.test(text));
+        return {env, resolve, groups: applyVariantSkips(groups, skippedKeywords), implicitKeywords, origins: {}, incomplete: false,
+            targetPragmas: staticShaderTargetPragmas(sources), conditionalCompilerIncludes, legacyOrdinaryInclude: undefined};
     }
     // Unity 2022.3.62f3 accepts Unity pragmas from ordinary project includes on Metal.
     const legacyOrdinaryInclude = env.version?.startsWith('2022.3.') ? (file: string) =>
@@ -338,7 +342,9 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
     const origins = Object.fromEntries(catalog.locations.filter(location => location.file !== pass.file)
         .map(location => [location.groupId, {uri: pathToFileURL(location.file).href, line: location.line}]));
     const {skippedKeywords, implicitKeywords} = readVariantPragmas(catalog.pragmaSources);
-    return {env, resolve, groups: applyVariantSkips(catalog.groups, skippedKeywords), implicitKeywords, origins, incomplete: catalog.incomplete, legacyOrdinaryInclude};
+    return {env, resolve, groups: applyVariantSkips(catalog.groups, skippedKeywords), implicitKeywords, origins,
+        incomplete: catalog.incomplete, targetPragmas: catalog.targetPragmas,
+        conditionalCompilerIncludes: catalog.conditionalCompilerIncludes, legacyOrdinaryInclude};
 }
 
 async function preview(doc: TextDocument, offset: number, token: CancellationToken, forDiagnostics = false) {
@@ -354,11 +360,16 @@ function passVariantEnvironment(doc: TextDocument, pass: ShaderPassContext): Var
 }
 
 async function previewInPass(doc: TextDocument, offset: number, token: CancellationToken, pass: ShaderPassContext,
-    {groups, implicitKeywords, env, resolve, incomplete, legacyOrdinaryInclude}: Awaited<ReturnType<typeof variantCatalog>>, forDiagnostics = false) {
+    {groups, implicitKeywords, env, resolve, incomplete, legacyOrdinaryInclude, targetPragmas, conditionalCompilerIncludes}:
+    Awaited<ReturnType<typeof variantCatalog>>, forDiagnostics = false) {
     if (incomplete || token.isCancellationRequested) return;
     const environment = passVariantEnvironment(doc, pass);
     const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {}, environment, env.version);
     for (const name of implicitKeywords) if (!macros.has(name)) macros.set(name, unknownMacro);
+    const compute = environment.stage === 'compute';
+    const keywordMacros = new Map(macros);
+    const targetModel = conditionalCompilerIncludes ? undefined : shaderTargetMacro(targetPragmas, keywordMacros, compute);
+    if (targetModel !== undefined) macros.set('SHADER_TARGET', targetModel);
     for (const [name, value] of pass.kernelMacros ?? []) {
         if (value !== unknownMacro || !macros.has(name)) macros.set(name, value);
     }
@@ -366,8 +377,30 @@ async function previewInPass(doc: TextDocument, offset: number, token: Cancellat
     if (version) macros.set('UNITY_VERSION', version);
     const prelude = forDiagnostics && env.editorIncludes && /^CGPROGRAM\b/.test(pass.segments[0]?.text ?? '')
         ? ['HLSLSupport.cginc', 'UnityShaderVariables.cginc'] : [];
-    const analysis = await analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, readSource,
+    const project = (read: typeof readSource) => analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, read,
         resolve, () => token.isCancellationRequested, environment, prelude, legacyOrdinaryInclude);
+    // Resolve conditional pragmas before projecting code with the resulting model.
+    // An unresolved target stays unknown during this first pass, including in any
+    // condition that itself tests SHADER_TARGET.
+    const needsProjection = !compute && targetModel === undefined &&
+        (conditionalCompilerIncludes || targetPragmas.some(pragma => pragma.possible));
+    const sources = new Map<string, Promise<string | undefined>>();
+    const read: typeof readSource = needsProjection ? file => {
+        let source = sources.get(file);
+        if (!source) {
+            source = readSource(file);
+            sources.set(file, source);
+        }
+        return source;
+    } : readSource;
+    let analysis = await project(read);
+    if (needsProjection && analysis.complete && !token.isCancellationRequested) {
+        const model = shaderTargetMacro(analyzedShaderTargetPragmas(analysis), keywordMacros);
+        if (model !== undefined) {
+            macros.set('SHADER_TARGET', model);
+            analysis = await project(read);
+        }
+    }
     return {analysis, env, keywords: groups.flatMap(group => group.keywords)};
 }
 
@@ -1407,6 +1440,21 @@ connection.onHover(async (request, token) => {
                 {language: 'hlsl', value: '#define UNITY_VERSION ' + value},
                 'Unity ' + env.version
             ]};
+        }
+    }
+    if (isShaderLab(doc) || doc.languageId === 'hlsl') {
+        const model = [...lineText.matchAll(/\bSHADER_TARGET\b/g)].find(match =>
+            match.index <= request.position.character && request.position.character <= match.index + match[0].length);
+        if (model && !inCommentOrString(source.slice(0, offset))) {
+            const evaluated = await preview(doc, offset, token);
+            const view = evaluated?.analysis.active;
+            if (view?.inactive.some(range => range.start <= offset && offset < range.end)) return;
+            const value = view?.cursorMacros?.get('SHADER_TARGET');
+            if (value && /^\d+$/.test(value) && !token.isCancellationRequested) {
+                const start = doc.offsetAt(Position.create(request.position.line, 0)) + model.index;
+                return {contents: [{language: 'hlsl', value: '#define SHADER_TARGET ' + value}],
+                    range: sourceRange(doc, {start, end: start + model[0].length})};
+            }
         }
     }
     if ((isShaderLab(doc) || doc.languageId === 'hlsl') && compilerPragmaCompletion(source, offset) &&

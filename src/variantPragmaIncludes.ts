@@ -2,6 +2,7 @@ import {normalize} from 'node:path';
 import type {ShaderPassContext} from './passContexts';
 import {withoutComments} from './shader';
 import {readVariantPragmas, type VariantGroup} from './variantGroups';
+import {isShaderTargetPragma, type ShaderTargetPragma} from './shaderTarget';
 
 const maxDepth = 16;
 const maxFiles = 128;
@@ -22,6 +23,8 @@ interface PassVariantGroups {
     locations: VariantGroupLocation[];
     /** Unconditional pragmas and possibly applicable implicit keyword shortcuts. */
     pragmaSources: string[];
+    targetPragmas: ShaderTargetPragma[];
+    conditionalCompilerIncludes: boolean;
     /** Conditional, unsupported, unresolved, cancelled or bounded work was skipped. */
     incomplete: boolean;
 }
@@ -70,6 +73,8 @@ export async function readPassVariantGroups(
     const groups = new Map<string, VariantGroup>();
     const locations: VariantGroupLocation[] = [];
     const pragmaSources: string[] = [];
+    const targetPragmas: ShaderTargetPragma[] = [];
+    let conditionalCompilerIncludes = false;
     const visited = new Set([normalize(pass.file)]);
     const resolved = new Map<string, string | undefined>();
     let incomplete = false;
@@ -99,6 +104,9 @@ export async function readPassVariantGroups(
                 return;
             } else if (directive === 'pragma') {
                 const pragma = match[0].trimStart();
+                if (isShaderTargetPragma(pragma)) {
+                    targetPragmas.push(conditionalDepth ? {text: pragma, possible: true} : {text: pragma});
+                }
                 const parsed = readVariantPragmas([pragma]);
                 if (!conditionalDepth || parsed.implicitKeywords.length) pragmaSources.push(pragma);
                 else if (/^[ \t]*skip_variants\b/.test(args)) incomplete = true;
@@ -118,6 +126,7 @@ export async function readPassVariantGroups(
                 const literal = /^[ \t]*(?:"([^"\r\n]+)"|<([^>\r\n]+)>)[ \t]*$/.exec(args);
                 if (conditionalDepth || !literal) {
                     if (!ordinary) incomplete = true;
+                    else conditionalCompilerIncludes = true;
                     continue;
                 }
                 if (!ordinary && depth >= maxDepth) {
@@ -163,6 +172,6 @@ export async function readPassVariantGroups(
         if (cancelled()) break;
         await visit(pass.file, segment.text, segment.offset, 0);
     }
-    if (cancelled()) return {groups: [], locations: [], pragmaSources: [], incomplete: true};
-    return {groups: [...groups.values()], locations, pragmaSources, incomplete};
+    if (cancelled()) return {groups: [], locations: [], pragmaSources: [], targetPragmas: [], conditionalCompilerIncludes, incomplete: true};
+    return {groups: [...groups.values()], locations, pragmaSources, targetPragmas, conditionalCompilerIncludes, incomplete};
 }
