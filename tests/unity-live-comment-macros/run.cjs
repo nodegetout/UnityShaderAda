@@ -9,9 +9,18 @@ if (!executable || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version ?? '') ||
     throw new Error('Usage: node tests/unity-live-comment-macros/run.cjs /path/to/Unity editorVersion [-noUpm]');
 }
 
-const fixtures = ['LiveCommentMacros.shader', 'LiveCommentMacros.compute', 'LiveCommentMacros.hlsl',
-    'Editor/LiveCommentMacrosSmoke.cs'].map(file =>
-    [file, readFileSync(join(__dirname, 'Assets', file))]);
+const hostExport = process.env.ADA_LIVE_COMMENT_MACROS_FIXTURE;
+const selected = hostExport ? resolve(hostExport) : undefined;
+const fixtures = ['LiveCommentMacros.shader', 'LiveCommentMacros.compute', 'LiveCommentMacros.hlsl'].map(file => {
+    const baseline = readFileSync(join(__dirname, 'Assets', file));
+    if (!selected) return [file, baseline];
+    const actual = readFileSync(join(selected, file));
+    if (!actual.equals(baseline)) throw new Error('Unexpected VS Code source changes in ' + file);
+    return [file, actual];
+});
+const editorScript = 'Editor/LiveCommentMacrosSmoke.cs';
+fixtures.push([editorScript, readFileSync(join(__dirname, 'Assets', editorScript))]);
+if (selected) console.log('Verified byte-identical VS Code fixture: ' + selected);
 
 function injectEquivalentDefines(file, original) {
     const text = original.toString('utf8');

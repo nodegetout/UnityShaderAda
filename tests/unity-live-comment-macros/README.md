@@ -16,3 +16,5 @@ node tests/unity-live-comment-macros/run.cjs /path/to/Unity2022 2022.3.62f3 -noU
 node tests/unity-live-comment-macros/run.cjs /path/to/Unity67 6000.7.1f1
 node tests/unity-live-comment-macros/run.cjs /path/to/Unity7 7000.0.0b2
 ```
+
+Set `ADA_LIVE_COMMENT_MACROS_FIXTURE` to the directory containing the three restored source files exported by the VS Code host test. Before starting Unity the runner checks that each exported asset is byte-identical to its checked-in baseline, then uses the exported bytes for both runs. The export directory is read only.
