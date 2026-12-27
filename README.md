@@ -1,7 +1,7 @@
 # UnityShaderAda
 开发UnityShaderVSCode插件，支持2019.4+的版本
 
-[开发计划与 Unity 版本兼容矩阵](docs/development-plan.md)
+[开发计划与 Unity 版本兼容矩阵](docs/development-plan.md) · [Rider Shader Development 与 Frame Viewer 验收清单](docs/rider-acceptance-scope.md)
 
 ## 安装与使用
 
@@ -142,7 +142,7 @@ HLSL 支持按命名空间补全、跳转、查找引用和重命名全局变量
 
 ShaderLab 的 HLSL/CG 程序、Compute 与 include 使用同一套符号绑定处理全局变量、结构体、typedef 和源码宏。补全、F12、引用和重命名按局部遮蔽、include 顺序、Pass 和 Kernel 上下文解析。在能确定可见作用域的简单表达式中，未解析的值会显示警告。跨变体存在不一致的绑定或未知 include 时，重命名会保留源码并提示原因。
 
-[VS Code 与 Unity 复现](tests/unity-hlsl-symbol-binding/README.md) · [Omni Pro 对标清单](docs/omni-pro-parity.md)
+[VS Code 与 Unity 复现](tests/unity-hlsl-symbol-binding/README.md) · [历史 Omni Pro 对照记录](docs/omni-pro-parity.md)
 
 ### 0.77.0 C# `Shader.Find` 拼接字符串
 

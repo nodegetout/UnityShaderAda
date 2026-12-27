@@ -1,13 +1,11 @@
-# Unity Shader 功能对标与验收
+# Unity Shader 功能对标与验收记录
 
-以 UnityShaderAda 0.4.0 为基线。ShaderlabVSCode 已由 Omni Shader Tools for Unity 接续。对标覆盖其公开的 Basic、Pro、Enterprise 功能，以及 VS Code ShaderLab Kit、Unity Shader 和 Rider 公布的 Unity Shader 工作流。用可复现输入比对功能结果，记录插件版本、Unity 版本、管线和平台。
+当前对标范围与完成条件见 [Rider Unity Shader Development 与 Frame Viewer 验收清单](rider-acceptance-scope.md)。本页记录从 UnityShaderAda 0.4.0 开始的能力基线和历次实测。早期 VS Code 竞品对照另见 [历史 Omni Pro 记录](omni-pro-parity.md)。
 
-- [ShaderlabVSCode 继任说明](https://marketplace.visualstudio.com/itemdetails?itemName=amlovey.shaderlabvscodefree)
-- [Omni Shader Tools for Unity](https://marketplace.visualstudio.com/items?itemName=amlovey.amlovey-omnishader-vsc)
-- [ShaderLab Kit](https://marketplace.visualstudio.com/items?itemName=rgx-studio.shaderlab-kit)
-- [Unity Shader](https://marketplace.visualstudio.com/items?itemName=ashiqi.unityshader)
 - [Rider 的 Unity Shader 开发](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
 - [Rider Frame Viewer](https://www.jetbrains.com/help/rider/Frame_Viewer.html)
+
+早期对照资料见 [ShaderlabVSCode 继任说明](https://marketplace.visualstudio.com/itemdetails?itemName=amlovey.shaderlabvscodefree)、[Omni Shader Tools for Unity](https://marketplace.visualstudio.com/items?itemName=amlovey.amlovey-omnishader-vsc)、[ShaderLab Kit](https://marketplace.visualstudio.com/items?itemName=rgx-studio.shaderlab-kit) 和 [Unity Shader](https://marketplace.visualstudio.com/items?itemName=ashiqi.unityshader)。
 
 | 能力 | 0.4.0 基线 | 后续验收 |
 | --- | --- | --- |
@@ -23,7 +21,7 @@
 | Unity 编译与 Live Testing | 独立脚本验证 Unity 导入、编译及渲染 | 在 VS Code 接收真实编译诊断；可选择运行 Shader/Pass 并查看结果；识别过期诊断 |
 | 帧分析与源码调试 | 测试可读回代表性渲染像素 | Windows 环境读取 RenderDoc 快照，显示 draw calls、纹理和顶点数据；有调试符号时，支持顶点和片元断点、单步和原始源码映射 |
 
-每项在独立测试分支实施，提交单元测试和宿主或 Unity 实机结果。先补 Compute 与项目导航，再推进语义索引、格式化和跨语言引用。日志定位与编译回传并行推进。Rider Frame Viewer 官方验收范围为 Windows Unity 项目以及顶点、片元阶段，完整对标需要符合该范围的运行环境和帧捕获样例。
+各版本在独立测试分支记录单元测试、宿主或 Unity 实机结果。当前优先级与 Frame Viewer 原生验收安排见 [Rider 验收清单](rider-acceptance-scope.md#执行顺序与完成条件)。
 
 
 ## 0.5.0 验收进展

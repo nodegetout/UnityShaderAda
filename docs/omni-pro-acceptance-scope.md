@@ -1,4 +1,6 @@
-# Omni Pro 14 项功能验收清单
+# Omni Pro 14 项功能历史验收清单
+
+当前项目验收入口已切换至 [Rider Unity Shader Development 与 Frame Viewer 验收清单](rider-acceptance-scope.md)。以下保留截至 0.97.0 的 Omni Pro 对照。
 
 本清单以 UnityShaderAda `release/v0.95.0`（`e5c54da`）为基线，并记录截至 0.97.0 的资源编辑进展。范围以用户提供的 Omni Pro 功能表和后续确认的验收行为为准。**5 项通过当前核心验收，9 项部分通过。** 「部分通过」的功能已有可复现的工作流，同时存在已复现的差距或待验收场景。Omni Pro 同夹具对照仍待完成。
 

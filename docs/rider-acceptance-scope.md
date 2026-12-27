@@ -1,0 +1,58 @@
+# Rider Unity Shader Development 与 Frame Viewer 验收清单
+
+当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v0.97.0`（`62b1275`）。清单记录已可复现的 UnityShaderAda 行为及 Rider 同输入对照的验收条件。历史夹具结果可直接作为本插件证据，Rider 同输入对照仍待采集。
+
+[JetBrains Unity shader development](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [JetBrains Frame Viewer Tool](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [历次实现与实测](shader-parity.md)
+
+## Unity Shader Development
+
+用相同 Unity 工程、文件、变体和编辑步骤比较候选、定义位置、诊断范围与改名结果。编辑期验收覆盖 `.shader`、嵌入的 CG/HLSL、共享 `.cginc`／`.hlsl`／`.hlslinc` 及 `.compute`。记录 Unity 版本及实际使用的管线。
+
+| 验收项 | UnityShaderAda 0.97.0 证据 | Rider 同输入验收条件 |
+| --- | --- | --- |
+| 文件编辑与结构 | 高亮、折叠、注释、括号配对、分层大纲、工作区符号和格式化已有代表性证据。 [符号导航夹具](../tests/unity-shader-symbol-navigation/README.md) · [Allman 格式化记录](shader-parity.md#0320-验收进展) | 同时打开 Shader、include 和 Compute，核对语言行为、面包屑、大纲定位、选区和全文格式化。检查命名空间与类型别名的层级。 |
+| 新建模板、片段与颜色 | 已有 Unlit、Surface、Image Effect 模板及导入或读回记录。颜色编辑有 ShaderLab 夹具。 [模板验证](../tests/unity-template-smoke/README.md) · [颜色验证](../tests/unity-color-smoke/README.md) · [Image Effect 记录](shader-parity.md#0560-验收进展) | 在管线和版本适用的工程中创建同类 Shader，验证能导入编译。核对常用片段的光标位置和颜色编辑的源范围。 |
+| ShaderLab 代码提示和文档 | 属性、渲染状态、标签、指令补全和悬停已有证据。 [ShaderLab 代码提示](../tests/unity-shaderlab-insight/README.md) | 在属性、Pass 和渲染状态中给出有效候选，并能从命令获取快速文档。 |
+| HLSL 语义编辑 | 已验收部分作用域、限定名称、重载、表达式及资源补全与诊断。 [重载与返回值](../tests/unity-hlsl-overload-return/README.md) · [表达式验收](../tests/unity-hlsl-expression-members/README.md) · [资源对照范围](#hlsl-资源对照) | 在同一作用域核对补全、类型提示、静态错误范围及其与 F12 的绑定。含算术、三元和索引实参的重载选择，以及复合字段的悬停和导航继续专项对照。 |
+| 变体和关键字 | 图形 API、平台、关键字、互斥状态、上下文和工程重置已有实测。 [平台变体](../tests/unity-variant-platform/README.md) · [关键字冲突](../tests/unity-variant-keyword-conflicts/README.md) · [重置](../tests/unity-variant-project-reset/README.md) | 切换图形 API 与桌面／移动平台，启用或关闭关键字。验证活动分支、失活灰显、候选和诊断同步变化，复核重置与冲突关键字状态。 |
+| 共享 include 上下文 | 同一头文件在不同 Shader Pass 和 Compute Kernel 间切换已有宿主及 Unity 读回证据。 [Shader Pass](../tests/unity-computed-pass-owner/README.md) · [Compute Kernel](../tests/unity-compute-include-owner/README.md) | 同一 include 有两个不同宏定义的拥有者。核对自动上下文及点选拥有者后的活动声明、补全、F12 和诊断。 |
+| Shader 与 Pass 名称 | `Fallback`、`UsePass` 补全与导航已有宿主证据，引用与改名已有 Unity 复编译记录。 [名称导航](shader-parity.md#050-验收进展) · [引用与改名](shader-parity.md#060-验收进展) | 逐项核对 `Fallback` 和 `UsePass` 的补全、定义、引用和改名。Pass 改名后核查 `UsePass` 中的大小写格式及同名 Pass 隔离。 |
+| C# `Shader.Find` | 字面字符串和可解析拼接已有跨语言补全、F12、引用与改名证据。 [Shader.Find 夹具](../tests/unity-csharp-concat-shader-find/README.md) | 使用字面量、拼接以及代表性常量引用比较绑定、引用和改名结果。对不能静态确定的值记录双方实际行为。 |
+| 入口、pragma 和项目库 | 已验证入口导航、缺失诊断、编译 pragma 参数、`UNITY_VERSION` 及包路径的代表性场景。 [入口夹具](../tests/unity-shader-pragma-entries/README.md) · [编译 pragma](../tests/unity-compiler-pragma-completion/README.md) · [版本宏](../tests/unity-version-macro/README.md) | 在适用的管线与 Editor 版本核对 `#pragma vertex`、`surface` 和 Compute 入口。验证参数候选、错误范围、`Packages` 至实际包源码的补全与跳转、版本宏提示。 |
+| 查找符号、引用和重构 | 工作区符号、全局量、类型、宏和限定重载已有覆盖。 [符号索引](../tests/unity-shader-symbol-navigation/README.md) · [符号绑定](../tests/unity-hlsl-symbol-binding/README.md) · [限定重载](../tests/unity-hlsl-qualified-overloads/README.md) | 跨 include 比较导航、查找引用和重命名。覆盖同名声明、遮蔽与当前变体，核对哪些文件和范围真正被修改。 |
+
+### HLSL 资源对照
+
+资源编辑沿用原 B 的三项检查，即方法或成员补全、签名提示、错误定位。JetBrains 的 Unity Shader 文档描述语义提示和诊断场景。具体资源 API 以同夹具中可复现的 Rider 行为为对照证据。
+
+| 比较场景 | 当前证据和验收判定 |
+| --- | --- |
+| `Texture2D`／`Texture2DArray` 的 `Sample`、`SampleLevel`、`SampleGrad`、`Load` | 已有 Unity 原生与 VS Code 夹具。逐项比较方法候选、当前参数、返回分量和错误实参。 [纹理采样夹具](../tests/unity-hlsl-texture-sampling/README.md) |
+| `StructuredBuffer<T>`／`RWStructuredBuffer<T>` 元素访问 | 已有 Unity 原生与 VS Code 夹具。比较索引提示、元素成员、非法索引和未知字段。 [资源夹具](../tests/unity-hlsl-resource/README.md) |
+| 其余代表性 API | 候选场景为 `SampleBias`、`SampleCmp`、`Gather`、`GetDimensions`，以及 Cube/3D 采样、可写纹理和其他缓冲区访问。先记录 Rider 实际支持的行为，再确认纳入本阶段的条目及验收条件。 |
+
+Unity 保存后编译回传、材质和实时预览已有单独的实测记录，继续按本项目的 Unity 集成目标维护。 [Live Testing 与编译回传联测](../tests/unity-live-bridge/README.md)
+
+## Frame Viewer Tool
+
+目标环境是 Windows 上的 Unity。用真实 RenderDoc `.rdc` 捕获对照帧检查与源码调试，调试阶段覆盖顶点和片元。首个原生夹具采用 D3D11 并启用 `#pragma enable_d3d11_debug_symbols`。Windows 原生验证仍按当前优先级暂缓，以下现有证据来自模拟回放和隔离 VS Code。
+
+[JetBrains Frame Viewer Tool](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [Windows 原生夹具](../tests/renderdoc-native/README.md) · [现有回放及宿主测试](../tools/renderdoc/README.md)
+
+| 验收项 | UnityShaderAda 0.97.0 证据 | Windows 原生验收条件 |
+| --- | --- | --- |
+| 打开捕获与事件树 | 模拟覆盖打开、分页、层级、事件 ID、管线和资源摘要、关闭及重开。 | 对照同一捕获中两个已知 draw call 的事件 ID、层级与绑定阶段。关闭、重新打开或换帧后验证当前事件和资源。 |
+| Shader 与事件筛选 | 模拟覆盖事件名、事件 ID、仅 draw call、绑定 Shader 名称、入口和资源 ID。 | 在真实帧核对匹配结果、父级保留和清除筛选后的范围。另核对 Rider 按 Shader 来源缩小范围的行为。 |
+| 纹理预览与像素 | 模拟覆盖绑定资源、mip／切片、PNG 坐标与 RGBA、原始 GPU 像素读取。当前 PNG 有原生尺寸及体积上限。 | 查看颜色附件实际绑定的 mip 和切片，核对已知像素坐标与数值，并从选中的输出像素启动调试。另核对大尺寸附件上全分辨率选点的行为。 |
+| 顶点数据 | 模拟覆盖实例、视图、索引和裁剪空间 `SV_POSITION` 分页。 | 对同一 draw 核对顶点索引、坐标和可用属性。选择指定顶点启动调试，核对同一输入顶点与输出位置，并记录超出当前 `SV_POSITION` 预览的属性差距。 |
+| 顶点及片元源码调试 | 模拟覆盖启动两个阶段、输入、变量变化、调用栈、断点、单步及匹配原始工作区文件。 | 两个阶段都映射回原始 `.shader` 或 include，检查可执行行、断点命中、单步、变量值及当前调试事件。无源映射时单独记录回退结果，原始源码调试仍待通过。 |
+
+记录 Rider、VS Code 扩展、Unity、Windows、图形 API、捕获版本与回放模块版本。JetBrains 提醒 RenderDoc 1.34 及以后版本生成的部分快照可能无法在 Rider 打开，遇到兼容问题时可用 1.33 重捕。现有 UnityShaderAda 适配器使用 RenderDoc 1.43 回放 API；对照时先验证两边可回放同一份捕获。
+
+[JetBrains 快照兼容说明](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [UnityShaderAda 回放适配器](../tools/renderdoc/README.md)
+
+## 执行顺序与完成条件
+
+1. 优先完成 Shader Development 的同夹具对照，把可复现差距写入对应条目。单测、隔离 VS Code 和适用的 Unity 实测继续在独立分支记录，BuiltinExample 保持只读。
+2. Windows 原生验收恢复后，用临时 Unity 项目完成 Frame Viewer 的真实捕获、检查和两个阶段的源码调试。
+3. 每条验收项记录使用的输入和两边的结果。已验证的本插件能力可进入回归，双方预期场景均达到验收条件时再标记对齐。

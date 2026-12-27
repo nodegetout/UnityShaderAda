@@ -6,7 +6,7 @@
 
 ## 功能范围与优先级
 
-Rider 能为同一份共享 HLSL 切换调用它的 Shader 程序，并按当前上下文分析宏、符号和引用。UnityShaderAda 将用相同样例比较 Rider、已有 VS Code 扩展和本插件，记录跳转位置、补全候选及误报。[Rider 的 Unity Shader 支持](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [VS Code Unity Shader 扩展](https://marketplace.visualstudio.com/items?itemName=ashiqi.UnityShader)
+当前对标以 Rider 的 Unity Shader Development 和 Frame Viewer Tool 官方文档为依据。优先用相同样例比较编辑期行为，Windows 帧检查与源码调试按单独的原生夹具验收。 [Rider 逐项验收清单](rider-acceptance-scope.md)
 
 | 优先级 | 交付内容 | 验收场景 |
 | --- | --- | --- |

@@ -2,6 +2,8 @@
 
 This fixture is ready for a manual Windows run. A native capture and replay are still pending.
 
+For the Rider comparison, start with a capture that opens in both Rider Frame Viewer and the UnityShaderAda replay adapter. JetBrains documents possible incompatibility with captures created by RenderDoc 1.34 or later and suggests recapturing with 1.33 if needed. This fixture uses the 1.43 replay adapter. Verify both tools can open the comparison capture and record its capture and replay versions. [JetBrains Frame Viewer Tool](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [Rider comparison checklist](../../docs/rider-acceptance-scope.md#frame-viewer-tool)
+
 ## Build a disposable Unity player
 
 1. Create an empty Built-In Render Pipeline project with Windows Build Support. Copy the two files from this directory's Assets folder into the new project's Assets folder. Use a disposable project separate from BuiltinExample.
