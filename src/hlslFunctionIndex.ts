@@ -151,7 +151,8 @@ interface VisibleDeclaration {
 }
 
 function candidates(item: FunctionOccurrence, declarations: FunctionDeclaration[], available: ReadonlyMap<string, VisibleDeclaration>,
-    strict: boolean, exact?: readonly (string | undefined)[], ranked = false, requestedParameters?: number) {
+    strict: boolean, exact?: readonly (string | undefined)[], ranked = false, requestedParameters?: number,
+    writable?: readonly (string | undefined)[]) {
     if (item.kind === 'declaration') {
         const ownSignature = signature(item.token);
         return declarations.filter(declaration => signature(declaration.token) === ownSignature);
@@ -171,7 +172,7 @@ function candidates(item: FunctionOccurrence, declarations: FunctionDeclaration[
         const declared = available.get(signature(declaration.token))!;
         return {declaration, parameters: declaration.token.parameters.map((parameter, index) =>
             ({...parameter, hasDefault: declared.defaults.has(index)}))};
-    }), types, requestedParameters !== undefined).map(item => item.declaration);
+    }), types, requestedParameters !== undefined, writable).map(item => item.declaration);
     if (!types.every(type => type !== undefined)) return visible;
     const matches = visible.filter(declaration => hlslExactCallTypes(declaration.token, types));
     return matches.length ? matches : visible;
@@ -351,7 +352,7 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
                 ? item.token.arguments.map(argumentReader.writableType) : undefined;
             const exact = argumentReader && item.kind === 'call' ? item.token.arguments.map((argument, index) =>
                 argumentReader.exact(argument) ?? writable?.[index] ?? (ranked ? argumentReader.suggestedParameter(argument)?.type : undefined)) : undefined;
-            const possible = candidates(item, group, available, Boolean(input.signature), exact, ranked, prefix?.requestedParameters);
+            const possible = candidates(item, group, available, Boolean(input.signature), exact, ranked, prefix?.requestedParameters, writable);
             const macroCall = (input.signature || ranked) && invocations.get(item.source.file)?.some(group => group.some(invocation =>
                 macros.has(invocation.name) && invocation.start <= item.token.start && item.token.end < invocation.close));
             const unstable = uncertain || Boolean(unstableSignature || macroCall) || item.token.conditional || possible.some(candidate => {

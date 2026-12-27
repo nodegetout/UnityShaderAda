@@ -36,7 +36,7 @@ function conversion(type: string | undefined, target: Parameter): Rank {
 
 /** Preserve incomparable overloads. A better conversion on one argument cannot outweigh a worse one on another. */
 export function bestHlslOverloads<T extends Overload>(candidates: readonly T[], types: readonly (string | undefined)[],
-    partial = false): T[] {
+    partial = false, writable?: readonly (string | undefined)[]): T[] {
     const viable = candidates.flatMap(candidate => {
         if (candidate.parameters.length < types.length || !partial &&
             candidate.parameters.slice(types.length).some(parameter => !parameter.hasDefault)) return [];
@@ -49,8 +49,9 @@ export function bestHlslOverloads<T extends Overload>(candidates: readonly T[], 
         for (const [index, rank] of ranks.entries()) {
             const alternative = other.ranks[index];
             const target = candidate.parameters[index];
+            const output = target.qualifier === 'out' || target.qualifier === 'inout';
             if (rank === 'unknown' && alternative === 0 && arithmeticType.test(types[index] ?? '') &&
-                arithmeticType.test(target.type) && target.qualifier !== 'out' && target.qualifier !== 'inout') {
+                arithmeticType.test(target.type) && (!output || writable?.[index] === types[index])) {
                 better = true;
                 continue;
             }

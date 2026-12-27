@@ -88,7 +88,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         if (node.kind === 'group') return writable(node.children[0]);
         if (node.kind === 'name') {
             const symbol = numericLocal(node);
-            if (symbol?.kind === 'variable' && symbol.value?.arrayRank === 0 && !symbol.value.readOnly &&
+            if (symbol?.value?.arrayRank === 0 && !symbol.value.readOnly &&
                 hlslStableSignatureType(symbol.detail, macros)) return symbol.detail;
             return;
         }
