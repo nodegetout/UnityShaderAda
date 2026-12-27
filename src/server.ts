@@ -117,7 +117,7 @@ connection.onInitialize(params => {
             referencesProvider: true, renameProvider: {prepareProvider: true}, codeLensProvider: {},
             documentFormattingProvider: true, documentRangeFormattingProvider: true,
             signatureHelpProvider: {triggerCharacters: ['(', ','], retriggerCharacters: [',']},
-            completionProvider: { triggerCharacters: ['"', '/', '\\', '.'] }, hoverProvider: true,
+            completionProvider: { triggerCharacters: ['"', '/', '\\', '.', ':'] }, hoverProvider: true,
             semanticTokensProvider: {legend: semanticLegend, full: true},
             codeActionProvider: {
                 codeActionKinds: [CodeActionKind.QuickFix, CodeActionKind.RefactorInline, extractLocalKind, changeSignatureKind]

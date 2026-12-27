@@ -1,3 +1,4 @@
+import { scanHlslDirectives } from './hlslFunctionBindings';
 import { regions, visibleSegments, Segment } from './shader';
 
 export function shaderEntries(source: string) {
@@ -9,10 +10,8 @@ export function shaderEntries(source: string) {
         if (visible.some(segment => /^[ \t]*#\s*(?:if(?:def|ndef)?|define)\b/m.test(segment.text)))
             continue;
         for (const segment of visible) {
-            for (const pragma of segment.text.matchAll(/^[ \t]*#[ \t]*pragma[ \t]+(?:vertex|fragment)[ \t]+([A-Za-z_]\w*)/gm)) {
-                const name = pragma[1];
-                const offset = segment.offset + pragma.index! + pragma[0].length - name.length;
-                entries.push({name, offset, visible});
+            for (const entry of scanHlslDirectives(segment).entries) {
+                if (entry.stage !== 'kernel') entries.push({name: entry.name, offset: entry.start, visible});
             }
         }
     }

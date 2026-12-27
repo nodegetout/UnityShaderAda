@@ -1,3 +1,4 @@
+import { isShaderEntryCompletion } from './hlslPragmaEntries';
 import { unknownMacro } from './preprocessor';
 import { visibleMacros } from './macroCompletion';
 import { Segment } from './shader';
@@ -19,7 +20,7 @@ export function programCompletion(source: string, segments: Segment[], offset: n
     }));
     if (!active) return {items: [], useLanguageKeywords: true};
     const line = source.slice(source.lastIndexOf('\n', offset - 1) + 1, offset);
-    if (/^[ \t]*#[ \t]*pragma[ \t]+(?:vertex|fragment|surface|hull|domain|geometry)[ \t]+\w*$/.test(line)) {
+    if (isShaderEntryCompletion(source, offset)) {
         const items = visibleSourceSymbols([active, ...shared], offset, true);
         return {items, useLanguageKeywords: false};
     }
