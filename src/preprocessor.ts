@@ -118,6 +118,7 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
     const macroNames = new Set(macros.keys());
     const frames: Frame[] = [];
     const inactive: {start:number; end:number}[] = [];
+    const inactiveDirectives: number[] = [];
     const uncertain: {start:number; end:number}[] = [];
     const parts: string[] = [];
     let macrosAtOffset: Map<string,string> | undefined;
@@ -180,6 +181,9 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
             if (result) macros = new Map(result);
             else complete = false;
         }
+        // An enclosing inactive branch already has its own configuration hint.
+        if (control && kind !== 'endif' && active === false && frames.at(-1)?.parent === true)
+            inactiveDirectives.push(seen.indexOf('#', start));
         if (!control && active !== true) {
             const target = active === false ? inactive : uncertain;
             const last = target.at(-1);
@@ -190,5 +194,6 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
         parts.push(control || ambiguousDirective || active === false ? blank(original) : original);
     }
     if (captureOffset === source.length) macrosAtOffset = new Map(macros);
-    return {text: parts.join(''), inactive, uncertain, macros, macrosAtOffset, macroNames, complete: complete && !frames.length};
+    return {text: parts.join(''), inactive, inactiveDirectives, uncertain, macros, macrosAtOffset, macroNames,
+        complete: complete && !frames.length};
 }

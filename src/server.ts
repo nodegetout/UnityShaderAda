@@ -7,7 +7,8 @@ import {
     Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity, DiagnosticTag,
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification,
     Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, LSPErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat,
-    SemanticTokensBuilder, SemanticTokenTypes, SemanticTokenModifiers, Diagnostic, CodeAction, CodeActionKind, CodeActionTriggerKind
+    SemanticTokensBuilder, SemanticTokenTypes, SemanticTokenModifiers, Diagnostic, CodeAction, CodeActionKind, CodeActionTriggerKind,
+    CodeLens, CodeLensRefreshRequest
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
@@ -43,7 +44,8 @@ import { findPassContexts, shaderPasses, ShaderPassContext } from './passContext
 import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros } from './variantGroups';
 import { countVariantCombinations } from './variantCombinations';
 import { readPassVariantGroups } from './variantPragmaIncludes';
-import { variantRequests, ShaderLocation, VariantState, VariantTargetSelection } from './variantProtocol';
+import { configureInactiveBranchCommand, variantRequests, ShaderLocation, VariantBranchLocation, VariantSelection,
+    VariantState, VariantTargetSelection } from './variantProtocol';
 import { graphicsApis, platformClasses, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
 import { unknownMacro } from './preprocessor';
@@ -88,8 +90,11 @@ const changeSignatureKind = CodeActionKind.RefactorRewrite + '.signature';
 let workspaceRoots: string[] = [];
 let supportsWatchers = false;
 let supportsDiagnosticRefresh = false;
+let supportsCodeLensRefresh = false;
 let diagnosticContextRevision = 0;
 let diagnosticRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+let branchLensRevision = 0;
+let branchLensRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 const semanticKinds = {
     intrinsic: SemanticTokenTypes.function,
     semantic: SemanticTokenTypes.enumMember,
@@ -100,13 +105,14 @@ const semanticLegend = {tokenTypes: Object.values(semanticKinds), tokenModifiers
 connection.onInitialize(params => {
     supportsWatchers = params.capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
     supportsDiagnosticRefresh = params.capabilities.workspace?.diagnostics?.refreshSupport === true;
+    supportsCodeLensRefresh = params.capabilities.workspace?.codeLens?.refreshSupport === true;
     const folders = params.workspaceFolders?.map(folder => folder.uri) ?? (params.rootUri ? [params.rootUri] : []);
     workspaceRoots = folders.filter(uri => uri.startsWith('file:')).map(uri => fileURLToPath(uri));
     return {
         capabilities: {
             textDocumentSync: TextDocumentSyncKind.Incremental,
             definitionProvider: true, documentSymbolProvider: true, workspaceSymbolProvider: true, foldingRangeProvider: true,
-            referencesProvider: true, renameProvider: {prepareProvider: true},
+            referencesProvider: true, renameProvider: {prepareProvider: true}, codeLensProvider: {},
             documentFormattingProvider: true, documentRangeFormattingProvider: true,
             signatureHelpProvider: {triggerCharacters: ['(', ','], retriggerCharacters: [',']},
             completionProvider: { triggerCharacters: ['"', '/', '\\', '.'] }, hoverProvider: true,
@@ -121,6 +127,7 @@ connection.onInitialize(params => {
 
 function diagnosticContextChanged() {
     diagnosticContextRevision++;
+    branchLensContextChanged();
     if (!supportsDiagnosticRefresh || diagnosticRefreshTimer !== undefined) return;
     diagnosticRefreshTimer = setTimeout(() => {
         diagnosticRefreshTimer = undefined;
@@ -129,6 +136,21 @@ function diagnosticContextChanged() {
         });
     }, 40);
 }
+
+function branchLensContextChanged() {
+    branchLensRevision++;
+    if (!supportsCodeLensRefresh || branchLensRefreshTimer !== undefined) return;
+    branchLensRefreshTimer = setTimeout(() => {
+        branchLensRefreshTimer = undefined;
+        void connection.sendRequest(CodeLensRefreshRequest.type).catch(error => {
+            connection.console.warn('Could not refresh shader branch hints: ' + String(error));
+        });
+    }, 40);
+}
+
+documents.onDidChangeContent(({document}) => {
+    if (isShaderLab(document) || document.languageId === 'hlsl') branchLensContextChanged();
+});
 
 async function environment(doc: TextDocument) {
     const directory = path.dirname(fileURLToPath(doc.uri));
@@ -216,6 +238,13 @@ async function currentPass(doc: TextDocument, offset: number) {
     return source === undefined ? undefined : shaderPasses(saved.file, source).find(pass => pass.id === saved.id);
 }
 
+async function requestedPass(doc: TextDocument, request: ShaderLocation) {
+    const pass = await currentPass(doc, doc.offsetAt(request.position));
+    if (request.version !== undefined && doc.version !== request.version) return;
+    if (request.passId !== undefined && pass?.id !== request.passId) return;
+    return pass;
+}
+
 function isPreviewEnabled(doc: TextDocument, pass: ShaderPassContext) {
     const preferences = variantSelections.get(pass.id);
     return preferences !== null && (preferences !== undefined || !isShaderLab(doc));
@@ -268,6 +297,40 @@ async function previewInPass(doc: TextDocument, offset: number, token: Cancellat
         resolve, () => token.isCancellationRequested, environment, prelude);
     return {analysis, keywords: groups.flatMap(group => group.keywords)};
 }
+
+function inactiveBranchPositions(doc: TextDocument, pass: ShaderPassContext, analysis: Awaited<ReturnType<typeof analyzeVariant>>) {
+    if (!analysis.complete || !analysis.active) return [];
+    const program = isShaderLab(doc) ? pass.segments[0] : undefined;
+    return analysis.active.inactiveDirectives.filter(offset =>
+        !program || (offset >= program.offset && offset < program.offset + program.text.length))
+        .map(offset => doc.positionAt(offset));
+}
+
+connection.onCodeLens(async ({textDocument}, token): Promise<CodeLens[]> => {
+    const doc = documents.get(textDocument.uri);
+    if (!doc || !doc.uri.startsWith('file:') || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return [];
+    const version = doc.version;
+    const revision = branchLensRevision;
+    const passes = isShaderLab(doc) ? shaderPasses(fileURLToPath(doc.uri), doc.getText()) : [await currentPass(doc, 0)];
+    const lenses: CodeLens[] = [];
+    for (const pass of passes) {
+        if (token.isCancellationRequested || doc.version !== version || branchLensRevision !== revision) return [];
+        if (!pass || !isPreviewEnabled(doc, pass)) continue;
+        const offset = pass.file === fileURLToPath(doc.uri) ? pass.offset : 0;
+        const analyzed = await previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token));
+        if (!analyzed) continue;
+        for (const branch of inactiveBranchPositions(doc, pass, analyzed.analysis)) {
+            const target: VariantBranchLocation = {
+                uri: doc.uri, version, passId: pass.id, position: doc.positionAt(offset), branch
+            };
+            lenses.push({range: Range.create(branch, branch), command: {
+                title: 'Inactive in this variant · Configure variant', command: configureInactiveBranchCommand,
+                arguments: [target]
+            }});
+        }
+    }
+    return token.isCancellationRequested || doc.version !== version || branchLensRevision !== revision ? [] : lenses;
+});
 
 connection.onRequest(variantRequests.passes, async ({uri, shaders}: {uri: string; shaders: string[]}, token) => {
     const doc = documents.get(uri);
@@ -325,7 +388,9 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
     const empty = {groups: [], selections: {}, analyzing: false, reachable: true, inactive: []};
     if (!doc) return empty;
     const offset = doc.offsetAt(request.position);
-    const pass = await currentPass(doc, offset);
+    const version = doc.version;
+    const revision = branchLensRevision;
+    const pass = await requestedPass(doc, request);
     if (!pass) return empty;
     const catalog = await variantCatalog(doc, pass, token);
     const remembered = variantSelections.get(pass.id) ?? {};
@@ -335,6 +400,8 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
         if (group.keywords.includes(choice) || (group.allowsNone && choice === '')) selections[group.id] = choice;
     }
     const analyzed = isPreviewEnabled(doc, pass) ? await previewInPass(doc, offset, token, pass, catalog) : undefined;
+    if (request.version !== undefined && (doc.version !== version || branchLensRevision !== revision || token.isCancellationRequested))
+        return empty;
     return {
         pass: describePass(pass), groups: catalog.groups, origins: catalog.origins, incomplete: catalog.incomplete,
         combinations: catalog.groups.length || catalog.incomplete ? countVariantCombinations(catalog.groups, !catalog.incomplete) : undefined,
@@ -343,15 +410,14 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
         reachable: analyzed === undefined || analyzed.analysis.active !== undefined,
         inactive: (analyzed?.analysis.active?.inactive ?? []).map(range =>
             Range.create(doc.positionAt(range.start), doc.positionAt(range.end))),
+        inactiveBranches: request.passId && analyzed ? inactiveBranchPositions(doc, pass, analyzed.analysis) : undefined,
     };
 });
 
-connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocation & {
-    mode?: 'static' | 'default'; groupId?: string; keyword?: string;
-}, token) => {
+connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocation & VariantSelection, token) => {
     const doc = documents.get(request.uri);
     if (!doc) return false;
-    const pass = await currentPass(doc, doc.offsetAt(request.position));
+    const pass = await requestedPass(doc, request);
     if (!pass) return false;
     if (request.mode) {
         if (request.mode === 'static') variantTargets.delete(pass.id);
@@ -360,7 +426,7 @@ connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocati
         return true;
     }
     const catalog = await variantCatalog(doc, pass, token);
-    if (token.isCancellationRequested) return false;
+    if (token.isCancellationRequested || (request.passId && !await requestedPass(doc, request))) return false;
     const group = catalog.groups.find(group => group.id === request.groupId);
     const keyword = request.keyword;
     if (!group || keyword === undefined || (!group.keywords.includes(keyword) && !(group.allowsNone && keyword === '')))
@@ -373,7 +439,7 @@ connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocati
 connection.onRequest(variantRequests.selectTarget, async (request: ShaderLocation & VariantTargetSelection) => {
     const doc = documents.get(request.uri);
     if (!doc) return false;
-    const pass = await currentPass(doc, doc.offsetAt(request.position));
+    const pass = await requestedPass(doc, request);
     if (!pass) return false;
     const {graphicsApi, stage, platformClass} = request;
     if ((graphicsApi != null && !graphicsApis.includes(graphicsApi)) ||
@@ -401,10 +467,10 @@ connection.onRequest(variantRequests.selectMaterial, async (request: ShaderLocat
     const doc = documents.get(request.uri);
     if (!doc || !Array.isArray(request.keywords) ||
         !request.keywords.every(keyword => typeof keyword === 'string')) return;
-    const pass = await currentPass(doc, doc.offsetAt(request.position));
-    if (!pass || pass.id !== request.passId) return;
+    const pass = await requestedPass(doc, request);
+    if (!pass) return;
     const {groups, incomplete} = await variantCatalog(doc, pass, token);
-    if (incomplete || token.isCancellationRequested) return;
+    if (incomplete || token.isCancellationRequested || !await requestedPass(doc, request)) return;
     if (!groups.length) return;
     const enabled = new Set(request.keywords);
     const stripped = new Set<string>();
@@ -433,11 +499,16 @@ async function shaderDeclarationLocation(declaration: LocatedShader) {
     return file && at(file, declaration.start, declaration.end - declaration.start);
 }
 
-connection.onDidChangeWatchedFiles(invalidateShaderCatalog);
+connection.onDidChangeWatchedFiles(event => {
+    if (event.changes.some(change => /\.shader$|\/Packages\/(?:manifest|packages-lock)\.json$/i.test(change.uri)))
+        invalidateShaderCatalog();
+    branchLensContextChanged();
+});
 connection.onInitialized(async () => {
     if (supportsWatchers) {
         await connection.client.register(DidChangeWatchedFilesNotification.type, {
-            watchers: [{globPattern: '**/*.shader'}, {globPattern: '**/Packages/{manifest,packages-lock}.json'}]
+            watchers: [{globPattern: '**/*.{shader,compute,raytrace,hlsl,hlsli,hlslinc,cginc}'},
+                {globPattern: '**/Packages/{manifest,packages-lock}.json'}]
         });
     }
 });

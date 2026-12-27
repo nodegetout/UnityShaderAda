@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
-import { PassOption, ShaderLocation, VariantState, VariantTargetSelection, variantRequests } from './variantProtocol';
+import { configureInactiveBranchCommand, PassOption, ShaderLocation, VariantBranchLocation, VariantSelection,
+    VariantState, VariantTargetSelection, variantRequests } from './variantProtocol';
 import { graphicsApis, platformClasses, shaderStages } from './variantEnvironment';
 import type { VariantCombinationCount } from './variantCombinations';
 import { selectUnityMaterialCommand, selectUnityMaterialVariant } from './unityMaterialVariant';
@@ -27,8 +28,8 @@ function location(editor: vscode.TextEditor): ShaderLocation {
     return {uri: editor.document.uri.toString(), position: editor.selection.active};
 }
 
-function isComputeEditor(editor: vscode.TextEditor) {
-    return editor.document.languageId === 'hlsl' && /\.compute$/i.test(editor.document.uri.path);
+function isComputeDocument(document: vscode.TextDocument) {
+    return document.languageId === 'hlsl' && /\.compute$/i.test(document.uri.path);
 }
 
 function describeCombinations(count: VariantCombinationCount) {
@@ -70,7 +71,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             if (request !== current || vscode.window.activeTextEditor !== editor || current.token.isCancellationRequested) return;
             editor.setDecorations(shade, state.inactive.map(range => new vscode.Range(
                 range.start.line, range.start.character, range.end.line, range.end.character)));
-            if (isComputeEditor(editor)) {
+            if (isComputeDocument(editor.document)) {
                 passStatus.command = selectComputeKernelCommand;
                 passStatus.text = '$(symbol-method) Kernel: ' + (state.pass?.kernelName ?? 'All');
                 passStatus.tooltip = 'Choose the Compute Kernel used for macro and variant analysis';
@@ -116,6 +117,17 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
         timer = setTimeout(() => void refresh(), 120);
     }
 
+    function commandTarget(source?: ShaderLocation) {
+        if (source) {
+            const document = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === source.uri);
+            if (document && (source.version === undefined || document.version === source.version))
+                return {document, target: source};
+            return;
+        }
+        const editor = shaderEditor(vscode.window.activeTextEditor);
+        return editor && {document: editor.document, target: location(editor)};
+    }
+
     context.subscriptions.push(shade, passStatus, variantStatus,
         vscode.window.onDidChangeActiveTextEditor(schedule),
         vscode.window.onDidChangeTextEditorSelection(event => {
@@ -155,7 +167,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
         }),
         vscode.commands.registerCommand(selectComputeKernelCommand, async (selection?: {name?: string}) => {
             const editor = shaderEditor(vscode.window.activeTextEditor);
-            if (!editor || !isComputeEditor(editor)) return false;
+            if (!editor || !isComputeDocument(editor.document)) return false;
             const uri = editor.document.uri.toString();
             if (!selection) {
                 const names = await client.sendRequest<string[]>(variantRequests.computeKernels, {uri});
@@ -169,18 +181,27 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             schedule();
             return selected;
         }),
-        vscode.commands.registerCommand(selectVariantCommand, async (selection?: {
-            mode?: 'static' | 'default'; groupId?: string; keyword?: string;
-        }) => {
-            const editor = shaderEditor(vscode.window.activeTextEditor);
-            if (!editor) return;
-            const target = location(editor);
-            if (selection) {
-                const selected = await client.sendRequest<boolean>(variantRequests.selectVariant, {...target, ...selection});
+        vscode.commands.registerCommand(configureInactiveBranchCommand, (source: VariantBranchLocation, selection?: VariantSelection) => {
+            if (!source?.branch || !source.passId || !Number.isInteger(source.version)) return false;
+            return vscode.commands.executeCommand(selectVariantCommand, selection, source);
+        }),
+        vscode.commands.registerCommand(selectVariantCommand, async (selection?: VariantSelection, source?: VariantBranchLocation) => {
+            const context = commandTarget(source);
+            if (!context) return false;
+            const {document, target} = context;
+            const apply = async (choice: VariantSelection) => {
+                const selected = await client.sendRequest<boolean>(variantRequests.selectVariant, {...target, ...choice});
                 schedule();
                 return selected;
-            }
+            };
+            if (selection && !source) return apply(selection);
             const state = await client.sendRequest<VariantState>(variantRequests.state, target);
+            if (source && !state.inactiveBranches?.some(branch =>
+                branch.line === source.branch.line && branch.character === source.branch.character)) {
+                if (!selection) void vscode.window.showInformationMessage('This branch is no longer inactive in its saved variant context.');
+                return false;
+            }
+            if (selection) return apply(selection);
             if (!state.pass) {
                 void vscode.window.showInformationMessage('Place the cursor in a shader program or choose a Pass context for this include.');
                 return;
@@ -189,7 +210,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 {label: 'Static source', description: 'Show all branches', mode: 'static'},
                 {label: 'Default variant', description: 'Reset keyword choices', mode: 'default'},
                 {label: 'Select graphics API, platform or shader stage…', command: selectTargetCommand},
-                ...(isComputeEditor(editor) ? [] : [{label: 'Use selected Unity material…', command: selectUnityMaterialCommand}]),
+                ...(isComputeDocument(document) ? [] : [{label: 'Use selected Unity material…', command: selectUnityMaterialCommand}]),
                 ...(state.combinations ? [{label: 'Show declared combinations', description: describeCombinations(state.combinations),
                     command: showCombinationsCommand}] : []),
                 ...state.groups.map(group => {
@@ -208,12 +229,8 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             ];
             const choice = await vscode.window.showQuickPick(choices, {placeHolder: state.pass.label});
             if (!choice) return;
-            if (choice.command) return vscode.commands.executeCommand(choice.command);
-            if (choice.mode) {
-                await client.sendRequest(variantRequests.selectVariant, {...target, mode: choice.mode});
-                schedule();
-                return;
-            }
+            if (choice.command) return vscode.commands.executeCommand(choice.command, undefined, target);
+            if (choice.mode) return apply({mode: choice.mode});
             const group = state.groups.find(group => group.id === choice.groupId);
             if (!group) return;
             if (group.stripped) {
@@ -224,12 +241,11 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             if (group.allowsNone) options.unshift({label: '(none)', keyword: ''});
             const keyword = await vscode.window.showQuickPick(options, {placeHolder: 'Select one keyword for this group'});
             if (!keyword) return;
-            await client.sendRequest(variantRequests.selectVariant, {...target, groupId: group.id, keyword: keyword.keyword});
-            schedule();
+            return apply({groupId: group.id, keyword: keyword.keyword});
         }),
-        vscode.commands.registerCommand(showCombinationsCommand, async () => {
-            const editor = shaderEditor(vscode.window.activeTextEditor);
-            const state = editor && await client.sendRequest<VariantState>(variantRequests.state, location(editor));
+        vscode.commands.registerCommand(showCombinationsCommand, async (_selection?: undefined, source?: ShaderLocation) => {
+            const context = commandTarget(source);
+            const state = context && await client.sendRequest<VariantState>(variantRequests.state, context.target);
             if (!state?.combinations) {
                 void vscode.window.showInformationMessage('Choose a shader Pass with declared variant groups.');
                 return;
@@ -237,10 +253,10 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             void vscode.window.showInformationMessage(describeCombinations(state.combinations));
             return state.combinations;
         }),
-        vscode.commands.registerCommand(selectTargetCommand, async (selection?: VariantTargetSelection) => {
-            const editor = shaderEditor(vscode.window.activeTextEditor);
-            if (!editor) return;
-            const target = location(editor);
+        vscode.commands.registerCommand(selectTargetCommand, async (selection?: VariantTargetSelection, source?: ShaderLocation) => {
+            const context = commandTarget(source);
+            if (!context) return;
+            const {document, target} = context;
             if (!selection) {
                 const state = await client.sendRequest<VariantState>(variantRequests.state, target);
                 if (!state.pass) {
@@ -262,7 +278,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                     })),
                     {label: 'Shader stage', kind: vscode.QuickPickItemKind.Separator},
                     {label: 'Automatic', selection: {stage: null}, description: !state.target?.stage ? 'Current' : undefined},
-                    ...shaderStages.filter(stage => isComputeEditor(editor) === (stage === 'compute')).map(stage => ({
+                    ...shaderStages.filter(stage => isComputeDocument(document) === (stage === 'compute')).map(stage => ({
                         label: stageLabels[stage], selection: {stage},
                         description: state.target?.stage === stage ? 'Current' : undefined
                     })),
@@ -274,10 +290,10 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             schedule();
             return applied;
         }),
-        vscode.commands.registerCommand(selectUnityMaterialCommand, async (selection?: {assetPath?: string}) => {
-            const editor = shaderEditor(vscode.window.activeTextEditor);
-            if (!editor) return;
-            const selected = await selectUnityMaterialVariant(editor, client, selection?.assetPath);
+        vscode.commands.registerCommand(selectUnityMaterialCommand, async (selection?: {assetPath?: string}, source?: ShaderLocation) => {
+            const context = commandTarget(source);
+            if (!context) return;
+            const selected = await selectUnityMaterialVariant(context.document, context.target, client, selection?.assetPath);
             if (selected) schedule();
             return selected;
         })

@@ -2,13 +2,13 @@ import * as vscode from 'vscode';
 import type {LanguageClient} from 'vscode-languageclient/node';
 import {requestUnityLive} from './unityLiveClient';
 import {liveShader, savedHash} from './unityLiveEditor';
-import {variantRequests, VariantState} from './variantProtocol';
+import {variantRequests, ShaderLocation, VariantState} from './variantProtocol';
 
 export const selectUnityMaterialCommand = 'unityShaderAda.selectUnityMaterialVariant';
 
-export async function selectUnityMaterialVariant(editor: vscode.TextEditor, client: LanguageClient, materialPath?: string) {
-    const start = {uri: editor.document.uri.toString(), position: editor.selection.active};
-    const documentVersion = editor.document.version;
+export async function selectUnityMaterialVariant(document: vscode.TextDocument, start: ShaderLocation,
+    client: LanguageClient, materialPath?: string) {
+    const documentVersion = document.version;
     const controller = new AbortController();
     try {
         const state = await client.sendRequest<VariantState>(variantRequests.state, start);
@@ -42,7 +42,7 @@ export async function selectUnityMaterialVariant(editor: vscode.TextEditor, clie
         const choice = materialPath !== undefined ? choices.find(item => item.material.assetPath === materialPath) :
             choices.length === 1 ? choices[0] : await vscode.window.showQuickPick(choices, {placeHolder: 'Select a Unity material'});
         if (!choice) return;
-        if (editor.document.version !== documentVersion || doc.version !== version || doc.isDirty || await savedHash(uri.fsPath) !== sha)
+        if (document.version !== documentVersion || doc.version !== version || doc.isDirty || await savedHash(uri.fsPath) !== sha)
             throw new Error('The shader source changed while reading the Unity material.');
 
         const applied = await client.sendRequest<{unresolved: string[]} | null>(variantRequests.selectMaterial, {
