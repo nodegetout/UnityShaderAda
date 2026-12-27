@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.84.0 HLSL 重载签名提示
+
+VS Code 依据可确定的实参类型和默认参数选中对应的源码重载。调用未写完时可利用已输入的参数，调用完整时会检查后续参数。宏别名、未选的图形 API 或不明确的实参使类型无法确定时，签名帮助保留原有候选和参数文档。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-overload-signature/README.md)
+
 ### 0.83.0 HLSL 表达式类型诊断
 
 在可确定局部类型的表达式中，编辑器会报告向量隐式扩宽、行列大小交错的矩阵加法，以及 `if`、`while` 中的非标量条件。诊断定位到赋值右侧、加号或条件表达式，并随 Live Testing 的活动分支更新。标量广播、向量截断和已验证的逐分量三元表达式保持可用。

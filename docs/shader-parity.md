@@ -776,3 +776,14 @@ C# 常量标识符、插值表达式和完整符号绑定仍待验收。
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 对 20 份独立 Shader 得出一致结果，13 份成功渲染绿色像素，7 份给出对应编译错误。Unity 2019.4.41f2 在当前 Mac 启动时报告 CPU 架构错误，尚无该版编译证据。 |
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-expression-types/README.md)
+
+## 0.84.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 源码重载签名 | 隔离 VS Code 验证跨 include 的 `float2`、`float`、`uint` 同参数数量重载，包含 Shader 与 Compute 中的实参选择、省略默认尾参、输入到逗号处的未完成调用和参数文档。自动图形 API 下若 Unity 的旧 GLES 宏可能改变 `uint` 类型，则保留候选，选择 Metal 后按精确类型提示。 |
+| Unity 实机 | 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 复编译同源夹具，并验证精确重载与省略或显式传入默认位置实参的 GPU 读回。两个 Shader Pass 依次读回 `RGBA(17,29,43,51)` 和 `RGBA(125,225,150,255)`，Compute 对应值为 `17,29,43,51,125,225,150`。 |
+
+限定函数重载、隐式转换排序和编译器级的重载歧义诊断仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-overload-signature/README.md)
