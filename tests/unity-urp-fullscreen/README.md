@@ -17,3 +17,5 @@ A successful run logs the graphics backend, all six sampled RGBA pixels, and `UN
 The shader exported by VS Code rendered successfully on macOS Metal with Unity 6000.7.1f1 and Unity 7000.0.0b2, both using bundled URP 17.7.0. At full strength the left and right RGB values were approximately 0.322 and 0.373 respectively, with the original alphas of 0.749 and 0.349. The staged shader matched the export byte for byte.
 
 Unity 2022.3.62f3 ships URP 14.0.12 in the tested installation. Its Intel Package Manager executable could not start on the Apple Silicon test machine, so this run did not reach shader import or pixel verification.
+
+A follow-up Unity 2022 batch probe with `-noUpm` reached Editor code, but `PackageInfo.FindForAssetPath` found neither the URP `ShaderLibrary/Core.hlsl` nor the SRP Core `Runtime/Utilities/Blit.hlsl`. That mode did not make the bundled packages available to the temporary project.
