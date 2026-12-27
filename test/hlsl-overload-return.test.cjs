@@ -70,6 +70,74 @@ test('resolves qualified exact, uniquely converted, and writable output calls to
     assert.equal(result.invalid.size, 0);
 });
 
+test('ranks arithmetic, ternary, vector, array, and nominal struct index arguments', async () => {
+    const result = await analyze([
+        '#ifndef CALLS_INCLUDED',
+        '#define CALLS_INCLUDED',
+        'struct ScalarPayload { float scalarTone; };',
+        'struct VectorPayload { float2 vectorTone; };',
+        'namespace Data {',
+        'typedef float2 Channels;',
+        'struct Sample { Channels lanes; };',
+        '}',
+        'struct Sample { float lanes; };',
+        'namespace Scope {',
+        'ScalarPayload Build(float value) { ScalarPayload payload; return payload; }',
+        'VectorPayload Build(float2 value) { VectorPayload payload; return payload; }',
+        '}',
+        '#endif',
+    ], [
+        'float Read() {',
+        '    float2 v = float2(3, 4);',
+        '    float2 values[2];',
+        '    Data::Sample samples[2];',
+        '    return Scope::Build(v).vectorTone.y + Scope::Build(v + float3(1, 2, 3)).vectorTone.y',
+        '        + Scope::Build(false ? v : 7.0).vectorTone.y + Scope::Build(v[1]).scalarTone',
+        '        + Scope::Build(values[1]).vectorTone.y + Scope::Build(samples[1].lanes).vectorTone.y;',
+        '}',
+    ]);
+    for (const [argument, type] of [
+        ['v', 'float2'], ['v + float3(1, 2, 3)', 'float2'], ['false ? v : 7.0', 'float2'],
+        ['v[1]', 'float'], ['values[1]', 'float2'], ['samples[1].lanes', 'float2'],
+    ]) {
+        const call = `Scope::Build(${argument})`;
+        const selected = result.returns.get(result.offset(call));
+        assert.equal(selected?.source.file, result.header, call);
+        assert.equal(selected.token.parameters[0].type, type, call);
+        assert.equal(selected.token.returnType, type === 'float' ? 'ScalarPayload' : 'VectorPayload', call);
+    }
+    assert.deepEqual(result.issues, []);
+    assert.equal(result.invalid.size, 0);
+});
+
+test('does not bind overloads from uncertain fields, invalid indexes, or macros hidden inside compound arguments', async () => {
+    const result = await analyze([
+        'struct Sample {',
+        '#if SHAPE',
+        'float2 lanes;',
+        '#else',
+        'float lanes;',
+        '#endif',
+        '};',
+        'namespace Scope {',
+        'float Build(float value) { return value; }',
+        'float2 Build(float2 value) { return value; }',
+        '}',
+    ], [
+        '#define SHIFT 1',
+        'float Read() {',
+        '    Sample samples[2];',
+        '    float2 v = float2(3, 4);',
+        '    Scope::Build(samples[1].lanes);',
+        '    Scope::Build(v[2]);',
+        '    Scope::Build(v + SHIFT);',
+        '    return v.x;',
+        '}',
+    ]);
+    assert.equal(result.returns.size, 0);
+    assert.deepEqual(result.issues, []);
+});
+
 test('highlights the whole qualified call for wrong arity and the unique bad argument for a type mismatch', async () => {
     const result = await analyze([
         'namespace Scope { namespace Inner {',

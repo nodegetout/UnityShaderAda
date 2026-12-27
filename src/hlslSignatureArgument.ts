@@ -1,4 +1,5 @@
 import {hlslExpressionTokens, parseHlslExpression, type HlslExpression} from './hlslExpression';
+import {hlslExpressionValue} from './hlslExpressionValue';
 import {hlslNumericExpressionEvaluator} from './hlslNumericExpression';
 import {hlslNumericShape, hlslSwizzle, type HlslNumericShape} from './hlslNumericTypes';
 import {withoutComments, type Segment} from './shader';
@@ -39,6 +40,7 @@ interface TypeContext {
     file: string;
     namespace: string;
     lookup: HlslTypeLookup;
+    member: (type: string, name: string) => string | undefined;
     uncertain: (start: number, end: number) => boolean;
 }
 
@@ -71,14 +73,14 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         return parseHlslExpression(tokens, 0, tokens.length, context ? resolveType : undefined);
     }
 
-    function numericLocal(node: HlslExpression, position = node.start) {
-        const binding = probe(node.text, position);
+    function numericLocal(name: string, position: number) {
+        const binding = probe(name, position);
         if (!binding.declaration || !binding.function) return;
         const {start, end} = binding.function;
         if (!volatileFunctions.has(start))
             volatileFunctions.set(start, /\bvolatile\b/.test(clean.slice(start - offset, end - offset)));
         if (volatileFunctions.get(start)) return;
-        const symbol = lookup(node.text, position);
+        const symbol = lookup(name, position);
         if (!symbol?.value || symbol.value.ambiguous || symbol.value.arrayRank < 0 ||
             (symbol.detail.match(/\w+/g) ?? []).some(name => macros.has(name))) return;
         if (!context) return hlslNumericShape(symbol.detail) ? symbol : undefined;
@@ -89,7 +91,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
     }
 
     function pure(node: HlslExpression, locals: boolean): boolean {
-        if (node.kind === 'name') return locals && Boolean(numericLocal(node));
+        if (node.kind === 'name') return locals && Boolean(numericLocal(node.text, node.start));
         if (node.kind === 'call') return false;
         // Numeric members and indices can only read a value that was already
         // available in this invocation. Resource loads and calls are excluded.
@@ -100,7 +102,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         if (node.kind === 'group') return exact(node.children[0]);
         if (node.kind === 'cast' || node.kind === 'constructor') return node.text;
         if (node.kind === 'name') {
-            const symbol = numericLocal(node);
+            const symbol = numericLocal(node.text, node.start);
             if (symbol?.value && (context || symbol.value.arrayRank === 0)) return symbol.detail;
             return;
         }
@@ -113,7 +115,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
     function writable(node: HlslExpression): string | undefined {
         if (node.kind === 'group') return writable(node.children[0]);
         if (node.kind === 'name') {
-            const symbol = numericLocal(node);
+            const symbol = numericLocal(node.text, node.start);
             if (symbol?.value && (context || symbol.value.arrayRank === 0) && !symbol.value.readOnly &&
                 stable(symbol.detail)) return symbol.detail;
             return;
@@ -138,7 +140,30 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         if (/^(?:(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|\d+[eE][+-]?\d+)$/.test(node.text)) return 'float';
     }
 
+    function overloadType(argument: Argument, storage: string | undefined) {
+        const node = expression(argument);
+        if (!node) return;
+        const simple = exact(node) ?? storage ?? suggest(node);
+        if (simple && stable(simple)) return simple;
+        if (!context || context.uncertain(argument.start, argument.end)) return;
+        const evaluate = hlslExpressionValue({
+            value(name, position) {
+                const type = numericLocal(name, position)?.detail;
+                return type ? {type} : undefined;
+            },
+            call: () => undefined,
+            member(receiver, name) {
+                const type = context.member(receiver.type, name);
+                return type ? {type} : undefined;
+            },
+            literal: suggest
+        });
+        const type = evaluate(node)?.type;
+        if (type && stable(type)) return type;
+    }
+
     return {
+        overloadType,
         pure(argument: Argument) {
             const node = expression(argument);
             return Boolean(node && pure(node, true));
@@ -182,7 +207,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
             if (!node) return;
             const evaluate = hlslNumericExpressionEvaluator(reference => {
                 if (!allowLocalReads) return;
-                const symbol = numericLocal(reference, position);
+                const symbol = numericLocal(reference.text, position);
                 return symbol?.value && {type: symbol.detail, rank: symbol.value.arrayRank};
             }, new Set(), canCast);
             const produced = evaluate(node);

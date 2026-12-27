@@ -15,6 +15,7 @@ interface Environment {
     value: (name: string, offset: number) => HlslMemberType | undefined;
     call: (name: string, offset: number) => HlslMemberType | null | undefined;
     member: (type: HlslMemberType, name: string) => HlslMemberType | undefined;
+    literal?: (node: HlslExpression) => string | undefined;
     structure?: (type: HlslMemberType) => {type: string; complete: boolean} | undefined;
     report?: (issue: HlslExpressionIssue) => void;
 }
@@ -94,7 +95,7 @@ export function hlslExpressionValue(environment: Environment) {
     function infer(node: HlslExpression): HlslMemberType | undefined {
         if (node.kind === 'name') return environment.value(node.text, node.start);
         if (node.kind === 'literal') {
-            const type = literalType(node.text);
+            const type = environment.literal ? environment.literal(node) : literalType(node.text);
             return type ? {type} : undefined;
         }
         if (node.kind === 'call') {

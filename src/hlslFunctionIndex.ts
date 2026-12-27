@@ -4,6 +4,7 @@ import {scanHlslDirectives, scanHlslFunctionBindings, hlslCallArityMatches, hlsl
     HlslEntryReference, HlslInclude} from './hlslFunctionBindings';
 import {hlslPragmaMacroNames} from './hlslRefactorMacros';
 import {hlslSignatureArguments, hlslStableSignatureType} from './hlslSignatureArgument';
+import {hlslStructs, type HlslStructField} from './hlslMembers';
 import {hlslNamespaceAt, hlslNamespaceCompletion, hlslNamespacePaths, hlslNamespaceScopes, joinHlslNamespace} from './hlslNamespaces';
 import {canHlslWriteBack, rankHlslOverloads} from './hlslOverloadResolution';
 import {HlslTypeBindings, hlslStructIdentity} from './hlslTypeBindings';
@@ -29,6 +30,7 @@ interface TypeEvent {
     end: number;
     namespace: string;
     nominal?: string;
+    fields?: readonly HlslStructField[];
     target?: string;
     conditional: boolean;
 }
@@ -288,13 +290,18 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
         }
         const namespaces = hlslNamespaceScopes(segment);
         const conditionalRanges = resolveTypes ? scanHlslDirectives(segment).ranges : [];
-        const types = resolveTypes && /\b(?:struct|typedef)\b/.test(segment.text) ? namespaces.flatMap(scope =>
-            hlslGlobalDeclarations(scope.segment).flatMap(({name, typeDeclaration}) => {
+        const types = resolveTypes && /\b(?:struct|typedef)\b/.test(segment.text) ? namespaces.flatMap(scope => {
+            const structs = hlslStructs(scope.segment);
+            return hlslGlobalDeclarations(scope.segment).flatMap(({name, typeDeclaration}) => {
                 if (!typeDeclaration || hlslNamespaceAt(namespaces, typeDeclaration.start) !== scope) return [];
                 const {start, end, kind, target} = typeDeclaration;
+                const structure = kind === 'struct' && structs.find(struct => struct.type === name &&
+                    struct.start <= start && start < struct.end);
                 return [{name, start, end, namespace: scope.path, target, conditional: false,
-                    nominal: kind === 'struct' ? hlslStructIdentity(source.file, scope.path, start) : undefined}];
-            })) : [];
+                    nominal: kind === 'struct' ? hlslStructIdentity(source.file, scope.path, start) : undefined,
+                    fields: structure && !structure.unparsedMembers ? structure.fields : undefined}];
+            });
+        }) : [];
         const unit = {
             occurrences: items.filter(supported),
             includes: parsed.includes,
@@ -368,6 +375,7 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
                     const type = item.type;
                     const namespace = joinHlslNamespace(inherited, type.namespace);
                     ordered.push({type: {...type, namespace, conditional: uncertainTypeRange(type.start, type.end),
+                        fields: type.fields?.filter(field => !uncertainTypeRange(field.start, field.end)),
                         nominal: type.nominal ? hlslStructIdentity(source.file, namespace, type.start) : undefined}});
                 } else if ('child' in item) {
                     const namespace = hlslNamespaceAt(parsed.namespaces, item.start).path;
@@ -434,6 +442,7 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
         }
         const namespaces = new Set<string>();
         const typeBindings = new HlslTypeBindings(macros);
+        const members = new Map<string, Map<string, string | undefined>>();
         const canonical = resolveTypes ? new Map<FunctionDeclaration, (string | undefined)[]>() : undefined;
         const idOf = (declaration: FunctionDeclaration) => signature(declaration, canonical?.get(declaration));
         // The complete family is needed when checking earlier calls against definitions that follow a prototype.
@@ -444,7 +453,16 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
         const readers = new Map<Segment, Map<string, ReturnType<typeof hlslSignatureArguments>>>();
         for (const item of ordered) {
             if ('type' in item) {
+                const {nominal, fields, namespace, conditional} = item.type;
                 typeBindings.declare(item.type);
+                if (nominal && fields && !conditional) {
+                    const types = new Map<string, string | undefined>();
+                    for (const field of fields) {
+                        types.set(field.name, !types.has(field.name) && !macros.has(field.name) ?
+                            typeBindings.resolve(namespace, field.type) : undefined);
+                    }
+                    members.set(nominal, types);
+                }
             } else if (canonical && 'kind' in item) {
                 const lexical = overloadNamespace(item);
                 if (item.kind === 'declaration') {
@@ -455,14 +473,14 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
                     if (!readArguments) {
                         readArguments = hlslSignatureArguments(item.segment, macros, {file: item.source.file,
                             namespace: lexical, lookup: name => typeBindings.lookup(lexical, name),
+                            member: (type, name) => members.get(type)?.get(name),
                             uncertain: item.uncertainTypeRange ?? (() => false)});
                         scopes.set(lexical, readArguments);
                         readers.set(item.segment, scopes);
                     }
                     const hasOutput = outputs.has(item.token.name);
                     const writable = hasOutput ? item.token.arguments.map(readArguments.writableType) : undefined;
-                    const exact = item.token.arguments.map((argument, index) =>
-                        readArguments.exact(argument) ?? writable?.[index] ?? readArguments.suggestedParameter(argument)?.type);
+                    const exact = item.token.arguments.map((argument, index) => readArguments.overloadType(argument, writable?.[index]));
                     typedCalls.set(item, {exact, writable, temporary: hasOutput ? item.token.arguments.map(readArguments.vectorTemporary) : undefined,
                         macroArgument: item.token.arguments.some(readArguments.macroArgument)});
                 }
