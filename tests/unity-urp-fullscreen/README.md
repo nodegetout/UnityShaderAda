@@ -1,6 +1,6 @@
 # URP fullscreen shader GPU smoke test
 
-Export the **URP Fullscreen Shader** template from UnityShaderAda and pass the exported shader to this runner. The runner copies the file into a disposable Unity project and prints the project and Editor log paths. On failure it keeps the project and log for inspection. It needs a graphics device and forces Metal on macOS.
+Export the **URP Full Screen Pass Shader** template from UnityShaderAda and pass the exported shader to this runner. The runner copies the file into a disposable Unity project and prints the project and Editor log paths. On failure it keeps the project and log for inspection. It needs a graphics device and forces Metal on macOS.
 
 ```sh
 bash tests/unity-urp-fullscreen/run.sh /path/to/Unity 6000.7.1f1 /path/to/UrpFullscreen.shader

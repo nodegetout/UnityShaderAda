@@ -24,6 +24,13 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.56.0 图像效果和 URP 全屏 Shader 模板
+
+通过 **UnityShaderAda: New Shader** 生成 **Built-in Image Effect Shader** 或 **URP Full Screen Pass Shader**。两种模板都默认复制原色。调高材质的 **Grayscale Strength** 可逐步转为灰度，Alpha 保留原值。
+
+- Built-in 模板由 `Graphics.Blit` 提供 `_MainTex`。 [Unity Graphics.Blit](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Graphics.Blit.html)
+- URP 14 起可将模板材质指定给 Full Screen Pass Renderer Feature。配置屏幕颜色输入后，Shader 从 `_BlitTexture` 取样。支持 **Fetch Color Buffer** 的版本可用该选项读取当前相机颜色。 [Unity URP Full Screen Pass](https://docs.unity3d.com/6000.0/Documentation/Manual/urp/renderer-features/renderer-feature-full-screen-pass.html)
+
 ### 0.55.0 迁移 HLSL 返回类型
 
 在返回类型或函数名处使用 **Refactor → Change return type of ‘…’ to ‘…’**。扩展同步原型、定义和各条返回语句，在已有调用处显式转换回原类型，保留下游重载和成员访问的输入类型。支持可验证的同形 `int`、`uint` 和 `float` 类型。实际取值和精度遵循 HLSL 的数值转换规则。
