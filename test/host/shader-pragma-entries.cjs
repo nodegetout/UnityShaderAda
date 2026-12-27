@@ -88,8 +88,13 @@ exports.run = async () => {
     await expectDefinition(surface, pragmaToken(surface, validSurface, 'Paint'), surface, 'Paint');
     await expectDefinition(surface, vertex, modifiers, 'Adjust');
     await expectDefinition(surface, color, modifiers, 'Tint');
-    await expectCompletion(surface, vertex, ['AdjustLocal', 'TintLocal']);
-    await expectCompletion(surface, color, ['AdjustLocal', 'TintLocal']);
+    const callbackNames = ['Adjust', 'Tint', 'AdjustLocal', 'TintLocal'];
+    await expectCompletion(surface, vertex, callbackNames);
+    await expectCompletion(surface, color, callbackNames);
+    const alpha = pragmaToken(surface, validSurface, 'fade');
+    const alphaItems = (await provider('vscode.executeCompletionItemProvider', surface, alpha.start))?.items ?? [];
+    assert.ok(!alphaItems.some(item => item.kind === vscode.CompletionItemKind.Function || callbackNames.includes(label(item))),
+        'alpha: expects a Surface option value and should not offer shader functions');
     await expectMissing(surface, [
         pragmaToken(surface, 'vertex:Adjsut finalcolor:Tnit', 'Adjsut'),
         pragmaToken(surface, 'vertex:Adjsut finalcolor:Tnit', 'Tnit'),
