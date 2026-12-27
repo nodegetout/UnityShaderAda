@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {test} = require('node:test');
+const {shaderPasses} = require('../out/passContexts');
 const {shaderDelimiterIssues} = require('../out/shaderDelimiterDiagnostics');
 const {analyzeVariant} = require('../out/variantAnalysis');
 const {inactiveInAllSyntaxCopies, variantDelimiterIssues, variantSyntaxCopies} = require('../out/variantSyntaxDiagnostics');
@@ -110,4 +111,57 @@ test('refuses a result for overlapping uncertain code and requires non-empty ina
     const withUnrelatedUncertainty = variantSyntaxCopies(analysis([occurrence(root, text, scope, [], [otherSpan])]),
         root, text, scope);
     assert.deepEqual(variantDelimiterIssues(withUnrelatedUncertainty), shaderDelimiterIssues(text, false));
+});
+
+test('falls back when macros or an included physical fragment can supply the apparent missing delimiter', async () => {
+    const cases = [
+        ['#define OPEN (\n#if FLAG\nfloat value = OPEN 3);\n#endif\n'],
+        ['#if FLAG\nvoid Render() {\n#include "Shared.hlsl"\n#endif\n', '    return;\n}\n']
+    ];
+    for (const [text, include] of cases) {
+        const files = new Map([[root, text], [header, include]]);
+        const result = await analyzeVariant({file: root, segments: [{offset: 0, text}]}, root, 0, new Map([['FLAG', '1']]),
+            async file => files.get(file), async (_file, specifier) => specifier === 'Shared.hlsl' ? header : undefined,
+            () => false);
+        assert.equal(result.complete, true);
+        const copies = variantSyntaxCopies(result, root, text, {offset: 0, text});
+        assert.ok(shaderDelimiterIssues(copies[0].segment.text, false).length);
+        assert.equal(variantDelimiterIssues(copies), undefined);
+        if (include) {
+            const dependent = variantSyntaxCopies(result, header, include, {offset: 0, text: include});
+            assert.ok(shaderDelimiterIssues(dependent[0].segment.text, false).length);
+            assert.equal(variantDelimiterIssues(dependent), undefined);
+        }
+    }
+});
+
+test('falls back when a same-file ShaderLab shared program fragment supplies a delimiter', async () => {
+    const file = path.resolve('fixture', 'SeparateSegments.shader');
+    const source = [
+        'Shader "Fixture/Split" {',
+        '    HLSLINCLUDE',
+        '    #if FLAG',
+        '    float Render() {',
+        '    #endif',
+        '    ENDHLSL',
+        '    SubShader { Pass {',
+        '        HLSLPROGRAM',
+        '        #if FLAG',
+        '            return 1;',
+        '        }',
+        '        #endif',
+        '        ENDHLSL',
+        '    } }',
+        '}'
+    ].join('\n');
+    const [pass] = shaderPasses(file, source);
+    const variant = await analyzeVariant(pass, file, pass.offset, new Map([['FLAG', '1']]),
+        async name => name === file ? source : undefined, async () => undefined, () => false);
+    assert.equal(variant.complete, true);
+    assert.equal(pass.segments.length, 2);
+    for (const segment of pass.segments) {
+        const copies = variantSyntaxCopies(variant, file, source, segment);
+        assert.ok(shaderDelimiterIssues(copies[0].segment.text, false).length);
+        assert.equal(variantDelimiterIssues(copies), undefined);
+    }
 });
