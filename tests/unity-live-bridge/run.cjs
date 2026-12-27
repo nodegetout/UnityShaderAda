@@ -17,6 +17,7 @@ const project = realpathSync(mkdtempSync(path.join(tmpdir(), 'unity-live-bridge-
 const asset = 'Assets/Good.shader';
 const brokenAsset = 'Assets/Broken.shader';
 const autoCompile = process.env.ADA_LIVE_AUTO_COMPILE === '1';
+const computeSave = process.env.ADA_LIVE_COMPUTE_SAVE === '1';
 const template = (name, color) => `Shader "Hidden/UnityShaderAda/${name}" {
 SubShader {
     Pass {
@@ -50,6 +51,14 @@ write('Packages/manifest.json', '{"dependencies":{}}\n');
 write(asset, template('LiveGood', 'float4(0.2, 0.5, 1, 1)'));
 write(brokenAsset, template('LiveBroken', 'UNDEFINED_LIVE_FIXTURE'));
 if (autoCompile) write('Assets/AutoCompile.shader', template('LiveAutoCompile', 'float4(0.2, 0.5, 1, 1)'));
+if (computeSave) {
+    const kernel = (name, value) =>
+        '[numthreads(1,1,1)] void ' + name + '(uint3 id : SV_DispatchThreadID) {\n    Result[id.x] = ' + value + ';\n}\n';
+    const buffer = 'RWStructuredBuffer<uint> Result;\n';
+    write('Assets/SaveKernel.compute', '#pragma kernel Run\n' + buffer + kernel('Run', '7u'));
+    write('Assets/SaveMultiple.compute', '#pragma kernel First\n#pragma kernel Second\n' + buffer +
+        kernel('First', '11u') + kernel('Second', '13u'));
+}
 write('Outside.shader', template('Outside', 'float4(1,1,1,1)'));
 symlinkSync(path.join(project, 'Outside.shader'), path.join(project, 'Assets', 'Symlink.shader'));
 cpSync(path.join(extensionRoot, 'unity', 'com.nodegetout.unityshaderada'),
@@ -129,6 +138,7 @@ async function main() {
         const rejected = await request({operation:'inspect', assetPath:escape});
         assert.equal(rejected.ok, false, escape);
     }
+    if (computeSave) await runLiveHost(project, 'unity-compute-save.cjs', extensionRoot);
     if (autoCompile) await runLiveHost(project, 'unity-save-compile.cjs', extensionRoot);
     if (process.env.ADA_LIVE_HOST === '1') await runLiveHost(project, 'unity-live.cjs', extensionRoot);
     assert.equal(sha(asset), original);

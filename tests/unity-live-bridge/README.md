@@ -25,3 +25,5 @@ VS Code 将选中的 `LIVE_RED` 变体交给 Unity 编译，将真实的编译�
 此临时工程的 Graphics Settings 未分配渲染管线资产，仅对独立的 HLSL Pass 做同步编译。实际场景渲染、活动 URP 或 HDRP 资产和其他图形后端未纳入此次联测。
 
 Set `ADA_LIVE_AUTO_COMPILE=1` to exercise Compile on Save in the isolated VS Code host with the live Unity Editor. The test saves a separate temporary Shader fixture, checks the real Problems diagnostic line and the selected Pass and keyword request, and verifies that fixing or superseding a save updates the diagnostics. It also checks that unsaved edits and disabled automatic compilation do not send a request and that manual compilation is still available.
+
+Set `ADA_LIVE_COMPUTE_SAVE=1` to exercise Compute shader Compile on Save with the same live Unity and isolated VS Code setup. The test writes two temporary Compute shader fixtures. It checks a single Kernel's real compiler error span and cleanup after fixing the source, final-save precedence, quiet behavior with the setting disabled or unsaved edits, and the requirement to select a Kernel when more than one is declared.
