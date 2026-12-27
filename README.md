@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.55.0 迁移 HLSL 返回类型
+
+在返回类型或函数名处使用 **Refactor → Change return type of ‘…’ to ‘…’**。扩展同步原型、定义和各条返回语句，在已有调用处显式转换回原类型，保留下游重载和成员访问的输入类型。支持可验证的同形 `int`、`uint` 和 `float` 类型。实际取值和精度遵循 HLSL 的数值转换规则。
+
+[VS Code 与 Unity 验证](tests/unity-hlsl-return-type/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.54.0 迁移 HLSL 输入参数类型
 
 在参数声明或对应实参处使用 **Refactor → Change parameter ‘…’ type to ‘…’**。选中可验证的同形 `int`、`uint` 或 `float` 类型后，扩展同步声明和定义，为原有调用加上显式转换，并让函数体继续以原类型读取该参数。转换遵循 HLSL 数值规则，可能改变取值或精度。

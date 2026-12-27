@@ -482,3 +482,14 @@
 数值大小和精度依照实际类型转换。带默认值的目标参数、输出参数、返回类型迁移，以及 Windows 原生 RenderDoc 帧分析和源码调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-parameter-type/README.md) · [Rider 修改签名](https://www.jetbrains.com/help/rider/Refactorings__Change_Signature.html)
+
+## 0.55.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 返回类型迁移 | 隔离 VS Code 从类型标记、原型、定义及作为另一个调用实参的函数名发起相同的四文件编辑。迁移同时更新原型、定义及多条返回语句，调用结果带原类型转换，保持下游重载绑定和向量访问的类型。单测覆盖嵌套调用、索引、swizzle、注释和保守拒绝。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上运行原版及 VS Code 保存版本。两组均运行两个返回分支和不同的下游重载，Shader 读回 `[0, 255, 0, 255]`，Compute 读回 `1.0`。 |
+
+支持可验证的同形 `int`、`uint` 和 `float` 返回值。转换可能改变数值精度或取值。多种结构体类型、跨形状变换、带宏的签名和 Windows 原生 RenderDoc 帧分析及源码调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-return-type/README.md) · [Rider 修改签名](https://www.jetbrains.com/help/rider/Refactorings__Change_Signature.html)
