@@ -11,6 +11,7 @@ public static class MacroOperatorSmoke
     {
         public string[] names;
         public bool testCompute;
+        public bool testComputedIncludes;
     }
 
     public static void Run()
@@ -29,11 +30,15 @@ public static class MacroOperatorSmoke
                 Debug.Log("UNITY_MACRO_OPERATORS_CASE " + name + " " + Observe(name));
             if (matrix.testCompute)
             {
-                var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/PasteOperators.compute");
-                if (shader == null || !SystemInfo.supportsComputeShaders)
-                    throw new InvalidOperationException("Expected an imported Compute shader and a compute-capable device.");
+                var shader = LoadCompute("PasteOperators");
                 ReadCompute(shader, "LiteralProfile", 11);
                 ReadCompute(shader, "ExpandedProfile", 22);
+            }
+            if (matrix.testComputedIncludes)
+            {
+                var shader = LoadCompute("ComputedIncludes");
+                ReadCompute(shader, "QuotedProfile", 17);
+                ReadCompute(shader, "StringifiedProfile", 29);
             }
             Debug.Log("UNITY_MACRO_OPERATORS_PASS " + Application.unityVersion);
             EditorApplication.Exit(0);
@@ -43,6 +48,14 @@ public static class MacroOperatorSmoke
             Debug.LogException(error);
             EditorApplication.Exit(1);
         }
+    }
+
+    private static ComputeShader LoadCompute(string name)
+    {
+        var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>($"Assets/{name}.compute");
+        if (shader == null || !SystemInfo.supportsComputeShaders)
+            throw new InvalidOperationException($"Expected imported Compute shader {name} and a compute-capable device.");
+        return shader;
     }
 
     private static void ReadCompute(ComputeShader shader, string name, uint expected)
