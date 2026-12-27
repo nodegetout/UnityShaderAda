@@ -42,6 +42,12 @@ async function generate(editor, declaration, character, ready) {
     const after = doc.getText();
     assert.equal(after.slice(0, begin), before.slice(0, begin));
     assert.equal(after.slice(begin + inserted.length), before.slice(declarationOffset));
+    const summaryLine = inserted.split('\n')[1];
+    await until('Generated summary caret did not settle above ' + declaration,
+        () => editor.selection, selection =>
+            selection.isEmpty && selection.active.line === current &&
+            selection.active.character === summaryLine.length &&
+            doc.lineAt(selection.active.line).text === summaryLine);
     return inserted;
 }
 
@@ -101,7 +107,7 @@ exports.run = async () => {
         const hoverText = await until('Missing documented hover for ' + name, async () => {
             const hovers = await vscode.commands.executeCommand('vscode.executeHoverProvider', shader.uri, hoverPosition);
             return hovers?.flatMap(hover => hover.contents.map(item => typeof item === 'string' ? item : item.value)).join('\n');
-        }, result => result?.includes(summary));
+        }, result => result?.replace(/\\([.()[\]{}*+_!\-])/g, '$1').includes(summary));
         assert.ok(hoverText.includes(signature.label));
     }
     assert.deepEqual(readFileSync(header.uri.fsPath), headerBytes);
