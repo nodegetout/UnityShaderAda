@@ -151,6 +151,11 @@ export async function readPassVariantGroups(
                 const target = resolved.get(key);
                 if (!target) {
                     if (!ordinary) incomplete = true;
+                    else {
+                        // A missing project header may have forwarded compiler pragmas in this Unity version.
+                        conditionalCompilerIncludes = true;
+                        rendererOrderIncomplete = true;
+                    }
                     continue;
                 }
                 if (ordinary && !options.legacyOrdinaryInclude?.(target)) continue;
