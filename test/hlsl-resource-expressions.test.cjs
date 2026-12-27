@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {hlslEditorExpressionReader, hlslExpressionMemberAccess} = require('../out/hlslEditorExpressions');
+const {activeHlslIndexSite, hlslEditorExpressionReader, hlslExpressionMemberAccess} = require('../out/hlslEditorExpressions');
 
 function fixture(expressions) {
     const active = {offset: 139, uri: 'file:///Assets/Resources.hlsl', text: [
@@ -16,8 +16,12 @@ function fixture(expressions) {
         '}'
     ].join('\r\n')};
     const issues = [];
+    const resolveType = (source, _offset, type) => {
+        if (source.uri !== active.uri || type !== 'Payload') return;
+        return {type, declaration: {uri: active.uri, name: type, start: active.offset + active.text.indexOf('Payload')}};
+    };
     const reader = hlslEditorExpressionReader([active], active, [active], new Set(),
-        undefined, undefined, issue => issues.push(issue));
+        resolveType, undefined, issue => issues.push(issue));
     return {
         active, issues,
         read(expression) {
@@ -77,4 +81,22 @@ test('infers structured elements for scalar indices and reports vector indices a
     const access = hlslExpressionMemberAccess(input.active, lastDot + '.va'.length);
     assert.deepEqual(access, {receiverStart: start, receiverEnd: lastDot, prefix: 'va',
         start: lastDot + 1, end: start + whole.length});
+});
+
+test('finds active resource brackets in physical UTF-16 coordinates and ignores nested calls and comment decoys', () => {
+    const text = ['// 🎨 offsets', 'void Run() {',
+        '    float2 v = 1 + data[0.75f].value;',
+        '    float2 w = data[Offset(0)].value;',
+        '    // data[0',
+        '}'].join('\r\n');
+    const offset = 250;
+    const segment = {text, offset};
+    const start = offset + text.indexOf('data[0.75f]');
+    assert.deepEqual(activeHlslIndexSite(segment, start + 'data[0.'.length), {
+        receiverStart: start, receiverEnd: start + 'data'.length, opening: start + 'data'.length
+    });
+    const nested = offset + text.indexOf('Offset(0)') + 'Offset('.length;
+    assert.equal(activeHlslIndexSite(segment, nested), undefined);
+    const commented = offset + text.indexOf('// data[0') + '// data[0'.length;
+    assert.equal(activeHlslIndexSite(segment, commented), undefined);
 });
