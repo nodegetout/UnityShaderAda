@@ -56,8 +56,10 @@ if (computeSave) {
         '[numthreads(1,1,1)] void ' + name + '(uint3 id : SV_DispatchThreadID) {\n    Result[id.x] = ' + value + ';\n}\n';
     const buffer = 'RWStructuredBuffer<uint> Result;\n';
     write('Assets/SaveKernel.compute', '#pragma kernel Run\n' + buffer + kernel('Run', '7u'));
-    write('Assets/SaveMultiple.compute', '#pragma kernel First\n#pragma kernel Second\n' + buffer +
-        kernel('First', '11u') + kernel('Second', '13u'));
+    const first = kernel('First', '11u').replace('    Result[id.x] = 11u;',
+        '#if defined(ADA_SAVE_FIRST)\n    Result[id.x] = 11u;\n#else\n    Result[id.x] = 10u;\n#endif');
+    write('Assets/SaveMultiple.compute', '#pragma kernel First ADA_SAVE_FIRST=1\n#pragma kernel Second\n' + buffer +
+        first + kernel('Second', '13u'));
     write('Assets/SaveInclude.compute', '#pragma kernel Run\n// INCLUDE_HOOK\n' + buffer + kernel('Run', '21u'));
     write('Assets/SaveComputeError.hlsl', '// line before the compiler error\n' +
         'uint ComputeSaveValue() { return UNDEFINED_COMPUTE_HEADER; }\n');

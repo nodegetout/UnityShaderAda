@@ -135,6 +135,7 @@ exports.run = async () => {
         const secondId = await expectRequest(beforeSecond, 'Assets/SaveMultiple.compute', 'Second');
         const success = await until(() => responses.get(secondId), 'Unity did not finish compiling the good sibling Kernel');
         assert.equal(success.ok, true, JSON.stringify(success));
+        assert.equal(success.compiled, true, JSON.stringify(success));
         await delay(300);
         assert.deepEqual(problems(multiple.document), [], 'The selected good Kernel retained a sibling Kernel error');
 
