@@ -72,10 +72,16 @@ if (includeSave) {
     write('Assets/IncludeShader.shader', template('IncludeShader', 'PassValue()')
         .replace('#pragma multi_compile _ LIVE_RED', '#include "Includes/PassWrapper.hlsl"'));
     write('Assets/Includes/KernelValue.hlsl', header('KernelValue'));
-    write('Assets/IncludeKernel.compute', `#pragma kernel Read
+    write('Assets/IncludeKernel.compute', `#pragma kernel Read ADA_READ=1
+#pragma kernel Other ADA_READ=0
 RWStructuredBuffer<float> Result;
+#if ADA_READ
 #include "Includes/KernelValue.hlsl"
+#else
+float KernelValue() { return 0.25f; }
+#endif
 [numthreads(1,1,1)] void Read(uint3 id : SV_DispatchThreadID) { Result[id.x] = KernelValue(); }
+[numthreads(1,1,1)] void Other(uint3 id : SV_DispatchThreadID) { Result[id.x] = KernelValue(); }
 `);
     write('Assets/Includes/MultiValue.hlsl', header('MultiValue'));
     write('Assets/IncludeMulti.compute', `#pragma kernel First

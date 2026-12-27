@@ -53,6 +53,9 @@ exports.run = async () => {
         assert.equal(result?.kernel, 'Read', JSON.stringify(result));
         assert.equal(result.compiled, false, JSON.stringify(result));
         await expectError(broken, 'ADA_MISSING_MANUAL');
+        const other = await vscode.commands.executeCommand('unityShaderAda.compileComputeKernel', {uri: compute, kernel: 'Other'});
+        assert.equal(other?.kernel, 'Other', JSON.stringify(other));
+        assert.equal(other.compiled, true, JSON.stringify(other));
         assert.ok(await (await edit(computeHeader, 'ADA_MISSING_MANUAL', '0.5f')).save());
         const fixed = await vscode.commands.executeCommand('unityShaderAda.compileComputeKernel', {uri: compute, kernel: 'Read'});
         assert.equal(fixed?.compiled, true, JSON.stringify(fixed));
