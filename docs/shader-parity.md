@@ -818,3 +818,11 @@ C# 常量标识符、插值表达式和完整符号绑定仍待验收。
 Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上重编译 VS Code 保存的改名版本，Shader 与 Compute 均读回 `11,29,43,58`。三版实测确认普通和显式 `in` 形参可传给精确 `out`，`const` 形参回写会报编译错误。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-qualified-output/README.md)
+
+## 0.88.0 验收进展
+
+隔离 VS Code 验证缺少内层路径、缺少内层成员、内层存在同名函数、内层参数数量不匹配及绝对限定。签名、F12、引用和重命名按相同规则选组。内层声明可能只在部分预处理分支中出现时，保留可能的外层候选并拒绝有歧义的改名。
+
+Unity 2022.3.62f3、6.7.1f1、7.0.0b2 的 Metal Editor 对 11 个用例得出一致结果。真实 VS Code 导出只修改各自绑定的根函数与内层函数，并可通过原生复编译。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-namespace-fallback/README.md)

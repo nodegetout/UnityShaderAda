@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.88.0 HLSL 命名空间回退
+
+限定函数先按当前作用域查找同名重载组，再对该组排序。相对限定名在内层缺少同名函数时会查找外层，绝对限定名从根命名空间查找。内层已经声明同名函数时，参数不匹配只影响该重载组。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-namespace-fallback/README.md)
+
 ### 0.87.0 HLSL 输出参数重载
 
 限定函数的 `out` 和 `inout` 参数可识别类型精确匹配的可写局部变量、普通形参与无重复分量的向量 swizzle。签名、F12、引用和重命名使用相同绑定，只有可确认的回写才允许安全重命名。
