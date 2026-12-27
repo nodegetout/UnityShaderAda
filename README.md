@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.78.0 HLSL 全局变量、类型和宏的共享绑定
+
+ShaderLab 的 HLSL/CG 程序、Compute 与 include 使用同一套符号绑定处理全局变量、结构体、typedef 和源码宏。补全、F12、引用和重命名按局部遮蔽、include 顺序、Pass 和 Kernel 上下文解析。在能确定可见作用域的简单表达式中，未解析的值会显示警告。跨变体存在不一致的绑定或未知 include 时，重命名会保留源码并提示原因。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-symbol-binding/README.md) · [Omni Pro 对标清单](docs/omni-pro-parity.md)
+
 ### 0.77.0 C# `Shader.Find` 拼接字符串
 
 `Shader.Find` 的普通和逐字字符串字面量可用 `+` 拼接，并支持括号和 `name:` 命名参数。可从任一字符串片段跳到 Shader，引用列表按调用计数，补全会利用同一调用中的其他片段。跨语言重命名保留拼接、注释和原有引号形式。

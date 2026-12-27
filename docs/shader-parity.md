@@ -711,3 +711,15 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 C# 常量标识符、插值表达式和完整符号绑定仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-csharp-concat-shader-find/README.md) · [C# 字符串拼接](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/addition-operator)
+
+## 0.78.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 全局变量、结构体、typedef 和宏 | 隔离 VS Code 验证跨 include 补全、精确 F12 和引用。重命名同一共享全局变量、类型或宏会更新 Shader 与 Compute 消费者，并保留同名局部变量、独立 Pass、字段和注释。单测覆盖 CRLF、宏重新定义与 `#undef`、条件 include、不同 Pass 对同一位置的不同绑定。 |
+| 未解析符号诊断 | 使用与导航相同的绑定结果，验证可判定的简单表达式中警告范围精确定位到缺失的操作数，已绑定的值保持正常。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 均编译了 VS Code 实际保存的改名版本。共享 Pass 和独立 Pass 分别读回 `RGBA(17,255,0,255)` 和 `RGBA(5,255,0,255)`，Compute 读回 `29`。 |
+
+宏替换列表的动态绑定、有歧义的跨 Pass 使用，以及可能改变序列化数据的材质属性维持保守重构。命名空间、枚举、通用类型诊断和更广的 HLSL 语义仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-symbol-binding/README.md) · [Omni Pro 对标清单](omni-pro-parity.md)
