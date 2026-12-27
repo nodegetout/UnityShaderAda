@@ -1,0 +1,11 @@
+#pragma kernel ObserveBinding
+#include "SymbolBindings.hlsl"
+
+RWStructuredBuffer<uint> Output;
+
+[numthreads(1, 1, 1)]
+void ObserveBinding(uint3 id : SV_DispatchThreadID) {
+    BindingPayload payload;
+    payload.value = BINDING_SCALE(1);
+    Output[id.x] = (uint)(ReadBinding(8) + payload.value + BindingValue - 7);
+}
