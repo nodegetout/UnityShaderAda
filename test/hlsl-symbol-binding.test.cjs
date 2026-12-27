@@ -153,3 +153,18 @@ test('withholds rename when a shared physical reference binds differently across
     assert.equal(across.conflict, false);
     assert.equal(across.chosen.declaration.file, definitions);
 });
+
+test('withholds rename when another Pass may include the declaration under an unknown condition', async () => {
+    const workspace = fixture(['#include "Definitions.hlsl"', 'float Read() { return Tone; }'], ['float Tone;']);
+    const certain = await build(workspace);
+    const other = path.join(root, 'Other.shader');
+    const text = ['#if BRIGHT_MODE', '#include "Definitions.hlsl"', '#endif', 'float MaybeRead() { return Tone; }'].join('\r\n');
+    const pass = {...workspace.pass, file: other, id: other, segments: [{offset: 0, text}]};
+    const uncertain = await buildHlslSymbolGraph(pass, async file => file === other ? text : workspace.read(file),
+        workspace.resolve, () => false, {macros: new Map([['BRIGHT_MODE', unknownMacro]])});
+
+    const declaration = at(workspace.header, 'float Tone;', 'Tone');
+    assert.equal(indexHlslSymbol([certain], definitions, declaration, 'ToneRenamed').safe, true);
+    assert.ok(uncertain.possibleIncludes.has(definitions));
+    assert.equal(indexHlslSymbol([certain, uncertain], definitions, declaration, 'ToneRenamed').safe, false);
+});
