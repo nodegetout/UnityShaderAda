@@ -647,3 +647,14 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Built-in Metal 测试中，关键字关闭和开启分别读回 RGBA `11,255,0,255` 与 `31,255,0,255`，两个 Compute Kernel 分别写出 `11` 和 `31`。在条件中单独写函数式宏名称会选中 false 分支。 |
 
 [VS Code 与 Unity 复现](../tests/unity-function-macro-preview/README.md) · [Rider 变体检查](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [HLSL 宏定义](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-appendix-pre-define)
+
+## 0.72.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 定参函数式宏的 `##` | 隔离 VS Code 验证直接及嵌套拼接、关键字和 API 切换、共享 include 的 Pass 上下文、F12 和分支灰显。单元测试覆盖拼接后重新解析宏名、多标记和空实参、CRLF 及未知或无效操作数。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Built-in Metal 编译结果一致。直接拼接和两层包装均先展开实参，在图形 Pass 中分别验证左右操作数、拼接后调用函数式宏、空参数和多标记操作数。按 Kernel 传入两种宏值时，GPU 分别写出 `11` 和 `22`。 |
+
+普通宏路径和字符串化 include 已做 Unity 编译探测，VS Code 的路径解析和导航待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-macro-operators/README.md) · [HLSL 函数式宏参考](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-appendix-pre-define-2)

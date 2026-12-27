@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.72.0 变体预览支持 `##` 标记拼接
+
+在变体的 `#if` 和 `#elif` 中，定参函数式宏的 `##` 按已验证的 Unity 编译行为展开实参，再拼接操作数边缘的标记。预览继续解析拼接生成的宏名称，支持数字拼接以及空操作数。在未知操作数或无效拼接可能改变结果时，保留相应分支。
+
+[VS Code 与 Unity 复现](tests/unity-macro-operators/README.md) · [HLSL 函数式宏参考](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-appendix-pre-define-2)
+
 ### 0.71.0 变体预览支持定参函数式宏
 
 ShaderLab、HLSL/CG include 和 Compute 的变体预览可展开 `#if` 和 `#elif` 中的定参函数式宏，包括零参数宏、嵌套调用和通过对象式宏调用的别名。共享 include 跟随选定的 Pass 或 Compute Kernel。灰显和 F12 使用展开结果，保留当前源码及其位置。遇到尚无法确定的递归、可变参数、字符串化或令牌拼接时，预览保留可能的分支。

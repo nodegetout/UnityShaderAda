@@ -17,3 +17,10 @@ All three listed Editor versions produced the same readbacks.
 - Ordinary quoted include, an object macro expanding to a quoted relative path, and direct stringification of a relative path all read the expected header. Direct stringification of `AliasSource.hlsl` preserves the literal filename and selects the red header. A two-stage stringification wrapper expands `AliasSource` to `Other` and selects the green header.
 
 The paste group also dispatches `LiteralProfile` and `ExpandedProfile` kernels with distinct `BASE` pragma values. Both the direct paste and the wrapper must select the same branch for each kernel. The GPU buffer reads `11` and `22`, respectively. The include observations apply to project-local headers in Built-in graphics programs.
+
+The VS Code host scenario verifies token pasting, keyword and graphics API changes, and navigation in shared Pass contexts. Run from the repository root. Set `ADA_EXTENSION_ROOT` to exercise an installed VSIX.
+
+```sh
+npm run compile
+node tests/macro-operators-host/run.cjs
+```
