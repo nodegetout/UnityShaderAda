@@ -1,6 +1,6 @@
 # Omni Shader Tools for Unity Pro 历史对标记录
 
-当前验收基线为 0.95.0，逐项结果、实测证据、剩余差距和待确认优先级见 [Omni Pro 14 项功能验收清单](omni-pro-acceptance-scope.md)。以下保留 0.77.0 的基线对照及后续版本记录。
+当前验收基线为 0.95.0，逐项结果、实测证据、剩余差距和已确认的下一轮优先级见 [Omni Pro 14 项功能验收清单](omni-pro-acceptance-scope.md)。以下保留 0.77.0 的基线对照及后续版本记录。
 
 ## 0.77.0 基线
 
