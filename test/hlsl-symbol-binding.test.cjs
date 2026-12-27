@@ -168,3 +168,108 @@ test('withholds rename when another Pass may include the declaration under an un
     assert.ok(uncertain.possibleIncludes.has(definitions));
     assert.equal(indexHlslSymbol([certain, uncertain], definitions, declaration, 'ToneRenamed').safe, false);
 });
+
+test('binds qualified globals and named types to the correct reopened namespace across includes', async () => {
+    const workspace = fixture([
+        '#include "Definitions.hlsl"',
+        'namespace ScopeA {',
+        '    namespace Nested {',
+        '        float Bonus;',
+        '        float Read() { return Tone + Bonus; }',
+        '    }',
+        '}',
+        'float Render() {',
+        '    ScopeA::Payload a;',
+        '    ScopeB::Payload b;',
+        '    ScopeA::Alias aliasA;',
+        '    ScopeB::Alias aliasB;',
+        '    return ScopeA::Tone + ScopeB::Tone + ScopeA::Nested::Bonus;',
+        '}'
+    ], [
+        'namespace ScopeA {',
+        '    float Tone = 1;',
+        '    struct Payload { float red; };',
+        '    typedef Payload Alias;',
+        '}',
+        'namespace ScopeB {',
+        '    float Tone = 2;',
+        '    struct Payload { float blue; };',
+        '    typedef float4 Alias;',
+        '}'
+    ]);
+    const {source, header} = workspace;
+    const graph = await build(workspace);
+    assert.equal(graph.complete, true);
+    for (const [use, token, declaration, kind] of [
+        ['ScopeA::Tone', 'Tone', 'float Tone = 1;', 'variable'],
+        ['ScopeB::Tone', 'Tone', 'float Tone = 2;', 'variable'],
+        ['ScopeA::Payload', 'Payload', 'struct Payload { float red; };', 'type'],
+        ['ScopeB::Payload', 'Payload', 'struct Payload { float blue; };', 'type'],
+        ['ScopeA::Alias', 'Alias', 'typedef Payload Alias;', 'type'],
+        ['ScopeB::Alias', 'Alias', 'typedef float4 Alias;', 'type'],
+        ['return Tone + Bonus', 'Tone', 'float Tone = 1;', 'variable']
+    ]) {
+        assert.deepEqual(binding(graph, source, use, token), [kind, definitions, at(header, declaration, token)], use);
+    }
+    assert.deepEqual(binding(graph, source, 'ScopeA::Nested::Bonus', 'Bonus'),
+        ['variable', program, at(source, 'float Bonus;', 'Bonus')]);
+});
+
+test('limits unqualified visibility and follows lexical or root-qualified paths through local shadowing', async () => {
+    const workspace = fixture([
+        'float RootValue;',
+        'namespace ScopeA {',
+        '    float Tone;',
+        '    namespace Nested { float Bonus; }',
+        '}',
+        'namespace ScopeB {',
+        '    float OnlyB;',
+        '    namespace ScopeA { float Tone; }',
+        '    float Read(float Tone) {',
+        '        float local = Tone;',
+        '        float inner = ScopeA::Tone;',
+        '        float root = ::ScopeA::Tone;',
+        '        return local + inner + root;',
+        '    }',
+        '}',
+        'float Outside() { return RootValue; }'
+    ]);
+    const {source} = workspace;
+    const graph = await build(workspace);
+    const local = ['variable', program, at(source, 'Read(float Tone)', 'Tone')];
+    const nested = ['variable', program, at(source, 'namespace ScopeA { float Tone; }', 'Tone')];
+    const global = ['variable', program, at(source, '    float Tone;', 'Tone')];
+    assert.deepEqual(binding(graph, source, 'float local = Tone;', 'Tone'), local);
+    assert.deepEqual(binding(graph, source, 'float inner = ScopeA::Tone;', 'Tone'), nested);
+    assert.deepEqual(binding(graph, source, '::ScopeA::Tone', 'Tone'), global);
+    const atReturn = at(source, 'return local + inner', 'local');
+    const inspect = (offset, qualifier) => graph.visibleAt(program, offset, qualifier);
+    const unqualified = inspect(atReturn);
+    assert.ok(unqualified.some(symbol => symbol.name === 'OnlyB'));
+    assert.ok(unqualified.some(symbol => symbol.name === 'RootValue'));
+    assert.ok(!unqualified.some(symbol => symbol.name === 'Bonus'));
+    const visibleNames = (offset, qualifier) => inspect(offset, qualifier).map(symbol => symbol.name);
+    assert.deepEqual(visibleNames(atReturn, '::ScopeA'), ['Tone']);
+    assert.deepEqual(visibleNames(atReturn, '::ScopeA::Nested'), ['Bonus']);
+    const outside = at(source, 'return RootValue', 'RootValue');
+    assert.deepEqual(visibleNames(outside, 'ScopeA::Nested'), ['Bonus']);
+    assert.ok(!visibleNames(outside).some(name => ['OnlyB', 'Tone', 'Bonus'].includes(name)));
+});
+
+test('blocks renaming a qualified symbol when an unknown branch can refer to it', async () => {
+    const workspace = fixture([
+        'namespace ScopeA { float Tone; }',
+        'float Known() { return ScopeA::Tone; }',
+        '#if FEATURE',
+        'float Maybe() { return ScopeA::Tone; }',
+        '#endif'
+    ]);
+    const {source} = workspace;
+    const declaration = at(source, 'namespace ScopeA { float Tone; }', 'Tone');
+    const known = await build(workspace);
+    assert.equal(indexHlslSymbol([known], program, declaration, 'ToneRenamed').safe, true);
+
+    const uncertain = await build(workspace, {macros: new Map([['FEATURE', unknownMacro]])});
+    assert.equal(indexHlslSymbol([uncertain], program, declaration, 'ToneRenamed').safe, false);
+    assert.equal(binding(uncertain, source, 'float Maybe() { return ScopeA::Tone;', 'Tone'), undefined);
+});
