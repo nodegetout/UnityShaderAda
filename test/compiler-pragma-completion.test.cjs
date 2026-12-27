@@ -97,8 +97,13 @@ test('filters model-specific feature and renderer catalogs for the detected Unit
     const requireLine = '#pragma require ';
     const atEnd = (source, editor) => compilerPragmaCompletion(source, source.length, [], editor);
     for (const editor of ['2019.4.41f2', '2022.3.62f3']) {
-        const offered = labels(atEnd(renderer, editor));
+        const completion = atEnd(renderer, editor);
+        const offered = labels(completion);
         assert.ok(offered.has('gles'));
+        const gles = completion.items.find(item => item.label === 'gles');
+        const manualVersion = editor.split('.').slice(0, 2).join('.');
+        assert.equal(gles.documentation.split('\n').at(-1),
+            `[Unity Manual](https://docs.unity3d.com/${manualVersion}/Documentation/Manual/SL-ShaderCompilationAPIs.html)`);
         assert.ok(!offered.has('playstation'));
         assert.ok(!labels(atEnd(requireLine, editor)).has('wavebasic'));
     }
@@ -107,7 +112,8 @@ test('filters model-specific feature and renderer catalogs for the detected Unit
         assert.ok(!offered.has('gles'));
         assert.ok(offered.has('playstation'));
         const wave = atEnd(requireLine, editor).items.find(item => item.label === 'wavebasic');
-        assert.match(wave.documentation, /docs\.unity3d\.com/);
+        assert.equal(wave.documentation.split('\n').at(-1),
+            '[Unity Manual](https://docs.unity.com/en-us/engine/6000.7/manual/materials-and-shaders/shaders/reference/sl-pragma-require)');
     }
     assert.ok(!labels(atEnd(requireLine, '6000.0.0f1')).has('wavebasic'));
 });
