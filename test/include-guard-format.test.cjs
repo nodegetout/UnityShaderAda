@@ -11,7 +11,7 @@ test('only exempts the conventional whole-include guard while keeping other inde
         '',
         '#ifndef EXAMPLE_INCLUDED // opening guard',
         '/* still before the matching define */',
-        '#define EXAMPLE_INCLUDED',
+        '#define EXAMPLE_INCLUDED 1',
         '#if FEATURE',
         'CBUFFER_START(Params)',
         'float4 color;',
@@ -29,13 +29,13 @@ test('only exempts the conventional whole-include guard while keeping other inde
     const source = lines.join(eol);
     const legacy = formatShader(source, {...options, indentCbuffer: true});
     assert.equal(legacy, formatShader(source, {...options, indentIncludeGuard: true, indentCbuffer: true}));
-    assert.match(legacy, /\r\n  #define EXAMPLE_INCLUDED\r\n  #if FEATURE\r\n/);
+    assert.match(legacy, /\r\n  #define EXAMPLE_INCLUDED 1\r\n  #if FEATURE\r\n/);
     assert.equal(formatShader(source, {...exempt, indentCbuffer: true}), [
         '// license',
         '',
         '#ifndef EXAMPLE_INCLUDED // opening guard',
         '/* still before the matching define */',
-        '#define EXAMPLE_INCLUDED',
+        '#define EXAMPLE_INCLUDED 1',
         '#if FEATURE',
         '  CBUFFER_START(Params)',
         '    float4 color;',
@@ -82,6 +82,7 @@ test('keeps hierarchy for partial, branched, or malformed lookalikes', () => {
         ['trailing code', '#ifndef G\n#define G\nfloat y;\n#endif\nfloat after;'],
         ['outer else', '#ifndef G\n#define G\nfloat y;\n#else\nfloat z;\n#endif'],
         ['outer elif', '#ifndef G\n#define G\nfloat y;\n#elif OTHER\nfloat z;\n#endif'],
+        ['nested guard undefinition', '#ifndef G\n#define G\n#if FEATURE\n#undef G\n#endif\nfloat y;\n#endif'],
         ['different define target', '#ifndef G\n#define H\nfloat y;\n#endif'],
         ['late define', '#ifndef G\nfloat y;\n#define G\n#endif'],
         ['malformed opener', '#ifndef G EXTRA\n#define G\nfloat y;\n#endif'],
