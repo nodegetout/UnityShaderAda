@@ -14,6 +14,7 @@ public static class HlslSymbolBindingSmoke
             Debug.Log("UNITY_HLSL_SYMBOL_BINDING_DEVICE " + Application.unityVersion + " " + SystemInfo.graphicsDeviceType);
             VerifyShader();
             VerifyCompute();
+            VerifyMissingBinding();
             Debug.Log("UNITY_HLSL_SYMBOL_BINDING_PASS " + Application.unityVersion);
             EditorApplication.Exit(0);
         }
@@ -83,4 +84,40 @@ public static class HlslSymbolBindingSmoke
         }
         Debug.Log($"UNITY_HLSL_SYMBOL_BINDING_COMPUTE {name} value={values[0]}");
     }
+    private static void VerifyMissingBinding()
+    {
+        const string path = "Assets/MissingSymbolBinding.compute";
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+        var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>(path);
+        if (shader == null)
+            throw new InvalidOperationException("Expected the negative Compute asset to import with diagnostics.");
+
+        try
+        {
+            int kernel = shader.FindKernel("ObserveMissing");
+            using (var buffer = new ComputeBuffer(1, sizeof(float)))
+            {
+                shader.SetBuffer(kernel, "Output", buffer);
+                shader.Dispatch(kernel, 1, 1, 1);
+                buffer.GetData(new float[1]);
+            }
+        }
+        catch (Exception error)
+        {
+            Debug.Log("Negative Compute dispatch: " + error.Message);
+        }
+
+        foreach (var message in ShaderUtil.GetComputeShaderMessages(shader))
+        {
+            if (message.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error &&
+                message.message.IndexOf("MissingBinding", StringComparison.Ordinal) >= 0)
+            {
+                Debug.Log($"Compute compiler: {message.file}:{message.line} {message.message}");
+                Debug.Log("UNITY_HLSL_SYMBOL_BINDING_MISSING Error MissingBinding");
+                return;
+            }
+        }
+        throw new InvalidOperationException("Expected a compiler error naming MissingBinding.");
+    }
+
 }

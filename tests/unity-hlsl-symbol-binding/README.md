@@ -15,3 +15,5 @@ node tests/unity-hlsl-symbol-binding/run.cjs /path/to/Unity7 7000.0.0b2
 ```
 
 To run the actual renamed sources, export the host fixture with `ADA_SYMBOL_BINDING_OUTPUT` and set `ADA_HLSL_SYMBOL_BINDING_FIXTURE` to the export directory. Before starting Unity the runner compares the selected files against the expected rename of `BindingValue`, `BindingPayload`, and `BINDING_SCALE`. The comparison protects the local shadow, unrelated Pass, object macro, typedef name, and comment. The project and Editor log are retained on failure.
+
+A separate negative Compute asset references `KnownBinding + MissingBinding` without includes. The test triggers the negative kernel's deferred compilation and requires an actual Unity compiler error naming `MissingBinding`. The valid Shader and Compute assets are verified separately.
