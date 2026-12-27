@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.94.0 HLSL 表达式成员补全和错误定位
+
+按 Unity 的形状转换推导算术、三元和索引表达式的结果。括号内的表达式和数组、向量、矩阵索引结果可补全合法分量或结构体字段。诊断定位到不兼容的矩阵运算符、三元条件、非法索引表达式或无效分量。小数索引按 Unity 实测向零截断后检查常量边界。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-expression-members/README.md)
+
 ### 0.93.0 保存后在 Unity 编译 Shader Pass
 
 在 VS Code 工作区设置中启用 `unityShaderAda.compileOnSave`。保存 Unity 工程 `Assets` 内的 `.shader` 后，扩展会通过已有的 Unity Editor 桥编译光标所在的唯一命名 Pass。只有一个可用 Pass 时会直接编译。当前选择的变体关键字会随请求发送，Unity 的编译诊断显示在 Problems。快速连续保存时保留最新源码对应的结果。
