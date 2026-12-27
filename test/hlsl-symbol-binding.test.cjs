@@ -1,0 +1,170 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {test} = require('node:test');
+const {buildHlslSymbolGraph, hlslGraphOccurrence, indexHlslSymbol} = require('../out/hlslSymbolGraph');
+const {unknownMacro} = require('../out/preprocessor');
+
+const root = path.resolve('fixture', 'Assets');
+const program = path.join(root, 'Symbols.compute');
+const definitions = path.join(root, 'Definitions.hlsl');
+
+function fixture(lines, headerLines = []) {
+    const source = ['// 🎨 UTF-16 offsets', ...lines].join('\r\n');
+    const header = ['// 🎨 separate physical source', ...headerLines].join('\r\n');
+    const files = new Map([[program, source], [definitions, header]]);
+    return {
+        source, header,
+        pass: {file: program, id: program, label: 'Symbols', offset: 0, segments: [{offset: 0, text: source}]},
+        async read(file) { return files.get(file); },
+        async resolve(from, specifier) {
+            const file = path.resolve(path.dirname(from), specifier);
+            return files.has(file) ? file : undefined;
+        }
+    };
+}
+
+function at(text, marker, name) {
+    const start = text.indexOf(marker);
+    assert.notEqual(start, -1, marker);
+    const within = marker.indexOf(name);
+    assert.notEqual(within, -1, name);
+    return start + within;
+}
+
+const shadowing = () => fixture([
+    '#include "Definitions.hlsl"',
+    'float ReadGlobal() { return Tone; }',
+    'float ReadLocal(float Tone) { return Tone * 2; }',
+    'float ReadBlock() {',
+    '    float fromGlobal = Tone;',
+    '    { float Tone = 3; fromGlobal += Tone; }',
+    '    Payload value;',
+    '    PayloadAlias aliased;',
+    '    value.Tone = fromGlobal;',
+    '    return Tone + value.Tone;',
+    '}'
+], [
+    'float Tone;',
+    'struct Payload { float Tone; };',
+    'typedef Payload PayloadAlias;'
+]);
+
+const macroTimeline = () => fixture([
+    '#include "Definitions.hlsl"',
+    'float Before() { return SHIFT(2); }',
+    '#undef SHIFT',
+    'float AfterUndef(float SHIFT) { return SHIFT; }',
+    '#define SHIFT(x) ((x) + 5)',
+    'float AfterDefine() { return SHIFT(2); }',
+    '#define ADVANCE(step) ((step) + SCALE)',
+    'float Apply(float step) { return ADVANCE(step); }'
+], ['#define SHIFT(x) ((x) + 1)', '#define SCALE 2']);
+
+const conditional = () => fixture([
+    '#if BRIGHT_MODE',
+    '#include "Definitions.hlsl"',
+    '#else',
+    'float Result = 0;',
+    '#endif',
+    'float Read() { return Result; }'
+], ['float Result = 1;']);
+
+async function build(workspace, options) {
+    return buildHlslSymbolGraph(workspace.pass, workspace.read, workspace.resolve, () => false, options);
+}
+
+function binding(graph, text, marker, name, file = program) {
+    const offset = at(text, marker, name);
+    const occurrence = hlslGraphOccurrence(graph, file, offset);
+    if (!occurrence) return undefined;
+    assert.equal(occurrence.name, name);
+    assert.deepEqual([occurrence.start, occurrence.end], [offset, offset + name.length]);
+    const declaration = occurrence.declaration;
+    return [declaration.kind, declaration.file, declaration.start];
+}
+
+test('binds same-spelled locals and global variables without capturing struct fields', async () => {
+    const workspace = shadowing();
+    const {source, header} = workspace;
+    const graph = await build(workspace);
+    assert.equal(graph.complete, true);
+    const global = ['variable', definitions, at(header, 'float Tone;', 'Tone')];
+    assert.deepEqual(binding(graph, source, 'return Tone; }', 'Tone'), global);
+    assert.deepEqual(binding(graph, source, 'fromGlobal = Tone', 'Tone'), global);
+    assert.deepEqual(binding(graph, source, 'return Tone + value.Tone;', 'Tone'), global);
+
+    const parameter = ['variable', program, at(source, 'ReadLocal(float Tone)', 'Tone')];
+    assert.deepEqual(binding(graph, source, 'return Tone * 2;', 'Tone'), parameter);
+    const block = ['variable', program, at(source, 'float Tone = 3;', 'Tone')];
+    assert.deepEqual(binding(graph, source, 'fromGlobal += Tone;', 'Tone'), block);
+    assert.notDeepEqual(binding(graph, source, 'value.Tone =', 'Tone'), global);
+    assert.deepEqual(binding(graph, source, 'Payload value', 'Payload'),
+        ['type', definitions, at(header, 'struct Payload', 'Payload')]);
+    assert.deepEqual(binding(graph, source, 'PayloadAlias aliased', 'PayloadAlias'),
+        ['type', definitions, at(header, 'Payload PayloadAlias', 'PayloadAlias')]);
+});
+
+test('binds macro uses to the active definition at each source position', async () => {
+    const workspace = macroTimeline();
+    const {source, header} = workspace;
+    const graph = await build(workspace);
+    assert.equal(graph.complete, true);
+    assert.deepEqual(binding(graph, source, 'return SHIFT(2); }', 'SHIFT'),
+        ['macro', definitions, at(header, '#define SHIFT', 'SHIFT')]);
+    assert.deepEqual(binding(graph, source, 'return SHIFT; }', 'SHIFT'),
+        ['variable', program, at(source, 'float SHIFT)', 'SHIFT')]);
+    assert.deepEqual(binding(graph, source, 'AfterDefine() { return SHIFT(2); }', 'SHIFT'),
+        ['macro', program, at(source, '#define SHIFT', 'SHIFT')]);
+    assert.deepEqual(binding(graph, source, 'ADVANCE(step);', 'ADVANCE'),
+        ['macro', program, at(source, '#define ADVANCE', 'ADVANCE')]);
+    assert.equal(binding(graph, source, '(step) + SCALE', 'step'), undefined);
+});
+
+test('selects definitions through active includes without inferring one under an uncertain branch', async () => {
+    const workspace = conditional();
+    const {source, header} = workspace;
+    const use = 'return Result;';
+    const bright = await build(workspace, {macros: new Map([['BRIGHT_MODE', '1']])});
+    const dim = await build(workspace);
+    const uncertain = await build(workspace, {macros: new Map([['BRIGHT_MODE', unknownMacro]])});
+    assert.equal(bright.complete, true);
+    assert.equal(dim.complete, true);
+    assert.deepEqual(binding(bright, source, use, 'Result'),
+        ['variable', definitions, at(header, 'float Result', 'Result')]);
+    assert.deepEqual(binding(dim, source, use, 'Result'),
+        ['variable', program, at(source, 'float Result', 'Result')]);
+    assert.equal(binding(uncertain, source, use, 'Result'), undefined);
+});
+
+test('withholds rename when a shared physical reference binds differently across Pass contexts', async () => {
+    const workspace = conditional();
+    const {source, header} = workspace;
+    const bright = await build(workspace, {macros: new Map([['BRIGHT_MODE', '1']])});
+    const dim = await build(workspace);
+    const use = at(source, 'return Result;', 'Result');
+    const declaration = at(header, 'float Result', 'Result');
+    const single = indexHlslSymbol([bright], program, use, 'RenamedResult');
+    assert.equal(single.safe, true);
+    assert.equal(single.conflict, false);
+    assert.equal(indexHlslSymbol([bright, dim], program, use, 'RenamedResult'), undefined);
+
+    const across = indexHlslSymbol([bright, dim], definitions, declaration, 'RenamedResult');
+    assert.equal(across.safe, false);
+    assert.equal(across.conflict, false);
+    assert.equal(across.chosen.declaration.file, definitions);
+});
+
+test('withholds rename when another Pass may include the declaration under an unknown condition', async () => {
+    const workspace = fixture(['#include "Definitions.hlsl"', 'float Read() { return Tone; }'], ['float Tone;']);
+    const certain = await build(workspace);
+    const other = path.join(root, 'Other.shader');
+    const text = ['#if BRIGHT_MODE', '#include "Definitions.hlsl"', '#endif', 'float MaybeRead() { return Tone; }'].join('\r\n');
+    const pass = {...workspace.pass, file: other, id: other, segments: [{offset: 0, text}]};
+    const uncertain = await buildHlslSymbolGraph(pass, async file => file === other ? text : workspace.read(file),
+        workspace.resolve, () => false, {macros: new Map([['BRIGHT_MODE', unknownMacro]])});
+
+    const declaration = at(workspace.header, 'float Tone;', 'Tone');
+    assert.equal(indexHlslSymbol([certain], definitions, declaration, 'ToneRenamed').safe, true);
+    assert.ok(uncertain.possibleIncludes.has(definitions));
+    assert.equal(indexHlslSymbol([certain, uncertain], definitions, declaration, 'ToneRenamed').safe, false);
+});
