@@ -41,6 +41,7 @@ export async function analyzeVariant(
     cancelled: () => boolean,
     environment: VariantEnvironment = {},
     prelude: readonly string[] = [],
+    legacyOrdinaryPragmas?: (file: string) => boolean,
 ): Promise<VariantAnalysis> {
     const sources: VariantSource[] = [];
     const macroNames = new Set<string>();
@@ -85,7 +86,8 @@ export async function analyzeVariant(
                 const text = textCache.get(target) ?? await read(target);
                 if (text === undefined) return;
                 textCache.set(target, text);
-                return visit(target, text, [{text, offset: 0}], includeMacros, pragmas && includePragmas);
+                const forwardsPragmas = includePragmas || legacyOrdinaryPragmas?.(target) === true;
+                return visit(target, text, [{text, offset: 0}], includeMacros, pragmas && forwardsPragmas);
             }, capture);
             macros = parsed.macros;
             complete &&= parsed.complete;

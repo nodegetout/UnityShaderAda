@@ -316,9 +316,9 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
     }));
     if (env.version && /^2019\./.test(env.version)) {
         const {groups, skippedKeywords, implicitKeywords} = readVariantPragmas(segments.map(segment => segment.text));
-        return {env, resolve, groups: applyVariantSkips(groups, skippedKeywords), implicitKeywords, origins: {}, incomplete: false};
+        return {env, resolve, groups: applyVariantSkips(groups, skippedKeywords), implicitKeywords, origins: {}, incomplete: false, legacyOrdinaryInclude: undefined};
     }
-    // Unity 2022.3.62f3 accepts variant pragmas from ordinary project includes on Metal.
+    // Unity 2022.3.62f3 accepts Unity pragmas from ordinary project includes on Metal.
     const legacyOrdinaryInclude = env.version?.startsWith('2022.3.') ? (file: string) =>
         isUnityProjectSource(env.root, file) || /^Library[\\/]PackageCache[\\/]/.test(path.relative(env.root, file)) : undefined;
     const catalog = await readPassVariantGroups({file: pass.file, segments}, readSource, resolve,
@@ -326,7 +326,7 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
     const origins = Object.fromEntries(catalog.locations.filter(location => location.file !== pass.file)
         .map(location => [location.groupId, {uri: pathToFileURL(location.file).href, line: location.line}]));
     const {skippedKeywords, implicitKeywords} = readVariantPragmas(catalog.pragmaSources);
-    return {env, resolve, groups: applyVariantSkips(catalog.groups, skippedKeywords), implicitKeywords, origins, incomplete: catalog.incomplete};
+    return {env, resolve, groups: applyVariantSkips(catalog.groups, skippedKeywords), implicitKeywords, origins, incomplete: catalog.incomplete, legacyOrdinaryInclude};
 }
 
 async function preview(doc: TextDocument, offset: number, token: CancellationToken, forDiagnostics = false) {
@@ -342,7 +342,7 @@ function passVariantEnvironment(doc: TextDocument, pass: ShaderPassContext): Var
 }
 
 async function previewInPass(doc: TextDocument, offset: number, token: CancellationToken, pass: ShaderPassContext,
-    {groups, implicitKeywords, env, resolve, incomplete}: Awaited<ReturnType<typeof variantCatalog>>, forDiagnostics = false) {
+    {groups, implicitKeywords, env, resolve, incomplete, legacyOrdinaryInclude}: Awaited<ReturnType<typeof variantCatalog>>, forDiagnostics = false) {
     if (incomplete || token.isCancellationRequested) return;
     const environment = passVariantEnvironment(doc, pass);
     const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {}, environment, env.version);
@@ -355,7 +355,7 @@ async function previewInPass(doc: TextDocument, offset: number, token: Cancellat
     const prelude = forDiagnostics && env.editorIncludes && /^CGPROGRAM\b/.test(pass.segments[0]?.text ?? '')
         ? ['HLSLSupport.cginc', 'UnityShaderVariables.cginc'] : [];
     const analysis = await analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, readSource,
-        resolve, () => token.isCancellationRequested, environment, prelude);
+        resolve, () => token.isCancellationRequested, environment, prelude, legacyOrdinaryInclude);
     return {analysis, env, keywords: groups.flatMap(group => group.keywords)};
 }
 
