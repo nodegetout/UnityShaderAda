@@ -51,6 +51,8 @@ import { configureInactiveBranchCommand, setVariantKeywordCommand, variantReques
 import { variantKeywordGroups, variantKeywordStatus, variantKeywordTokens } from './variantKeywordTokens';
 import { graphicsApis, platformClasses, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
+import { compilerPragmaCompletion, compilerPragmaHover } from './compilerPragma';
+import { declaredShaderKeywords } from './shaderKeywordCompletion';
 import { unknownMacro } from './preprocessor';
 import { inCommentOrString, shaderKeywords } from './shaderCompletion';
 import { shaderLabDocumentation } from './shaderLabDocumentation';
@@ -1407,6 +1409,17 @@ connection.onHover(async (request, token) => {
             ]};
         }
     }
+    if ((isShaderLab(doc) || doc.languageId === 'hlsl') && compilerPragmaCompletion(source, offset) &&
+        visibleSegments(source, offset, isShaderLab(doc)).length) {
+        const evaluated = await preview(doc, offset, token);
+        if (evaluated?.analysis.active?.inactive.some(range => range.start <= offset && offset < range.end)) return;
+        const env = evaluated?.env ?? await environment(doc, selectedPasses.get(doc.uri)?.file);
+        const item = compilerPragmaHover(source, offset, env.version);
+        if (item && !token.isCancellationRequested) {
+            return {contents: {kind: MarkupKind.Markdown, value: `**${item.label}**\n\n${item.documentation}`},
+                range: sourceRange(doc, item)};
+        }
+    }
     const targetLocation = await target(doc, offset, token);
     const result = Array.isArray(targetLocation) ? targetLocation[0] : targetLocation;
     const segments = isCsharp(doc) ? [] : visibleSegments(source, offset, isShaderLab(doc));
@@ -1645,6 +1658,28 @@ connection.onCompletion(async (request, token) => {
         }
     }
     if (inCommentOrString(source.slice(0, offset))) return [];
+    const compiler = active && compilerPragmaCompletion(source, offset);
+    if (compiler) {
+        const env = evaluated?.env ?? await environment(doc, selectedPasses.get(doc.uri)?.file);
+        let keywords: readonly string[] = [];
+        if (compiler.slot === 'keyword') {
+            keywords = evaluated?.keywords ?? declaredShaderKeywords(embedded.map(segment => segment.text));
+            if (!evaluated) {
+                const pass = await currentPass(doc, offset);
+                if (pass) {
+                    const catalog = await variantCatalog(doc, pass, token);
+                    keywords = [...new Set([...keywords, ...catalog.groups.flatMap(group => group.keywords)])];
+                }
+            }
+        }
+        const completion = compilerPragmaCompletion(source, offset, keywords, env.version);
+        if (!completion || token.isCancellationRequested) return [];
+        const range = sourceRange(doc, completion);
+        return completion.items.map(item => ({label: item.label, detail: item.detail,
+            documentation: {kind: MarkupKind.Markdown, value: item.documentation},
+            kind: completion.slot === 'keyword' ? CompletionItemKind.Keyword : CompletionItemKind.EnumMember,
+            textEdit: TextEdit.replace(range, item.label)}));
+    }
     const member = active && hlslMemberAccess(active, offset);
     if (member) {
         const binding = await hlslMemberBinding(doc, embedded, evaluated, member, token);
