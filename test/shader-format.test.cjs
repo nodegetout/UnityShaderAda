@@ -286,3 +286,60 @@ test('limits Allman changes to original selected lines and preserves the final n
     assert.equal(formatShader('void F() {', options), 'void F()\n{');
     assert.equal(formatShader('void F()\rif (x) {', options), 'void F()\rif (x)\r{');
 });
+
+test('attaches recognizable block braces when both lines are selected and preserves comments', () => {
+    const input = [
+        'Shader "Example"', '{', 'SubShader', '{', 'Pass', '{', 'HLSLPROGRAM',
+        'namespace Outer', '{ /* opener */', 'void F()', '{',
+        'if (ready) // preserve the comment line', '{', 'Work();', '}', 'else', '{', 'Other();', '}',
+        '}', '}', 'ENDHLSL', '}', '}', '}', '',
+    ].join('\r\n');
+    const options = {shaderlab: true, tabSize: 2, insertSpaces: true, braceStyle: 'attach'};
+    const formatted = formatShader(input, options);
+    assert.match(formatted, /^Shader "Example" \{\r\n  SubShader \{\r\n    Pass \{/);
+    assert.match(formatted, /namespace Outer \{ \/\* opener \*\/\r\n {10}void F\(\) \{/);
+    assert.match(formatted, /if \(ready\) \/\/ preserve the comment line\r\n {12}\{\r\n {14}Work\(\);/);
+    assert.match(formatted, /else \{\r\n {14}Other\(\);/);
+    assert.equal(formatShader(formatted, options), formatted);
+    assert.equal(formatShader(formatShader(formatted, {...options, braceStyle: 'allman'}), options), formatted);
+    assert.equal(formatShader('void F()\n{\n}\n', {...options, shaderlab: false, startLine: 1, endLine: 1}),
+        'void F()\n{\n}\n');
+});
+
+test('spaces HLSL assignments and trims eligible rows without changing lexical content', () => {
+    const source = [
+        '#define OBJ a=b \\',
+        ' x+=y   ',
+        'void F() {  ',
+        'int x=2;  ',
+        'x<<=1;',
+        'x = (x!=2);',
+        'x=Cond(x<=1, x>=0);',
+        'TEXT(x=y);',
+        'PACK(',
+        'left=right);',
+        'array[x=2]=4;',
+        'x/* =   */ =2; // keep ==   ',
+        'const string T="== a+=b //";',
+        '/* keep trailing whitespace   ',
+        ' and its original indentation */  ',
+        '   ',
+        '}',
+    ].join('\n');
+    const options = {shaderlab: false, tabSize: 2, insertSpaces: true, spaceAroundAssignment: true,
+        trimTrailingWhitespace: true, insertFinalNewline: true};
+    const expected = [
+        '#define OBJ a=b \\', ' x+=y   ', 'void F() {', '  int x = 2;', '  x <<= 1;', '  x = (x!=2);',
+        '  x = Cond(x<=1, x>=0);', '  TEXT(x=y);', '  PACK(', '  left=right);', '  array[x=2] = 4;',
+        '  x/* =   */ =2; // keep ==   ', '  const string T = "== a+=b //";',
+        '  /* keep trailing whitespace   ', ' and its original indentation */  ', '', '}', '',
+    ].join('\n');
+    assert.equal(formatShader(source, options), expected);
+    assert.equal(formatShader(expected, options), expected);
+    assert.equal(formatShader(source, {...options, startLine: 3, endLine: 4}),
+        source.replace('int x=2;  \nx<<=1;', '  int x = 2;\n  x <<= 1;'));
+    assert.equal(formatShader('float x;\r\n\r\n', {...options, insertFinalNewline: false}), 'float x;');
+    assert.equal(formatShader('#define LINE x \\\n', {...options, insertFinalNewline: false}), '#define LINE x \\\n');
+    assert.equal(formatShader('float x; \\  ', options), 'float x; \\  ');
+    assert.equal(formatShader('#define LINE x \\  \nx=y;   \n', options), '#define LINE x \\  \nx=y;   \n');
+});

@@ -74,33 +74,35 @@
         "unityShaderAda.formatting.tagsSingleLine": {
           "type": "boolean",
           "default": false,
-          "scope": "resource",
+          "scope": "language-overridable",
           "description": "Collapse complete ShaderLab Tags blocks to a single line when formatting."
         },
         "unityShaderAda.formatting.indentCbuffer": {
           "type": "boolean",
           "default": false,
-          "scope": "resource",
+          "scope": "language-overridable",
           "description": "Indent the contents of paired Unity CBUFFER macros when formatting."
         },
         "unityShaderAda.formatting.indentIncludeGuard": {
           "type": "boolean",
           "default": true,
-          "scope": "resource",
+          "scope": "language-overridable",
           "description": "Count a file-wide HLSL header include guard as an indentation level in the hierarchy preprocessor style."
         },
         "unityShaderAda.formatting.braceStyle": {
           "type": "string",
           "enum": [
             "preserve",
-            "allman"
+            "allman",
+            "attach"
           ],
           "enumDescriptions": [
             "Keep opening braces on their original lines.",
-            "Move attached opening braces at the end of a line to their own line."
+            "Move attached opening braces at the end of a line to their own line.",
+            "Join standalone opening braces to their preceding declaration or control statement."
           ],
           "default": "preserve",
-          "scope": "resource",
+          "scope": "language-overridable",
           "description": "Control the placement of opening braces when formatting ShaderLab and HLSL."
         },
         "unityShaderAda.formatting.preprocessorStyle": {
@@ -118,8 +120,14 @@
             "Keep directive lines as written and indent code by its scope."
           ],
           "default": "hierarchy",
-          "scope": "resource",
+          "scope": "language-overridable",
           "description": "Control preprocessor indentation when formatting ShaderLab and HLSL."
+        },
+        "unityShaderAda.formatting.spaceAroundAssignment": {
+          "type": "boolean",
+          "default": false,
+          "scope": "language-overridable",
+          "description": "Put spaces around HLSL assignment operators outside parentheses and brackets."
         },
         "unityShaderAda.renderDoc.pythonExecutable": {
           "type": "string",
@@ -318,6 +326,7 @@
     "test:host": "npm run compile && node test/host/run.cjs"
   },
   "dependencies": {
+    "editorconfig": "2.0.1",
     "vscode-languageclient": "9.0.1",
     "vscode-languageserver": "9.0.1",
     "vscode-languageserver-textdocument": "1.0.12"
@@ -326,5 +335,10 @@
     "@types/node": "20.19.43",
     "@types/vscode": "1.85.0",
     "typescript": "5.8.3"
+  },
+  "overrides": {
+    "editorconfig": {
+      "minimatch": "3.1.5"
+    }
   }
 }

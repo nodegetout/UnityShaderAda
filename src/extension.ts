@@ -10,6 +10,7 @@ import { setupRenderDocFrameView } from './renderDocFrameView';
 import { hdrpDeprecatedNotification } from './hdrpNotice';
 import { setupHlslArgumentEditor } from './hlslArgumentEditor';
 import {setupHlslDocEditor} from './hlslDocEditor';
+import {setupShaderFormatting} from './shaderFormatEditor';
 import { workspaceProjectFilesRequest } from './editor';
 
 let client: LanguageClient | undefined;
@@ -36,6 +37,7 @@ export async function activate(context: vscode.ExtensionContext) {
         return files.filter(file => file.scheme === 'file').map(file => file.toString());
     }));
     await client.start();
+    setupShaderFormatting(context);
     setupHlslArgumentEditor(context, client);
     setupHlslDocEditor(context);
     setupVariantEditor(context, client);

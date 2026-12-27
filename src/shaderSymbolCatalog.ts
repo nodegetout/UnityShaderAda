@@ -12,6 +12,8 @@ export const shaderSymbolKinds: Record<ShaderSourceSymbol['kind'], SymbolKind> =
     property: SymbolKind.Property,
     function: SymbolKind.Function,
     kernel: SymbolKind.Function,
+    namespace: SymbolKind.Namespace,
+    typedef: SymbolKind.TypeParameter,
     struct: SymbolKind.Struct,
     field: SymbolKind.Field,
     method: SymbolKind.Method

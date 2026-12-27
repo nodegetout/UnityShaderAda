@@ -4,6 +4,7 @@ import type {Segment} from './shader';
 interface NamespaceScope {
     path: string;
     segment: Segment;
+    declaration?: {name: string; start: number; end: number; extent: {start: number; end: number}; parentStart?: number};
 }
 
 const identifier = /^[A-Za-z_]\w*$/;
@@ -20,8 +21,11 @@ export function hlslNamespaceScopes(segment: Segment, inherited = ''): Namespace
         const name = tokens[index + 1]?.[0];
         if (parent && token[0] === 'namespace' && identifier.test(name ?? '') && tokens[index + 2]?.[0] === '{') {
             const open = tokens[index + 2].index! + 1;
-            const scope = {path: parent.path ? parent.path + '::' + name : name,
-                segment: {offset: segment.offset + open, text: segment.text.slice(open)}};
+            const start = segment.offset + tokens[index + 1].index;
+            const scope: NamespaceScope = {path: joinHlslNamespace(parent.path, name),
+                segment: {offset: segment.offset + open, text: segment.text.slice(open)},
+                declaration: {name, start, end: start + name.length, parentStart: parent.declaration?.start,
+                    extent: {start: segment.offset + token.index, end: segment.offset + segment.text.length}}};
             scopes.push(scope);
             braces.push(scope);
             index += 2;
@@ -29,7 +33,10 @@ export function hlslNamespaceScopes(segment: Segment, inherited = ''): Namespace
             braces.push(undefined);
         } else if (token[0] === '}') {
             const scope = braces.pop();
-            if (scope) scope.segment.text = segment.text.slice(scope.segment.offset - segment.offset, token.index);
+            if (scope?.declaration) {
+                scope.segment.text = segment.text.slice(scope.segment.offset - segment.offset, token.index);
+                scope.declaration.extent.end = segment.offset + token.index + 1;
+            }
         }
     }
     return scopes;

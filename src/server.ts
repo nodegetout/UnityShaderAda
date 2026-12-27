@@ -6,7 +6,7 @@ import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
     Location, Range, CompletionItemKind, DiagnosticSeverity, DiagnosticTag,
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification,
-    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, LSPErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat,
+    Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, LSPErrorCodes, MarkupKind, InsertTextFormat,
     SemanticTokensBuilder, SemanticTokenTypes, SemanticTokenModifiers, Diagnostic, CodeAction, CodeActionKind, CodeActionTriggerKind,
     CodeLens, CodeLensRefreshRequest
 } from 'vscode-languageserver/node';
@@ -77,11 +77,9 @@ import { shaderOutline } from './outline';
 import {shaderSourceSuffix, shaderSourceSymbols} from './shaderSymbols';
 import {buildHlslSymbolGraph, hlslGraphOccurrence, indexHlslSymbol, type HlslSymbolGraph} from './hlslSymbolGraph';
 import { findWorkspaceShaderSymbols, invalidateShaderSymbolCatalog, workspaceShaderSymbols } from './shaderSymbolCatalog';
-import { formatShader, ShaderPreprocessorStyle } from './shaderFormat';
 import { shaderDelimiterIssues } from './shaderDelimiterDiagnostics';
 import { inactiveInAllSyntaxCopies, variantDelimiterIssues, variantSyntaxCopies,
     type VariantSyntaxCopy } from './variantSyntaxDiagnostics';
-import { shaderTagsFormattingEdits } from './shaderTagsFormatting';
 import { macEditorIncludes, windowsEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
 import { canCheckStaticEntries, shaderProgramEntries } from './entries';
@@ -146,7 +144,6 @@ connection.onInitialize(params => {
             textDocumentSync: TextDocumentSyncKind.Incremental,
             definitionProvider: true, documentSymbolProvider: true, workspaceSymbolProvider: true, foldingRangeProvider: true,
             referencesProvider: true, renameProvider: {prepareProvider: true}, codeLensProvider: {},
-            documentFormattingProvider: true, documentRangeFormattingProvider: true,
             signatureHelpProvider: {triggerCharacters: ['(', ',', '['], retriggerCharacters: [',']},
             completionProvider: { triggerCharacters: ['"', '/', '\\', '.', ':'] }, hoverProvider: true,
             semanticTokensProvider: {legend: semanticLegend, full: true},
@@ -1876,66 +1873,6 @@ connection.languages.semanticTokens.on((request, token) => {
     return builder.build();
 });
 
-async function formattingEdits(uri: string, options: FormattingOptions, selection?: Range): Promise<TextEdit[]> {
-    const doc = documents.get(uri);
-    if (!doc || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return [];
-    const [collapseTags, indentCbuffer, preprocessorSetting, braceStyle, indentIncludeGuard] = await connection.workspace.getConfiguration([
-        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.tagsSingleLine'},
-        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.indentCbuffer'},
-        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.preprocessorStyle'},
-        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.braceStyle'},
-        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.indentIncludeGuard'}
-    ]);
-    const current = doc.getText();
-    const startLine = selection?.start.line;
-    const endLine = selection && selection.end.line - Number(selection.end.character === 0);
-    const preprocessorStyles: readonly ShaderPreprocessorStyle[] = ['hierarchy', 'followCode', 'flushLeft', 'preservePreprocessor'];
-    const preprocessorStyle = preprocessorStyles.includes(preprocessorSetting) ? preprocessorSetting : 'hierarchy';
-    const shaderlab = isShaderLab(doc);
-    const includeFile = !shaderlab && /\.(?:cginc|hlsli?|hlslinc)$/i.test(fileURLToPath(doc.uri));
-    const formatOptions = {...options, shaderlab, startLine, endLine, indentCbuffer: indentCbuffer === true, preprocessorStyle,
-        includeFile, indentIncludeGuard: indentIncludeGuard !== false};
-    const tags = shaderlab && collapseTags === true ? shaderTagsFormattingEdits(current) : [];
-    const selected = selection ? tags.filter(edit =>
-        edit.start >= doc.offsetAt(selection.start) && edit.end <= doc.offsetAt(selection.end)) : tags;
-    if (braceStyle === 'allman') {
-        const tagEdits = selected.map(edit => TextEdit.replace(sourceRange(doc, edit), edit.text));
-        const removedLines = tagEdits.reduce((count, edit) => count + edit.range.end.line - edit.range.start.line, 0);
-        const withTags = TextDocument.applyEdits(doc, tagEdits);
-        const formatted = formatShader(withTags, {...formatOptions, braceStyle,
-            endLine: endLine === undefined ? undefined : endLine - removedLines});
-        if (formatted === current) return [];
-
-        // Both transforms are confined to the selected lines, but may change their count.
-        const start = startLine === undefined ? 0 : doc.offsetAt(Position.create(startLine, 0));
-        const end = endLine === undefined ? current.length : doc.offsetAt(Position.create(endLine + 1, 0));
-        const text = formatted.slice(start, formatted.length - (current.length - end));
-        return [TextEdit.replace(sourceRange(doc, {start, end}), text)];
-    }
-
-    const formatted = formatShader(current, formatOptions);
-    if (current === formatted && !selected.length) return [];
-    const lines = current.split(/\r\n|\n|\r/);
-    const edits: TextEdit[] = [];
-    let nextTag = 0;
-    for (const [line, result] of formatted.split(/\r\n|\n|\r/).entries()) {
-        if (lines[line] === result) continue;
-        const before = /^[ \t]*/.exec(lines[line])![0];
-        const after = /^[ \t]*/.exec(result)![0];
-        const lineStart = doc.offsetAt(Position.create(line, 0));
-        while (selected[nextTag] && selected[nextTag].end <= lineStart) nextTag++;
-        const tag = selected[nextTag];
-        if (tag && lineStart >= tag.start) {
-            if (lineStart === tag.start) tag.text = after + tag.text;
-            continue;
-        }
-        edits.push(TextEdit.replace(Range.create(line, 0, line, before.length), after));
-    }
-    return [...edits, ...selected.map(edit => TextEdit.replace(sourceRange(doc, edit), edit.text))];
-}
-
-connection.onDocumentFormatting(({textDocument, options}) => formattingEdits(textDocument.uri, options));
-connection.onDocumentRangeFormatting(({textDocument, options, range}) => formattingEdits(textDocument.uri, options, range));
 connection.onCompletion(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return [];
