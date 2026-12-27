@@ -85,6 +85,17 @@ export function hlslSignatureSelection(segment: Segment, offset: number) {
     return {selection: {name: local.token.name, offset: local.token.start, occurrence: local}, parameter};
 }
 
+export function hlslReturnTypeSelection(segment: Segment, offset: number) {
+    const scanned = occurrences(scanHlslFunctionBindings(segment));
+    for (const occurrence of scanned) {
+        if (occurrence.kind === 'entry' || occurrence.token.qualified) continue;
+        const ranges = occurrence.kind === 'declaration' && occurrence.token.returnTypeRange ?
+            [occurrence.token.returnTypeRange, occurrence.token] : [occurrence.token];
+        const range = ranges.find(item => item.start <= offset && offset <= item.end);
+        if (range) return {selection: {name: occurrence.token.name, offset: occurrence.token.start, occurrence}, range};
+    }
+}
+
 function key(occurrence: FunctionOccurrence) {
     return occurrence.source.file + '\0' + occurrence.token.start;
 }

@@ -1,12 +1,9 @@
 import type {FunctionOccurrence, HlslFunctionIndexInputs, HlslFunctionSelection} from './hlslFunctionIndex';
-import {hlslSignatureArguments, hlslStableSignatureType} from './hlslSignatureArgument';
+import {hlslSignatureArguments, hlslSignatureTypeAlternatives, hlslStableSignatureType} from './hlslSignatureArgument';
 import {collectSignatureEdits, hasEditableSignature, sameSignatureBindings, type BoundSignature,
     type HlslSignaturePlan, type SignatureReplacement} from './hlslSignaturePlan';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
 import {withoutComments} from './shader';
-
-const portableNumeric = /^(int|uint|float)([2-4](?:x[2-4])?)?$/;
-const types = ['float', 'int', 'uint'];
 
 function parameterTypeEdits(occurrence: FunctionOccurrence, index: number, from: string, to: string): SignatureReplacement[] | undefined {
     if (!hasEditableSignature(occurrence) || !hlslStableSignatureType(to, occurrence.macros)) return;
@@ -55,15 +52,12 @@ export async function hlslParameterTypeChanges(selection: HlslFunctionSelection,
     input: HlslFunctionIndexInputs, bound: BoundSignature): Promise<HlslSignaturePlan[]> {
     if (bound.definition.kind !== 'declaration') return [];
     const parameter = bound.definition.token.parameters[index];
-    const match = parameter && portableNumeric.exec(parameter.type);
-    if (!match) return [];
+    if (!parameter) return [];
     const name = selection.occurrence.kind === 'declaration' ?
         selection.occurrence.token.parameters[index]?.name : parameter.name;
     const plans: HlslSignaturePlan[] = [];
-    for (const base of types) {
+    for (const target of hlslSignatureTypeAlternatives(parameter.type)) {
         if (input.cancelled()) return [];
-        if (base === match[1]) continue;
-        const target = base + (match[2] ?? '');
         const edits = collectSignatureEdits(bound, occurrence => parameterTypeEdits(occurrence, index, parameter.type, target));
         if (edits && await sameSignatureBindings(selection, file, input, bound, edits))
             plans.push({title: `Change parameter '${name}' type to '${target}'`, files: [...edits.values()]});

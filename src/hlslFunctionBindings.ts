@@ -30,6 +30,7 @@ export interface HlslFunctionDeclaration extends Occurrence {
     semantic?: true;
     external?: true;
     returnType?: string;
+    returnTypeRange?: OffsetRange;
     prototype: boolean;
     qualified: boolean;
     definition?: OffsetRange & {body: number};
@@ -297,13 +298,17 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
                 parameters.length = 0;
             if (parameters.every(item => item !== undefined)) {
                 const type = namePrefix.replace(/^(?:(?:inline|static|extern|const|precise|volatile)\s+)*/, '');
+                const plainType = namePrefix.replace(/^(?:(?:inline|static)\s+)*/, '');
+                const typeStart = plainType === type && word(i - 1) === type ? segment.offset + tokens[i - 1].index : undefined;
                 const bodyEnd = word(after) === '{' ? close.get(after) : undefined;
                 const definition = bodyEnd === undefined ? undefined : {start: segment.offset + tokens[statement].index,
                     body: segment.offset + tokens[after].index, end: segment.offset + tokens[bodyEnd].index + 1};
                 declarations.push({...occurrence, qualified: occurrence.qualified || scopes.includes(false), parameters, list: list(),
                     ...(semantic ? {semantic: true} : {}), ...(prefix.includes('[') ? {attributed: true} : {}),
                     ...(/\b(?:extern|export)\b/.test(namePrefix) ? {external: true} : {}),
-                    ...(identifier.test(type) ? {returnType: type} : {}), ...(definition ? {definition} : {}), prototype: word(after) === ';'});
+                    ...(identifier.test(type) ? {returnType: type} : {}),
+                    ...(typeStart === undefined ? {} : {returnTypeRange: {start: typeStart, end: typeStart + type.length}}),
+                    ...(definition ? {definition} : {}), prototype: word(after) === ';'});
                 continue;
             }
             parsed.uncertainNames.add(name);

@@ -32,7 +32,7 @@ import { shaderReferences, shaderReferenceCompletion } from './shaderReferences'
 import { computeKernelContexts, computeKernels, isKernelCompletion } from './computeKernels';
 import { findLocalBinding, isHlslIdentifierForRename, renameLocalBinding, visibleSourceSymbols } from './sourceSymbols';
 import { hlslRefactorContext, HlslSource } from './hlslRefactorMacros';
-import { hlslFunctionSelection, hlslPrograms, hlslSignatureSelection, indexHlslFunction } from './hlslFunctionIndex';
+import { hlslFunctionSelection, hlslPrograms, hlslReturnTypeSelection, hlslSignatureSelection, indexHlslFunction } from './hlslFunctionIndex';
 import { hlslChangeSignature } from './hlslChangeSignature';
 import type { HlslArgumentConfiguration } from './hlslAddParameter';
 import type { HlslSignaturePlan } from './hlslSignaturePlan';
@@ -814,19 +814,21 @@ async function functionShaderBinding(doc: TextDocument, offset: number, token: C
 }
 
 async function analyzeSignatureActions(doc: TextDocument, start: number, end: number, token: CancellationToken,
-    parameterTypeChanges = false) {
+    includeTypes = false) {
     const segment = refactorSegment(doc, start);
-    const selected = segment && hlslSignatureSelection(segment, start);
-    if (!segment || !selected) return;
-    const {selection, parameter} = selected;
-    if (end > selection.occurrence.token.list.slots[parameter].end) return;
+    if (!segment) return;
+    const selected = hlslSignatureSelection(segment, start);
+    const returnType = includeTypes && !selected ? hlslReturnTypeSelection(segment, start) : undefined;
+    const selection = selected?.selection ?? returnType?.selection;
+    const rangeEnd = selected ? selected.selection.occurrence.token.list.slots[selected.parameter].end : returnType?.range.end;
+    if (!selection || rangeEnd === undefined || end > rangeEnd) return;
     const workspace = await hlslRefactorWorkspace(doc, segment, start, token, true);
     if (!workspace) return;
     const {file, inputs, standaloneInclude, activePrograms} = workspace;
     let configuration: HlslArgumentConfiguration | undefined;
-    const plans = await hlslChangeSignature(selection, parameter, file, inputs,
+    const plans = await hlslChangeSignature(selection, selected?.parameter, file, inputs,
         standaloneInclude ? {...inputs, programs: activePrograms} : undefined,
-        {configureArguments: value => {configuration = value;}, parameterTypeChanges});
+        {configureArguments: value => {configuration = value;}, parameterTypeChanges: includeTypes});
     if (token.isCancellationRequested) return;
     return {workspace, plans, configuration};
 }

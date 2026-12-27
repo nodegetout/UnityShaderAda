@@ -3,6 +3,7 @@ import {indexHlslFunction, type FunctionOccurrence, type HlslFunctionIndexInputs
     type HlslFunctionSelection} from './hlslFunctionIndex';
 import {hlslAddParameter, type HlslArgumentConfiguration} from './hlslAddParameter';
 import {hlslParameterTypeChanges} from './hlslParameterType';
+import {hlslReturnTypeChanges} from './hlslReturnType';
 import {hlslSignatureArguments} from './hlslSignatureArgument';
 import {collectSignatureEdits, hasEditableSignature, sameSignatureBindings, signatureSlotRemoval,
     type EditableSignature, type HlslSignaturePlan, type SignatureReplacement} from './hlslSignaturePlan';
@@ -100,7 +101,7 @@ interface HlslSignatureOptions {
     parameterTypeChanges?: boolean;
 }
 
-export async function hlslChangeSignature(sel: HlslFunctionSelection, index: number, file: string,
+export async function hlslChangeSignature(sel: HlslFunctionSelection, index: number | undefined, file: string,
     inputs: HlslFunctionIndexInputs, fallback?: HlslFunctionIndexInputs,
     options?: HlslSignatureOptions): Promise<HlslSignaturePlan[]> {
     if (sel.occurrence.kind === 'entry' || hlslIntrinsic(sel.name) || specialFunctions.test(sel.name)) return [];
@@ -111,10 +112,11 @@ export async function hlslChangeSignature(sel: HlslFunctionSelection, index: num
         input = {...fallback, signature: true};
         bound = await indexHlslFunction(sel, file, input);
     }
-    if (!bound && sel.occurrence.kind === 'call' && !input.cancelled())
+    if (!bound && index !== undefined && sel.occurrence.kind === 'call' && !input.cancelled())
         return hlslAddParameter(sel, index, file, primary, input === primary ? undefined : input, options?.configureArguments);
     if (!bound || bound.ambiguous || !bound.safe || bound.definition.kind !== 'declaration' || input.cancelled() ||
         bound.occurrences.some(occurrence => occurrence.kind === 'entry')) return [];
+    if (index === undefined) return hlslReturnTypeChanges(sel, file, input, bound);
     const parameters = bound.definition.token.parameters;
     if (index < 0 || index >= parameters.length) return [];
     const name = sel.occurrence.kind === 'declaration' ? sel.occurrence.token.parameters[index]?.name :

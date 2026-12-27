@@ -11,6 +11,12 @@ interface Argument {
 }
 
 const stableNumeric = /^(?:bool|int|uint|float|double)(?:[2-4](?:x[2-4])?)?$/;
+const portableNumeric = /^(int|uint|float)([2-4](?:x[2-4])?)?$/;
+
+export function hlslSignatureTypeAlternatives(type: string) {
+    const match = portableNumeric.exec(type);
+    return match ? ['float', 'int', 'uint'].filter(base => base !== match[1]).map(base => base + (match[2] ?? '')) : [];
+}
 
 function sameShape(left: HlslNumericShape, right: HlslNumericShape) {
     return left.kind === right.kind && left.rows === right.rows && left.columns === right.columns;
