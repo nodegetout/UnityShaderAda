@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.61.0 自定义 include 搜索路径
+
+在工程的 VS Code 设置中配置 `unityShaderAda.includeSearchPaths`，按顺序填写绝对路径或相对于 Unity 工程根目录的路径。补全、F12、符号和诊断先查找源码所在目录和 Unity Editor 的 include，再查这些附加目录。显式的 `Assets/…` 和 `Packages/…` 仍按 Unity 路径规则查找。此设置用于 VS Code 编辑和变体预览，Unity 编译时使用自身的 include 规则。
+
+[VS Code 与 Unity 复现](tests/unity-custom-include-paths/README.md) · [ShaderLab Kit 配置](https://marketplace.visualstudio.com/items?itemName=rgx-studio.shaderlab-kit)
+
 ### 0.60.0 重置 Unity 工程的变体关键字
 
 通过变体选择器或命令面板中的 **Reset Project Variant Keywords**，将当前 Unity 工程的 Shader Pass 和 Compute Kernel 恢复为声明的默认关键字。共享 include 按所选 Pass 找到所属工程。已选择的 Pass、Kernel、图形目标和静态模式会保留。命令在 VS Code 中更新预览状态。
