@@ -1,0 +1,20 @@
+#pragma kernel LiteralOwner OWNER_LITERAL=1
+#pragma kernel ComputedOwner OWNER_COMPUTED=1
+#pragma kernel FallbackKernel
+
+#if defined(OWNER_LITERAL)
+#include "KernelShared.hlsl"
+uint KernelValue() { return ReadOwner(); } // DIRECT_LITERAL
+#elif defined(OWNER_COMPUTED)
+#define OWNER_HEADER "KernelShared.hlsl"
+#include OWNER_HEADER
+uint KernelValue() { return ReadOwner(); } // DIRECT_COMPUTED
+#else
+#include "KernelFallback.hlsl"
+uint KernelValue() { return ReadOwner(); } // DIRECT_FALLBACK
+#endif
+
+RWStructuredBuffer<uint> Output;
+[numthreads(1,1,1)] void LiteralOwner(uint3 tid : SV_DispatchThreadID) { Output[tid.x] = KernelValue(); }
+[numthreads(1,1,1)] void ComputedOwner(uint3 tid : SV_DispatchThreadID) { Output[tid.x] = KernelValue(); }
+[numthreads(1,1,1)] void FallbackKernel(uint3 tid : SV_DispatchThreadID) { Output[tid.x] = KernelValue(); }
