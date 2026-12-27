@@ -1,0 +1,11 @@
+#pragma kernel Good
+#pragma kernel Bad PROFILE_BAD=1
+
+#include "ProbeBranch.hlsl"
+RWStructuredBuffer<uint> Output;
+
+[numthreads(2, 1, 1)]
+void Good(uint3 id : SV_DispatchThreadID) { Output[id.x] = ReadBranch(); }
+
+[numthreads(4, 1, 1)]
+void Bad(uint3 id : SV_DispatchThreadID) { Output[id.x] = ReadBranch(); }
