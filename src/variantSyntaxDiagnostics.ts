@@ -24,9 +24,9 @@ export function variantSyntaxCopies(analysis: VariantAnalysis | undefined, file:
         // another include. Reporting a new warning needs complete source syntax.
         const usesMacro = (source: Segment) => [...cleanHlsl(source.text).matchAll(/[A-Za-z_]\w*/g)]
             .some(match => macroNames.has(match[0]));
-        return usesMacro(segment) || allSources.some(source => source.file !== file &&
-            source.segments.some(other => usesMacro(other) ||
-                shaderDelimiterIssues(other.text, false).length > 0));
+        return usesMacro(segment) || allSources.some(source => source.segments.some(other =>
+            (source.file !== file || other.offset !== segment.offset) &&
+            (usesMacro(other) || shaderDelimiterIssues(other.text, false).length > 0)));
     }
     const copies = sources.flatMap(source => source.segments
         .filter(segment => segment.offset === scope.offset)
