@@ -1,0 +1,20 @@
+#pragma kernel ObserveOutput
+#include "QualifiedOutput.hlsl"
+
+RWStructuredBuffer<uint> Output;
+
+[numthreads(1, 1, 1)]
+void ObserveOutput(uint3 id : SV_DispatchThreadID) {
+    float inputValue = 1.0f;
+    float2 outputValue = float2(0, 0);
+    uint lane = 3u;
+    float4 swizzleValue = float4(4, 0, 0, 8);
+    float inputTone = First::Choose(inputValue);
+    First::Choose(outputValue);
+    First::Choose(lane);
+    First::Choose(swizzleValue.yz);
+    Output[0] = (uint)inputTone;
+    Output[1] = (uint)outputValue.y;
+    Output[2] = lane;
+    Output[3] = (uint)dot(swizzleValue, float4(1, 1, 1, 1));
+}
