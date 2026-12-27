@@ -264,6 +264,10 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             const text = root.text.slice(segment.offset, segment.offset + segment.text.length);
             await walk(root, {...segment, text}, false, true);
         }
+        const macroNamespace = (name: string) => name.split('::').some(component => macros.has(component));
+        // A textual qualifier that expands during compilation could refer to any of the families in this program.
+        uncertain ||= ordered.some(item => 'kind' in item && (macroNamespace(overloadNamespace(item)) ||
+            item.kind === 'call' && item.token.namespaceQualifier !== undefined && macroNamespace(item.token.namespaceQualifier)));
         const declarations = ordered.filter((item): item is FunctionDeclaration => 'kind' in item && item.kind === 'declaration');
         const definitions = declarations.filter(item => !item.token.prototype);
         const availableByNamespace = new Map<string, Map<string, VisibleDeclaration>>();
@@ -276,6 +280,7 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             }
             const lexical = overloadNamespace(item);
             const qualifier = item.kind === 'call' ? item.token.namespaceQualifier : undefined;
+            if (macroNamespace(lexical) || qualifier !== undefined && macroNamespace(qualifier)) continue;
             const namespace = item.kind !== 'call' ? lexical : qualifier !== undefined
                 ? resolveHlslNamespace(qualifier, lexical, name => namespaces.has(name))
                 : enclosingHlslNamespaces(lexical).find(name => availableByNamespace.has(name));

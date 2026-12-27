@@ -44,10 +44,16 @@ export function bestHlslOverloads<T extends Overload>(candidates: readonly T[], 
         if (ranks.includes('incompatible')) return [];
         return [{candidate, ranks}];
     });
-    return viable.filter(({ranks}) => !viable.some(other => {
+    return viable.filter(({candidate, ranks}) => !viable.some(other => {
         let better = false;
         for (const [index, rank] of ranks.entries()) {
             const alternative = other.ranks[index];
+            const target = candidate.parameters[index];
+            if (rank === 'unknown' && alternative === 0 && arithmeticType.test(types[index] ?? '') &&
+                arithmeticType.test(target.type) && target.qualifier !== 'out' && target.qualifier !== 'inout') {
+                better = true;
+                continue;
+            }
             if (typeof rank !== 'number' || typeof alternative !== 'number' || alternative > rank) return false;
             better ||= alternative < rank;
         }
