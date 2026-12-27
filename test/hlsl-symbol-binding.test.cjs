@@ -273,3 +273,43 @@ test('blocks renaming a qualified symbol when an unknown branch can refer to it'
     assert.equal(indexHlslSymbol([uncertain], program, declaration, 'ToneRenamed').safe, false);
     assert.equal(binding(uncertain, source, 'float Maybe() { return ScopeA::Tone;', 'Tone'), undefined);
 });
+
+test('inherits the namespace at a header include site without leaking declarations to the root', async () => {
+    const declarations = ['float Tone = 1;', 'struct Payload { float weight; };'];
+    const scoped = fixture([
+        'namespace ScopeA {',
+        '#include "Definitions.hlsl"',
+        '    float Inside() { return Tone; }',
+        '}',
+        'float Outside() { ScopeA::Payload value; return ScopeA::Tone; }',
+        'float Invalid() { return Tone * 2; }'
+    ], declarations);
+    const graph = await build(scoped);
+    assert.equal(graph.complete, true);
+    const tone = at(scoped.header, declarations[0], 'Tone');
+    const payload = at(scoped.header, declarations[1], 'Payload');
+    for (const site of ['Inside() { return Tone;', 'ScopeA::Tone'])
+        assert.deepEqual(binding(graph, scoped.source, site, 'Tone'), ['variable', definitions, tone]);
+    assert.deepEqual(binding(graph, scoped.source, 'ScopeA::Payload', 'Payload'), ['type', definitions, payload]);
+    assert.equal(binding(graph, scoped.source, 'return Tone * 2', 'Tone'), undefined);
+    const outside = at(scoped.source, 'ScopeA::Payload', 'Payload');
+    assert.ok(!graph.visibleAt(program, outside).some(symbol => symbol.name === 'Tone' || symbol.name === 'Payload'));
+    assert.deepEqual(graph.visibleAt(program, outside, '::ScopeA').map(symbol => symbol.name).sort(), ['Payload', 'Tone']);
+
+    const repeated = fixture([
+        'namespace ScopeA {',
+        '#include "Definitions.hlsl"',
+        '}',
+        'namespace ScopeB {',
+        '#include "Definitions.hlsl"',
+        '}',
+        'float Outside() { return ScopeA::Tone + ScopeB::Tone; }'
+    ], declarations);
+    const repeatedGraph = await build(repeated);
+    const rename = indexHlslSymbol([repeatedGraph], definitions, tone, 'ToneRenamed');
+    if (rename?.safe) {
+        const proven = new Set(rename.occurrences.filter(site => site.file === program).map(site => site.start));
+        assert.ok(proven.has(at(repeated.source, 'ScopeA::Tone', 'Tone')));
+        assert.ok(proven.has(at(repeated.source, 'ScopeB::Tone', 'Tone')));
+    }
+});
