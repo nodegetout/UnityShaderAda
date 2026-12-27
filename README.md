@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.69.0 SHADER_TARGET 变体预览
+
+普通顶点和片元程序的变体预览会根据生效的 `#pragma target` 和可判定的 GPU 要求解析 `SHADER_TARGET`，用于悬停、宏补全、分支灰显和跳转。共享 include 跟随选中的 Pass。存在可能改变编译目标的未知条件时，预览保留可能的分支。
+
+[VS Code 与 Unity 复现](tests/unity-shader-target-preview/README.md) · [Unity 内置宏](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-BuiltinMacros.html)
+
 ### 0.68.0 Unity 编译指令参数
 
 在 ShaderLab 的 HLSL/CG 程序和 Compute 中，`#pragma target`、`require`、`only_renderers` 和 `exclude_renderers` 提供参数补全与悬停说明。条件型 `target` 的着色器模型后、`require` 的冒号后可补全当前 Pass 声明的关键字。替换会覆盖整个编辑中的参数，列表会过滤同一指令中已填写的值。

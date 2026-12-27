@@ -620,3 +620,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 中分别读到关键字关闭时 `SHADER_TARGET=30`、开启时 `45`，像素由蓝变绿。排除 GLES3 的 Pass 在 Metal 下读回红色。Compute 写出 `23`，三个版本均提示其显式 `require compute` 冗余。 |
 
 [VS Code 与 Unity 复现](../tests/unity-compiler-pragma-completion/README.md) · [Unity 编译目标](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-ShaderCompileTargets.html) · [Unity 图形 API 参数](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-ShaderCompilationAPIs.html)
+
+## 0.69.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| SHADER_TARGET 变体预览 | 隔离 VS Code 验证关键字与局部宏启用目标时的精确宏悬停、补全和 F12。共享 include 继承已选 Pass，普通与 pragma-aware include 按 Unity 版本处理。未知条件可能改变编译目标时保留分支，Compute 保留由源码显式定义的宏。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal 顶点片元测试中，`target 4.0` 读回 `35`，`target 4.6` 和 `5.0` 读回 `45`。选择可提升目标的关键字会改变宏值。Compute 的未定义分支成功写出 `0`。几何、曲面细分、生成的 Surface Shader 程序和其他图形后端的数值仍待验收。 |
+
+[VS Code 与 Unity 复现](../tests/unity-shader-target-preview/README.md) · [Unity 内置宏](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-BuiltinMacros.html)

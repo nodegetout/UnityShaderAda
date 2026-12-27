@@ -3,6 +3,8 @@
 The runner generates one small graphics or Compute asset per directive profile in a temporary Built-in project. Graphics profiles encode `SHADER_TARGET` as a byte in the red channel and use green as a render marker. Compute profiles attempt to write it into a GPU buffer. The runner logs per-case diagnostics and reports the observed value or compiler rejection.
 
 ```sh
+npm run compile
+node tests/shader-target-preview-host/run.cjs
 node tests/unity-shader-target-preview/run.cjs /path/to/Unity 6000.7.1f1
 node tests/unity-shader-target-preview/run.cjs /path/to/Unity2022 2022.3.62f3 -noUpm
 node tests/unity-shader-target-preview/run.cjs /path/to/Unity7 7000.0.0b2
