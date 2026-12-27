@@ -82,6 +82,12 @@
           "scope": "resource",
           "description": "Indent the contents of paired Unity CBUFFER macros when formatting."
         },
+        "unityShaderAda.formatting.indentIncludeGuard": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Count a file-wide HLSL header include guard as an indentation level in the hierarchy preprocessor style."
+        },
         "unityShaderAda.formatting.braceStyle": {
           "type": "string",
           "enum": [

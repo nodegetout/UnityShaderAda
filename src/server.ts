@@ -1476,11 +1476,12 @@ connection.languages.semanticTokens.on((request, token) => {
 async function formattingEdits(uri: string, options: FormattingOptions, selection?: Range): Promise<TextEdit[]> {
     const doc = documents.get(uri);
     if (!doc || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return [];
-    const [collapseTags, indentCbuffer, preprocessorSetting, braceStyle] = await connection.workspace.getConfiguration([
+    const [collapseTags, indentCbuffer, preprocessorSetting, braceStyle, indentIncludeGuard] = await connection.workspace.getConfiguration([
         {scopeUri: doc.uri, section: 'unityShaderAda.formatting.tagsSingleLine'},
         {scopeUri: doc.uri, section: 'unityShaderAda.formatting.indentCbuffer'},
         {scopeUri: doc.uri, section: 'unityShaderAda.formatting.preprocessorStyle'},
-        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.braceStyle'}
+        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.braceStyle'},
+        {scopeUri: doc.uri, section: 'unityShaderAda.formatting.indentIncludeGuard'}
     ]);
     const current = doc.getText();
     const startLine = selection?.start.line;
@@ -1488,7 +1489,9 @@ async function formattingEdits(uri: string, options: FormattingOptions, selectio
     const preprocessorStyles: readonly ShaderPreprocessorStyle[] = ['hierarchy', 'followCode', 'flushLeft', 'preservePreprocessor'];
     const preprocessorStyle = preprocessorStyles.includes(preprocessorSetting) ? preprocessorSetting : 'hierarchy';
     const shaderlab = isShaderLab(doc);
-    const formatOptions = {...options, shaderlab, startLine, endLine, indentCbuffer: indentCbuffer === true, preprocessorStyle};
+    const includeFile = !shaderlab && /\.(?:cginc|hlsli?|hlslinc)$/i.test(fileURLToPath(doc.uri));
+    const formatOptions = {...options, shaderlab, startLine, endLine, indentCbuffer: indentCbuffer === true, preprocessorStyle,
+        includeFile, indentIncludeGuard: indentIncludeGuard !== false};
     const tags = shaderlab && collapseTags === true ? shaderTagsFormattingEdits(current) : [];
     const selected = selection ? tags.filter(edit =>
         edit.start >= doc.offsetAt(selection.start) && edit.end <= doc.offsetAt(selection.end)) : tags;
