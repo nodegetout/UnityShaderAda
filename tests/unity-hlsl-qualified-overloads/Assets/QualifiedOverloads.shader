@@ -5,12 +5,18 @@ Shader "Hidden/UnityShaderAda/QualifiedOverloads" {
             ZTest Always ZWrite Off Cull Off
             HLSLPROGRAM
             #pragma target 4.5
-            #pragma vertex vert_img
+            #pragma vertex Vert
             #pragma fragment frag
-            #include "UnityCG.cginc"
             #include "QualifiedOverloads.hlsl"
 
-            float4 frag(v2f_img input) : SV_Target {
+            struct Varyings { float4 position : SV_POSITION; };
+            Varyings Vert(float4 position : POSITION) {
+                Varyings output;
+                output.position = position;
+                return output;
+            }
+
+            float4 frag(Varyings input) : SV_Target {
                 float vectorTone = First::Shade(float2(1, 2));
                 float scalarTone = First::Shade(1.0f);
                 float laneTone = First::Shade(1u);
@@ -24,12 +30,18 @@ Shader "Hidden/UnityShaderAda/QualifiedOverloads" {
             ZTest Always ZWrite Off Cull Off
             HLSLPROGRAM
             #pragma target 4.5
-            #pragma vertex vert_img
+            #pragma vertex Vert
             #pragma fragment frag
-            #include "UnityCG.cginc"
             #include "QualifiedOverloads.hlsl"
 
-            float4 frag(v2f_img input) : SV_Target {
+            struct Varyings { float4 position : SV_POSITION; };
+            Varyings Vert(float4 position : POSITION) {
+                Varyings output;
+                output.position = position;
+                return output;
+            }
+
+            float4 frag(Varyings input) : SV_Target {
                 float secondTone = Second::Shade(1.0f);
                 float nestedTone = First::Nested::Shade(1.0f);
                 float defaultValue = First::Default(1.0f);

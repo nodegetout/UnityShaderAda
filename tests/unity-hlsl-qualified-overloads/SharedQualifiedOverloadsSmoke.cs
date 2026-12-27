@@ -21,6 +21,11 @@ public static class SharedQualifiedOverloadsSmoke
             throw new InvalidOperationException("The HLSL overload signature Shader failed to import.");
 
         var material = new Material(shader);
+        var mesh = new Mesh
+        {
+            vertices = new[] { new Vector3(-1, -1, 0), new Vector3(-1, 3, 0), new Vector3(3, -1, 0) },
+            triangles = new[] { 0, 1, 2 }
+        };
         var target = RenderTexture.GetTemporary(4, 4, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
         var pixel = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
         var previous = RenderTexture.active;
@@ -35,8 +40,11 @@ public static class SharedQualifiedOverloadsSmoke
                 if (!ShaderUtil.IsPassCompiled(material, pass) || ShaderUtil.ShaderHasError(shader))
                     throw new InvalidOperationException("Could not compile Pass " + name);
 
-                Graphics.Blit(Texture2D.blackTexture, target, material, pass);
                 RenderTexture.active = target;
+                GL.Clear(false, true, Color.clear);
+                if (!material.SetPass(pass))
+                    throw new InvalidOperationException("Could not select Pass " + name);
+                Graphics.DrawMeshNow(mesh, Matrix4x4.identity);
                 pixel.ReadPixels(new Rect(2, 2, 1, 1), 0, 0);
                 Color32 actual = pixel.GetPixel(0, 0);
                 Debug.Log($"UNITY_QUALIFIED_OVERLOADS_SHADER {name} RGBA={actual.r},{actual.g},{actual.b},{actual.a}");
@@ -47,6 +55,7 @@ public static class SharedQualifiedOverloadsSmoke
             RenderTexture.active = previous;
             RenderTexture.ReleaseTemporary(target);
             UnityEngine.Object.DestroyImmediate(pixel);
+            UnityEngine.Object.DestroyImmediate(mesh);
             UnityEngine.Object.DestroyImmediate(material);
         }
     }
