@@ -9,6 +9,7 @@ import { setupVariantEditor } from './variantEditor';
 import { setupRenderDocFrameView } from './renderDocFrameView';
 import { hdrpDeprecatedNotification } from './hdrpNotice';
 import { setupHlslArgumentEditor } from './hlslArgumentEditor';
+import {setupHlslDocEditor} from './hlslDocEditor';
 import { workspaceProjectFilesRequest } from './editor';
 
 let client: LanguageClient | undefined;
@@ -36,6 +37,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }));
     await client.start();
     setupHlslArgumentEditor(context, client);
+    setupHlslDocEditor(context);
     setupVariantEditor(context, client);
     setupUnityDiagnostics(context, setupUnityLiveEditor(context, client));
     setupShaderTemplates(context);

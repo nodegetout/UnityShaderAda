@@ -110,9 +110,37 @@ function parseComment(lines: readonly string[]): HlslDocumentation | undefined {
     }
 }
 
+const xmlEntities: Record<string, string> = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'"};
+
+function xmlProse(value: string) {
+    const text = value.replace(/<(?:see|paramref)\s+(?:cref|name)\s*=\s*(["'])(.*?)\1\s*\/>/g, '$2')
+        .replace(/<\/?para\b[^>]*>/g, '\n\n').replace(/<[^>]*>/g, '')
+        .replace(/&(amp|lt|gt|quot|apos);/g, (_match, name: string) => xmlEntities[name]);
+    return paragraphText(text.split(breaks));
+}
+
+function parseXmlComment(lines: readonly string[]): HlslDocumentation | undefined {
+    const text = lines.join('\n');
+    const fields = /<(summary|returns|param)\b([^>]*)>([\s\S]*?)<\/\1\s*>/g;
+    const parameters = new Map<string, string>();
+    let summary = '';
+    let returns = '';
+    for (const [, tag, attributes, value] of text.matchAll(fields)) {
+        const message = xmlProse(value);
+        if (!message) continue;
+        if (tag === 'summary') summary = message;
+        else if (tag === 'returns') returns = message;
+        else {
+            const name = /\bname\s*=\s*(["'])([A-Za-z_]\w*)\1/.exec(attributes)?.[2];
+            if (name) parameters.set(name, message);
+        }
+    }
+    if (summary || parameters.size || returns) return {summary, parameters, ...(returns ? {returns} : {})};
+}
+
 /** Return documentation immediately preceding the declaration's UTF-16 offset. */
 export function hlslDocumentationAt(source: string, declarationStart: number): HlslDocumentation | undefined {
     if (!Number.isInteger(declarationStart) || declarationStart <= 0 || declarationStart >= source.length) return;
     const lines = adjacentComment(source, declarationStart);
-    return lines && parseComment(lines);
+    return lines && (/^\s*<(?:summary|param|returns)\b/.test(lines.join('\n')) ? parseXmlComment(lines) : parseComment(lines));
 }

@@ -20,6 +20,7 @@ import { hlslImplicitAccess } from './hlslMethodFields';
 import { bindHlslMember, HlslMemberSource } from './hlslMemberBindings';
 import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
+import {hlslDocumentationAt} from './hlslDocumentation';
 import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { variantArgumentContexts } from './variantArgumentDiagnostics';
@@ -1587,6 +1588,16 @@ connection.onHover(async (request, token) => {
             '```text\n' + documentation.syntax + '\n```\n\n' + `[Unity Manual](${documentation.url})`);
     }
     const lineText = doc.getText(Range.create(request.position.line, 0, request.position.line + 1, 0));
+    if (isShaderLab(doc) && /^\s*(?:\[[^\]]+\]\s*)*[A-Za-z_]\w*\s*\(\s*"/.test(lineText)) {
+        const property = shaderSourceSymbols(source, '.shader').find(item => item.kind === 'property' &&
+            item.start <= offset && offset <= item.end);
+        if (property) {
+            const lineStart = doc.offsetAt(Position.create(request.position.line, 0));
+            const comment = hlslDocumentationAt(source, lineStart + lineText.search(/\S/));
+            if (comment?.summary) return {contents: [{language: 'shaderlab', value: lineText.trim()},
+                escapedCommentMarkdown(comment.summary)], range: sourceRange(doc, property)};
+        }
+    }
     const header = /^\s*Shader\s+"[^"]+"/.exec(lineText);
     if (isShaderLab(doc) && header && request.position.character < header[0].length) {
         const env = await environment(doc);
@@ -1671,6 +1682,16 @@ connection.onHover(async (request, token) => {
                 }
                 if (returns) prose.push('**Returns** ' + escapedCommentMarkdown(returns));
                 return {contents: [{language: 'hlsl', value: definition.label}, prose.filter(Boolean).join('\n\n')]};
+            }
+        }
+        if (active && !isCsharp(doc) && text) {
+            const lineStart = file.offsetAt(Position.create(line, 0));
+            const raw = file.getText(Range.create(line, 0, line + 1, 0));
+            const comment = hlslDocumentationAt(file.getText(), lineStart + raw.search(/\S/));
+            if (comment?.summary) {
+                const prose = [escapedCommentMarkdown(comment.summary)];
+                for (const [name, value] of comment.parameters) prose.push(escapedCommentMarkdown(name) + ' — ' + escapedCommentMarkdown(value));
+                return {contents: [{language: 'hlsl', value: text}, prose.join('\n\n')]};
             }
         }
         return {contents: {language: 'hlsl', value: text}};
