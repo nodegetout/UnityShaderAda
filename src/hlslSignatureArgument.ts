@@ -66,6 +66,15 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         if (/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?f$/i.test(node.text)) return 'float';
     }
 
+    function suggest(node: HlslExpression): string | undefined {
+        const known = exact(node);
+        if (known) return known;
+        if (node.kind === 'group' || node.kind === 'unary' && /^[-+]$/.test(node.text)) return suggest(node.children[0]);
+        if (node.kind !== 'literal') return;
+        if (/^\d+$/.test(node.text) && Number(node.text) <= 0x7fffffff) return 'int';
+        if (/^(?:(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|\d+[eE][+-]?\d+)$/.test(node.text)) return 'float';
+    }
+
     return {
         pure(argument: Argument) {
             const node = expression(argument);
@@ -79,6 +88,12 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
             const node = expression(argument);
             const type = node && exact(node);
             if (type && hlslStableSignatureType(type, macros)) return type;
+        },
+        suggestedParameter(argument: Argument) {
+            const node = expression(argument);
+            const type = node && suggest(node);
+            if (!node || !type || !hlslStableSignatureType(type, macros)) return;
+            return {type, name: node.kind === 'name' ? node.text : undefined, constant: pure(node, false)};
         }
     };
 }
