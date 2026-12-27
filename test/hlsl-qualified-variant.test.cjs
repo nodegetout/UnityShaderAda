@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {test} = require('node:test');
+const {readFileSync} = require('node:fs');
 const {hlslFunctionSelection, hlslPrograms, indexHlslFunction} = require('../out/hlslFunctionIndex');
 const {analyzeVariant} = require('../out/variantAnalysis');
 
@@ -92,5 +93,34 @@ test('does not prove a unique target in an unknown projection or make static ren
     for (const projection of [undefined, selected]) {
         const rename = await workspace.lookup(projection, 'RenamedShade');
         assert.ok(!rename || rename.ambiguous || !rename.safe);
+    }
+});
+
+test('binds each nested return through pasted macro names and per-kernel or platform conditionals', async () => {
+    const folder = path.resolve(__dirname, '../tests/unity-hlsl-platform-returns/Assets');
+    const file = path.join(folder, 'PlatformReturns.compute');
+    const header = path.join(folder, 'PlatformReturns.hlsl');
+    const text = readFileSync(file, 'utf8');
+    const source = readFileSync(header, 'utf8');
+    const sources = new Map([[file, text], [header, source]]);
+    const read = name => Promise.resolve(sources.get(name));
+    const resolve = async (from, include) => {
+        const target = path.resolve(path.dirname(from), include);
+        return sources.has(target) ? target : undefined;
+    };
+    const programs = hlslPrograms(file, text);
+    for (const [graphicsApi, macros, wide] of [
+        ['metal', new Map(), true], ['d3d11', new Map(), false], ['metal', new Map([['ADA_FORCE_PORTABLE', '1']]), false],
+    ]) {
+        const offset = wide ? source.indexOf('Pick(Platform::Make') : source.lastIndexOf('Pick(Platform::Make');
+        const selection = hlslFunctionSelection({offset: 0, text: source}, offset);
+        const projection = await analyzeVariant(programs[0], header, offset, macros, read, resolve, () => false, {graphicsApi});
+        assert.ok(projection.complete && projection.active);
+        const result = await indexHlslFunction(selection, header, {programs, projection, resolve, cancelled: () => false,
+            editorIncludes: false, includeCandidates: true, rankOverloads: true,
+            async read(name) { return {file: name, text: sources.get(name)}; }
+        });
+        assert.equal(result.active.token.parameters[0].type, wide ? 'float2' : 'float');
+        assert.equal(result.active.token.returnType, wide ? 'VectorResult' : 'ScalarResult');
     }
 });
