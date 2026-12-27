@@ -1,0 +1,16 @@
+#pragma kernel LowLevel LEVEL=2
+#pragma kernel HighLevel LEVEL=3
+
+#include "FunctionPredicates.hlsl"
+
+RWStructuredBuffer<uint> Output;
+
+[numthreads(1, 1, 1)]
+void LowLevel(uint3 threadID : SV_DispatchThreadID) {
+    Output[threadID.x] = PREDICATE_RESULT;
+}
+
+[numthreads(1, 1, 1)]
+void HighLevel(uint3 threadID : SV_DispatchThreadID) {
+    Output[threadID.x] = PREDICATE_RESULT;
+}
