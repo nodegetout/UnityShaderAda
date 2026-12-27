@@ -1,0 +1,34 @@
+# UnityShaderAda 0.77.0 对标 Omni Shader Tools for Unity Pro
+
+基线为 VS Code 版 UnityShaderAda `release/v0.77.0`（`7ec0177`）。以用户提供的 14 项 Pro 功能表为检查范围，用 Omni 的公开变更日志补充各项行为，再核对本仓库实现和验收记录。**14 项都有对应能力，4 项核心工作流已覆盖，10 项存在已知差距或仍需专项对照。整体尚未达到 Pro 同等覆盖。** 本次使用已发布的 UnityShaderAda 安装包做了代表性宿主回归。Omni Pro 的同夹具运行结果仍待采集。
+
+0.77.0 本次复核通过 340 项 Node 测试，安装包的源码文档、变体灰显、静态语法诊断和符号导航四项隔离宿主回归均通过。BuiltinExample 目标 Shader 的校验值一致。
+
+[Omni VS Code 版功能表](https://marketplace.visualstudio.com/items?itemName=amlovey.amlovey-omnishader-vsc) · [Omni VS Code 版变更日志](https://github.com/OmniShader/ISSUES/blob/main/CHANGELOG_VSCODE_UNITY.md) · [UnityShaderAda 既有验收记录](shader-parity.md)
+
+## 逐项对照
+
+| Pro 功能 | 0.77.0 判定 | 当前证据与差距 |
+| --- | --- | --- |
+| 语法高亮 | 核心覆盖 | VS Code 自带 ShaderLab 与 HLSL TextMate 语法覆盖 `.shader`、`.hlsl`、`.hlsli`、`.cginc`、`.compute`。UnityShaderAda 补充内置函数、语义、Unity 全局变量和宏的语义高亮。`.hlslinc` 映射到 HLSL。见 [0.21.0 语义高亮](shader-parity.md#0210-验收进展)。 |
+| 基础代码补全 | 核心覆盖 | ShaderLab 结构和状态、HLSL 类型及内置候选、Unity pragma、语义和 include 路径已有补全。参见 [补全模型](../test/program-completion.test.cjs)与 [pragma 实测](../tests/unity-compiler-pragma-completion/README.md)。 |
+| 悬停信息 | 部分覆盖 | 有 ShaderLab 指令和 Render State 说明、HLSL 内置函数、Unity 宏及库参考、函数和结构体字段源码信息。Omni 已公开支持普通宏的文档注释与 ShaderLab 属性源码文档。对应的源码注释绑定和悬停仍需补齐。见 [源码文档验收](shader-parity.md#0330-验收进展)及 [Omni 1.0.8 至 1.1.0](https://github.com/OmniShader/ISSUES/blob/main/CHANGELOG_VSCODE_UNITY.md#110)。 |
+| 代码片段 | 核心覆盖 | 已贡献 ShaderLab 属性、HLSL Pass、材质 CBUFFER、Compute Kernel 四个片段，并提供 Unity Shader 新文件模板。已验证片段插入及代表性模板的 Unity 编译。见 [片段定义](../snippets/shaderlab.json)、[HLSL 片段](../snippets/hlsl.json)及 [0.7.0 验收](shader-parity.md#070-验收进展)。 |
+| 文档符号 | 核心覆盖 | 大纲包括 Shader、SubShader、Pass、属性、嵌入程序、结构体及字段、函数和 Compute Kernel。工作区符号搜索覆盖工程和已解析包。见 [分层大纲及工作区搜索](../tests/unity-shader-symbol-navigation/README.md)。 |
+| 文档注释 | 部分覆盖 | 能读取现有 Doxygen 函数注释并显示说明、参数和返回值。`///` 自动生成 XML、`//*` 自动生成 Javadoc 风格注释、XML 标签解析及 ShaderLab 属性注释仍缺。见 [注释解析](../src/hlslDocumentation.ts)及 [Omni 注释工作流](https://github.com/OmniShader/ISSUES/blob/main/CHANGELOG_VSCODE_UNITY.md#109)。 |
+| 签名帮助 | 部分覆盖 | 支持跨 include 函数、内置函数、多个重载、嵌套调用当前参数和参数文档。当前签名优先按实参位置和参数数量选择。同参数数量的重载、命名空间及默认参数需以同一夹具对照。见 [签名帮助实现](../src/server.ts#L1908)及 [签名测试](../test/hlsl-signatures.test.cjs)。 |
+| 完整代码补全 | 部分覆盖 | 已有源码符号、宏与关键字、活动分支、共享 Pass 和 Kernel 上下文、结构体字段及部分嵌套成员、Unity API 和包路径补全。命名空间、枚举成员、通用表达式类型推导和声明级跨文件作用域仍是重点差距。见 [成员验收](shader-parity.md#0350-验收进展)、[宏 include 验收](shader-parity.md#0730-验收进展)及 [Omni 命名空间和枚举](https://github.com/OmniShader/ISSUES/blob/main/CHANGELOG_VSCODE_UNITY.md#100)。 |
+| 代码格式化 | 部分覆盖 | 已有全文和选区格式化、制表符/空格、缩进、Allman、Tags、CBUFFER 和 include guard。当前主要处理行首缩进和部分布局。需对照测试表达式空格、单行控制流、命名空间和枚举、括号风格往返及 `.editorconfig`。见 [格式化实现](../src/shaderFormat.ts)及 [Omni 格式化历史](https://github.com/OmniShader/ISSUES/blob/main/CHANGELOG_VSCODE_UNITY.md#0021b)。 |
+| 转到定义 | 部分覆盖 | 已有函数、入口、局部变量、已解析结构体字段、字面及宏 include、UsePass、Fallback、Compute Kernel 和 C# 字符串形式 Shader.Find 的 F12。HLSL 全局变量、类型、宏及复杂重载的统一定位仍缺完整证据。见 [F12 实现](../src/server.ts#L752)及 [Shader.Find 0.77.0 验收](shader-parity.md#0770-验收进展)。 |
+| 查找引用 | 部分覆盖 | 已有局部变量、可绑定函数和字段的引用索引，以及 Shader、Pass、UsePass、Fallback 和 C# 字面调用。宏、全局变量和类型，以及宏、未知分支或各 Pass 造成的歧义绑定仍需扩展。见 [跨文件函数验收](shader-parity.md#0140-验收进展)与 [字段引用验收](shader-parity.md#0360-验收进展)。 |
+| 错误诊断 | 部分覆盖 | 编辑器已报告缺失 include/入口、结构配对、部分参数、构造器、swizzle、输出参数和未使用声明。Unity 编译诊断可另行回传。Omni 公开覆盖未解析符号及赋值、二元表达式和条件块等类型错误。UnityShaderAda 仍缺统一的名称解析和通用类型检查。见 [变体语法诊断](../tests/unity-variant-syntax-diagnostics/README.md)及 [Omni 诊断范围](https://github.com/OmniShader/ISSUES/blob/main/CHANGELOG_VSCODE_UNITY.md#0015b)。 |
+| 重命名 | 部分覆盖 | 已验证 HLSL 局部符号、部分跨文件函数和字段，以及 Shader/Pass 名称与 C# 字面调用。遇到歧义会拒绝编辑。宏、全局变量、用户类型、复杂重载和部分预处理分支仍存在覆盖缺口。C# 常量与符号绑定在独立分支开发中。见 [字段重命名实测](shader-parity.md#0360-验收进展)及 [跨语言重命名实测](../tests/unity-csharp-concat-shader-find/README.md)。 |
+| Live Testing | 部分覆盖 | 已有关键词、图形 API、着色阶段、Pass 和 Compute Kernel 驱动的分支灰显、导航与补全。Omni 还可从 `//!` 注释读取临时宏名和值。0.77.0 缺少等效的任意宏临时输入。可选 Unity Editor 桥支持真实编译及材质、网格、场景预览。见 [分支预览测试](../tests/variant-branch-lens-host/run.cjs)、[Unity 编译联测](../tests/unity-live-bridge/README.md)及 [Omni Live Testing 定义](https://github.com/OmniShader/ISSUES/blob/main/CHANGELOG_VSCODE_UNITY.md#112)。 |
+
+## 后续验收顺序
+
+1. **文档注释与 Live Testing。** 补齐自动生成、XML 与 ShaderLab 属性/宏文档。加入可给普通宏指定值的临时变体输入。验证宏作用域、未知条件以及 Pass/Kernel 切换后的灰显和 F12。
+2. **HLSL 绑定与静态诊断。** 用同一套符号模型覆盖全局变量、类型、命名空间、枚举和宏，联动补全、F12、引用与重命名。针对未解析符号、类型不匹配和重载歧义建立静态诊断夹具，再用 Unity 编译器核对合法和错误用例。
+3. **签名与格式化。** 对照类型驱动的重载选择、默认参数和更多格式化规则。验收要包含 `.shader`、独立头文件、Compute、CRLF 和选区边界。
+
+C# `Shader.Find` 常量解析与符号绑定继续在原独立分支处理。Windows RenderDoc 留在总对标矩阵，本轮 Omni Pro 的 Shader 编程验收优先推进。
