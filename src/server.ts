@@ -22,7 +22,7 @@ import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
-import { variantArgumentContexts, type VariantArgumentContext } from './variantArgumentDiagnostics';
+import { variantArgumentContexts } from './variantArgumentDiagnostics';
 import { hlslLocalDiagnostics } from './hlslUnusedLocals';
 import { inlineHlslLocal } from './hlslInlineLocal';
 import { extractHlslLocal } from './hlslExtractLocal';
@@ -2031,7 +2031,9 @@ connection.languages.diagnostics.on(async (request, token) => {
         const programScopes = shaderlab ? shaderProgramScopes(original) : [];
         const diagnosticScopes = shaderlab ? programScopes : [{block: undefined, segments: [{text: original, offset: 0}]}];
         const syntax = new Map<number, VariantSyntaxCopy[] | null>();
-        const arity = new Map<number, VariantArgumentContext[] | null>();
+        type ArityIssue = ReturnType<typeof hlslArgumentIssues>[number];
+        const arity = new Map<number, Map<string, ArityIssue>>();
+        const arityKey = (issue: ArityIssue) => `${issue.start}/${issue.end}/${issue.message}`;
         items.push(...await spellingDiagnostics(doc, diagnosticScopes.map(scope => scope.segments), token));
         for (const {block, segments: scopes} of diagnosticScopes) {
             if (token.isCancellationRequested || doc.version !== version) break;
@@ -2050,12 +2052,11 @@ connection.languages.diagnostics.on(async (request, token) => {
                         else if (previous) previous.push(...copies);
                         else syntax.set(scope.offset, copies);
                     }
-                    const priorArity = arity.get(scope.offset);
-                    if (priorArity !== null) {
-                        const contexts = variantArgumentContexts(preview?.analysis, file, original, scope);
-                        if (!contexts) arity.set(scope.offset, null);
-                        else if (priorArity) priorArity.push(...contexts);
-                        else arity.set(scope.offset, contexts);
+                    const contexts = variantArgumentContexts(preview?.analysis, file, original, scope);
+                    if (contexts) {
+                        const known = arity.get(scope.offset) ?? new Map<string, ArityIssue>();
+                        for (const issue of agreedVariantIssues(contexts, arityKey)) known.set(arityKey(issue), issue);
+                        arity.set(scope.offset, known);
                     }
                 }
             }
@@ -2109,8 +2110,8 @@ connection.languages.diagnostics.on(async (request, token) => {
         }
         for (const {block, segments} of diagnosticScopes) {
             if (token.isCancellationRequested) break;
-            const contexts = arity.get(segments[0].offset);
-            const issues = contexts ? agreedVariantIssues(contexts, issue => `${issue.start}/${issue.end}/${issue.message}`)
+            const projected = arity.get(segments[0].offset);
+            const issues = projected ? projected.values()
                 : compute || block?.name === 'HLSLPROGRAM' ? hlslArgumentIssues(segments) : [];
             for (const issue of issues) {
                 items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning,
