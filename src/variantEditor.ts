@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
-import { configureInactiveBranchCommand, setVariantKeywordCommand, PassOption, ShaderLocation, VariantBranchLocation,
+import { configureInactiveBranchCommand, resetProjectVariantKeywordsCommand, setVariantKeywordCommand, PassOption, ShaderLocation, VariantBranchLocation,
     VariantKeywordChange, VariantSelection, VariantState, VariantTargetSelection, variantRequests } from './variantProtocol';
 import { graphicsApis, platformClasses, shaderStages } from './variantEnvironment';
 import type { VariantCombinationCount } from './variantCombinations';
@@ -62,6 +62,20 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
     variantStatus.command = selectVariantCommand;
     let request: vscode.CancellationTokenSource | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let refreshVisible = false;
+
+    function paintVariant(editor: vscode.TextEditor, state: VariantState) {
+        editor.setDecorations(shade, state.inactive.map(range => new vscode.Range(
+            range.start.line, range.start.character, range.end.line, range.end.character)));
+        for (const [status, style] of Object.entries(keywordStyles)) {
+            const hoverMessage = status === 'outside-stage' ? 'Outside the selected shader stage.' :
+                status === 'stage-dependent' ? 'Visibility depends on the shader stage, graphics API or Unity version.' : undefined;
+            editor.setDecorations(style, (state.keywords ?? []).filter(keyword => keyword.status === status).map(({range}) => ({
+                range: new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character),
+                hoverMessage
+            })));
+        }
+    }
 
     async function refresh() {
         request?.cancel();
@@ -75,19 +89,26 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
         const current = new vscode.CancellationTokenSource();
         request = current;
         const target = location(editor);
+        if (refreshVisible) {
+            refreshVisible = false;
+            for (const other of vscode.window.visibleTextEditors) {
+                if (other === editor || !shaderEditor(other)) continue;
+                const version = other.document.version;
+                const caret = other.selection.active;
+                void client.sendRequest<VariantState>(variantRequests.state, location(other), current.token).then(state => {
+                    if (request === current && !current.token.isCancellationRequested &&
+                        other.document.version === version && other.selection.active.isEqual(caret) &&
+                        vscode.window.visibleTextEditors.includes(other)) paintVariant(other, state);
+                }, error => {
+                    if (!current.token.isCancellationRequested)
+                        client.outputChannel.appendLine('Shader context could not be updated: ' + String(error));
+                });
+            }
+        }
         try {
             const state = await client.sendRequest<VariantState>(variantRequests.state, target, current.token);
             if (request !== current || vscode.window.activeTextEditor !== editor || current.token.isCancellationRequested) return;
-            editor.setDecorations(shade, state.inactive.map(range => new vscode.Range(
-                range.start.line, range.start.character, range.end.line, range.end.character)));
-            for (const [status, style] of Object.entries(keywordStyles)) {
-                const hoverMessage = status === 'outside-stage' ? 'Outside the selected shader stage.' :
-                    status === 'stage-dependent' ? 'Visibility depends on the shader stage, graphics API or Unity version.' : undefined;
-                editor.setDecorations(style, (state.keywords ?? []).filter(keyword => keyword.status === status).map(({range}) => ({
-                    range: new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character),
-                    hoverMessage
-                })));
-            }
+            paintVariant(editor, state);
             if (isComputeDocument(editor.document)) {
                 passStatus.command = selectComputeKernelCommand;
                 passStatus.text = '$(symbol-method) Kernel: ' + (state.pass?.kernelName ?? 'All');
@@ -162,6 +183,25 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             if (applied) schedule();
             return applied;
         }),
+        vscode.commands.registerCommand(resetProjectVariantKeywordsCommand, async (selection?: ShaderLocation, source?: ShaderLocation) => {
+            const context = commandTarget(source ?? selection);
+            if (!context) return;
+            const {document, target} = context;
+            const count = await client.sendRequest<number | null>(variantRequests.resetProjectKeywords, {
+                ...target, version: document.version
+            });
+            if (typeof count !== 'number') return;
+            if (count) {
+                refreshVisible = true;
+                schedule();
+            }
+            if (!selection) {
+                void vscode.window.showInformationMessage(count
+                    ? `Reset keyword choices in ${count} shader ${count === 1 ? 'context' : 'contexts'}.`
+                    : 'The project already uses its default variant keywords.');
+            }
+            return count;
+        }),
         vscode.commands.registerCommand(selectPassCommand, async (selection?: {id?: string}) => {
             const editor = shaderEditor(vscode.window.activeTextEditor);
             if (!editor || editor.document.languageId !== 'hlsl') return;
@@ -234,6 +274,8 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             const choices: (vscode.QuickPickItem & {mode?: 'static' | 'default'; groupId?: string; command?: string})[] = [
                 {label: 'Static source', description: 'Show all branches', mode: 'static'},
                 {label: 'Default variant', description: 'Reset keyword choices', mode: 'default'},
+                {label: 'Reset project variant keywords', description: 'Restore default keywords across this project',
+                    command: resetProjectVariantKeywordsCommand},
                 {label: 'Select graphics API, platform or shader stage…', command: selectTargetCommand},
                 ...(isComputeDocument(document) ? [] : [{label: 'Use selected Unity material…', command: selectUnityMaterialCommand}]),
                 ...(state.combinations ? [{label: 'Show declared combinations', description: describeCombinations(state.combinations),

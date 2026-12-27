@@ -41,8 +41,8 @@ import { configureHlslArgumentsCommand, hlslArgumentRequests, type HlslArgumentC
     type HlslArgumentRequest, type HlslArgumentResult } from './hlslArgumentProtocol';
 import { analyzeVariant, inactiveVariantDirectives } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
-import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros, variantGroupState,
-    VariantSelections } from './variantGroups';
+import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros, variantGroupState } from './variantGroups';
+import { VariantKeywordPreferences, variantProjectScope } from './variantPreferences';
 import { countVariantCombinations } from './variantCombinations';
 import { readPassVariantGroups } from './variantPragmaIncludes';
 import { configureInactiveBranchCommand, setVariantKeywordCommand, variantRequests, ShaderLocation, VariantBranchLocation,
@@ -63,7 +63,7 @@ import { macEditorIncludes, windowsEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
 import { shaderEntries } from './entries';
 import { compatibilityIssues } from './compatibility';
-import { readEditorVersion } from './editor';
+import { findUnityProject, readEditorVersion } from './editor';
 import { unityVersionMacro } from './unityVersionMacro';
 import { completeInclude } from './includeCompletion';
 import { resolveInclude } from './includes';
@@ -156,13 +156,9 @@ documents.onDidChangeContent(({document}) => {
 
 async function environment(doc: TextDocument) {
     const directory = path.dirname(fileURLToPath(doc.uri));
-    let root = directory;
-    let version: string | undefined;
-    while (true) {
-        version = await readEditorVersion(root);
-        if (version || path.dirname(root) === root) break;
-        root = path.dirname(root);
-    }
+    const project = await findUnityProject(directory);
+    let root = project?.root ?? directory;
+    let version = project?.version;
     // External includes opened by F12 may live outside the project's ancestor tree.
     if (!version && workspaceRoots.length === 1) {
         const workspaceVersion = await readEditorVersion(workspaceRoots[0]);
@@ -197,7 +193,7 @@ function at(doc: TextDocument, offset: number, length: number) {
 const passOptions = new Map<string, Map<string, ShaderPassContext>>();
 const selectedPasses = new Map<string, ShaderPassContext>();
 const selectedComputeKernels = new Map<string, string>();
-const variantSelections = new Map<string, VariantSelections | null>();
+const variantSelections = new VariantKeywordPreferences();
 const variantTargets = new Map<string, VariantEnvironment>();
 
 const readSource = async (file: string) => (await loadDocument(file))?.getText();
@@ -245,6 +241,10 @@ async function requestedPass(doc: TextDocument, request: ShaderLocation) {
     if (request.version !== undefined && doc.version !== request.version) return;
     if (request.passId !== undefined && pass?.id !== request.passId) return;
     return pass;
+}
+
+function passProject(pass: ShaderPassContext) {
+    return variantSelections.project(pass.id) ?? variantProjectScope(pass.file, workspaceRoots);
 }
 
 function keywordSegments(doc: TextDocument, pass: ShaderPassContext) {
@@ -481,9 +481,11 @@ connection.onRequest(variantRequests.setKeyword, async (request: VariantKeywordC
     const pass = await requestedPass(doc, request);
     if (!pass) return false;
     const catalog = await variantCatalog(doc, pass, token);
-    if (catalog.incomplete || token.isCancellationRequested || !await requestedPass(doc, request)) return false;
+    if (catalog.incomplete || token.isCancellationRequested) return false;
     const group = catalog.groups.find(candidate => candidate.id === request.groupId && candidate.keywords.includes(request.keyword));
     if (!group) return false;
+    const project = await passProject(pass);
+    if (!await requestedPass(doc, request) || token.isCancellationRequested) return false;
     const selections = variantSelections.get(pass.id) ?? {};
     const state = variantGroupState(group, selections[group.id]);
     const enabled = new Set(state.enabled);
@@ -493,7 +495,7 @@ connection.onRequest(variantRequests.setKeyword, async (request: VariantKeywordC
     }
     if (request.enable) enabled.add(request.keyword);
     else enabled.delete(request.keyword);
-    variantSelections.set(pass.id, {...selections, [group.id]: [...enabled]});
+    variantSelections.set(pass.id, project, {...selections, [group.id]: [...enabled]});
     diagnosticContextChanged();
     return true;
 });
@@ -501,34 +503,44 @@ connection.onRequest(variantRequests.setKeyword, async (request: VariantKeywordC
 connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocation & VariantSelection, token) => {
     const doc = documents.get(request.uri);
     if (!doc) return false;
+    const version = doc.version;
     const pass = await requestedPass(doc, request);
     if (!pass) return false;
+    const location = {...request, version, passId: pass.id};
     if (request.mode) {
+        if (request.mode !== 'static' && request.mode !== 'default') return false;
+        const project = await passProject(pass);
+        if (!await requestedPass(doc, location) || token.isCancellationRequested) return false;
         if (request.mode === 'static') variantTargets.delete(pass.id);
-        variantSelections.set(pass.id, request.mode === 'static' ? null : {});
+        variantSelections.set(pass.id, project, request.mode === 'static' ? null : {});
         diagnosticContextChanged();
         return true;
     }
     const catalog = await variantCatalog(doc, pass, token);
-    if (token.isCancellationRequested || (request.passId && !await requestedPass(doc, request))) return false;
+    if (token.isCancellationRequested) return false;
     const group = catalog.groups.find(group => group.id === request.groupId);
     const keyword = request.keyword;
     if (!group || keyword === undefined || (!group.keywords.includes(keyword) && !(group.allowsNone && keyword === '')))
         return false;
-    variantSelections.set(pass.id, {...variantSelections.get(pass.id), [group.id]: keyword});
+    const project = await passProject(pass);
+    if (!await requestedPass(doc, location) || token.isCancellationRequested) return false;
+    variantSelections.set(pass.id, project, {...variantSelections.get(pass.id), [group.id]: keyword});
     diagnosticContextChanged();
     return true;
 });
 
-connection.onRequest(variantRequests.selectTarget, async (request: ShaderLocation & VariantTargetSelection) => {
+connection.onRequest(variantRequests.selectTarget, async (request: ShaderLocation & VariantTargetSelection, token) => {
     const doc = documents.get(request.uri);
     if (!doc) return false;
+    const version = doc.version;
     const pass = await requestedPass(doc, request);
     if (!pass) return false;
     const {graphicsApi, stage, platformClass} = request;
     if ((graphicsApi != null && !graphicsApis.includes(graphicsApi)) ||
         (platformClass != null && !platformClasses.includes(platformClass)) ||
         (stage != null && (!shaderStages.includes(stage) || (isCompute(doc) && stage !== 'compute')))) return false;
+    const project = await passProject(pass);
+    if (!await requestedPass(doc, {...request, version, passId: pass.id}) || token.isCancellationRequested) return false;
     const target = variantTargets.get(pass.id);
     const updated = {
         graphicsApi: graphicsApi === undefined ? target?.graphicsApi : graphicsApi ?? undefined,
@@ -537,7 +549,7 @@ connection.onRequest(variantRequests.selectTarget, async (request: ShaderLocatio
     };
     if (updated.graphicsApi || updated.stage || updated.platformClass) {
         variantTargets.set(pass.id, updated);
-        if (!variantSelections.get(pass.id)) variantSelections.set(pass.id, {});
+        if (!variantSelections.get(pass.id)) variantSelections.set(pass.id, project, {});
     } else {
         variantTargets.delete(pass.id);
     }
@@ -551,10 +563,11 @@ connection.onRequest(variantRequests.selectMaterial, async (request: ShaderLocat
     const doc = documents.get(request.uri);
     if (!doc || !Array.isArray(request.keywords) ||
         !request.keywords.every(keyword => typeof keyword === 'string')) return;
+    const version = doc.version;
     const pass = await requestedPass(doc, request);
     if (!pass) return;
     const {groups, incomplete} = await variantCatalog(doc, pass, token);
-    if (incomplete || token.isCancellationRequested || !await requestedPass(doc, request)) return;
+    if (incomplete || token.isCancellationRequested) return;
     if (!groups.length) return;
     const enabled = new Set(request.keywords);
     const stripped = new Set<string>();
@@ -566,10 +579,27 @@ connection.onRequest(variantRequests.selectMaterial, async (request: ShaderLocat
     if (stripped.size) return {unresolved: [...stripped]};
     const {selections, unresolved} = materialVariantSelections(groups, request.keywords);
     if (!unresolved.length) {
-        variantSelections.set(pass.id, selections);
+        const project = await passProject(pass);
+        if (!await requestedPass(doc, {...request, version, passId: pass.id}) || token.isCancellationRequested) return;
+        variantSelections.set(pass.id, project, selections);
         diagnosticContextChanged();
     }
     return {unresolved};
+});
+
+connection.onRequest(variantRequests.resetProjectKeywords, async (request: ShaderLocation, token) => {
+    const doc = documents.get(request.uri);
+    if (!doc || !doc.uri.startsWith('file:') || !Position.is(request.position)) return;
+    const version = doc.version;
+    if (request.version !== undefined && request.version !== version) return;
+    const pass = await requestedPass(doc, request);
+    if (request.passId && !pass) return;
+    const project = await (pass ? passProject(pass) : variantProjectScope(fileURLToPath(doc.uri), workspaceRoots));
+    const current = await requestedPass(doc, {...request, version, passId: pass?.id});
+    if (token.isCancellationRequested || doc.version !== version || current?.id !== pass?.id) return;
+    const count = variantSelections.resetProject(project);
+    if (count) diagnosticContextChanged();
+    return count;
 });
 
 async function projectShaders(root: string, editorIncludes?: string) {

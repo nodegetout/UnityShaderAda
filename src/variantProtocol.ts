@@ -6,6 +6,7 @@ import type { VariantKeywordStatus } from './variantKeywordTokens';
 
 export const configureInactiveBranchCommand = 'unityShaderAda.configureInactiveBranch';
 export const setVariantKeywordCommand = 'unityShaderAda.setVariantKeyword';
+export const resetProjectVariantKeywordsCommand = 'unityShaderAda.resetProjectVariantKeywords';
 
 export const variantRequests = {
     passes: 'unityShaderAda/passContexts',
@@ -17,6 +18,7 @@ export const variantRequests = {
     selectTarget: 'unityShaderAda/selectVariantTarget',
     selectMaterial: 'unityShaderAda/selectMaterialVariant',
     setKeyword: 'unityShaderAda/setVariantKeyword',
+    resetProjectKeywords: 'unityShaderAda/resetProjectVariantKeywords',
 };
 
 export interface ShaderLocation {

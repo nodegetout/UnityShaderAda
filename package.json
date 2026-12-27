@@ -216,6 +216,11 @@
         "title": "UnityShaderAda: Select Shader Variant"
       },
       {
+        "command": "unityShaderAda.resetProjectVariantKeywords",
+        "title": "UnityShaderAda: Reset Project Variant Keywords",
+        "enablement": "editorLangId == shaderlab || editorLangId == UnityShader || editorLangId == hlsl"
+      },
+      {
         "command": "unityShaderAda.selectVariantTarget",
         "title": "UnityShaderAda: Select Variant Graphics API, Platform or Stage"
       },

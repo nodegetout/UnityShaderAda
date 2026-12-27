@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export async function readEditorVersion(projectRoot: string): Promise<string | undefined> {
   const versionFile = join(projectRoot, 'ProjectSettings', 'ProjectVersion.txt');
@@ -22,4 +22,12 @@ export async function readEditorVersion(projectRoot: string): Promise<string | u
   }
 
   return undefined;
+}
+
+export async function findUnityProject(directory: string) {
+  for (let root = directory; ; root = dirname(root)) {
+    const version = await readEditorVersion(root);
+    if (version) return {root, version};
+    if (dirname(root) === root) return;
+  }
 }
