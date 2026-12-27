@@ -5,6 +5,8 @@ The Built-in Shader declares a Color property `_NavigationTint` and uses an embe
 The runner checks the Shader property's name, label, type, and default through Unity's imported metadata. It compiles the `Navigation` Pass and reads the default red pixel and the green pixel after Material assignment. It imports `NavigationKernel`, checks its thread group size, and reads value `23` from dispatch.
 
 ```sh
+npm run compile
+node tests/shader-symbol-navigation-host/run.cjs
 node tests/unity-shader-symbol-navigation/run.cjs /path/to/Unity 6000.7.1f1
 node tests/unity-shader-symbol-navigation/run.cjs /path/to/Unity2022 2022.3.62f3 -noUpm
 node tests/unity-shader-symbol-navigation/run.cjs /path/to/Unity7 7000.0.0b2

@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.67.0 工作区符号搜索与文档大纲
+
+使用 VS Code 的 **Go to Symbol in Workspace**（Quick Open 中输入 `#`）查找 Shader、Pass、属性、HLSL 函数和结构体成员，以及 Compute Kernel。父工作区可以搜索其中多个 Unity 工程的已关闭文件。未保存的修改会更新搜索结果。当前文档的大纲也会在 Properties、程序块和结构体下显示声明。
+
+[VS Code 与 Unity 复现](tests/unity-shader-symbol-navigation/README.md) · [Rider 符号搜索](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
+
 ### 0.66.0 跟随变体的 HLSL 内置函数参数检查
 
 内置函数的参数数量检查会使用当前 Pass、共享 include 或 Compute Kernel 的编译预览。条件指令增减参数时，诊断会随预览刷新。普通 include 的用户重载会参与判断。宏展开或未知分支可能改变调用时，编辑器保留不确定状态。

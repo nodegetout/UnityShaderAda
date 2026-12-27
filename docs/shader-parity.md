@@ -602,3 +602,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal 编译器运行有效分支，Shader 读回绿色，Compute 读回 `1.0`。错误分支分别在共享头文件第 8 行和第 15 行报告 `lerp` 和 `clamp` 参数数量不匹配。 |
 
 [VS Code 与 Unity 复现](../tests/unity-variant-intrinsic-arity/README.md) · [Rider 变体检查](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
+
+## 0.67.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 工作区符号搜索与文档大纲 | 隔离 VS Code 在打开任何 Shader 文件之前，从父工作区搜索两个 Unity 工程中的已关闭文件。覆盖 Shader、Pass、属性、函数、结构体及成员、Compute Kernel 的声明定位，验证同名 Pass 上下文、大纲父子层级、未保存编辑与文件增删。搜索索引会纳入项目已解析的 Packages，非工程目录和无关 Library 文件不参与搜索。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Built-in、Metal 中识别 Color 属性 `_NavigationTint`，默认渲染红色，材质赋值后渲染绿色。使用共享 HLSL 结构体、字段和方法的 Compute Kernel 写出 `23`。 |
+
+[VS Code 与 Unity 复现](../tests/unity-shader-symbol-navigation/README.md) · [Rider 符号搜索](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
