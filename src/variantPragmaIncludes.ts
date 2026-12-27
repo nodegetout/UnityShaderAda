@@ -1,6 +1,8 @@
 import {normalize} from 'node:path';
 import type {ShaderPassContext} from './passContexts';
 import {withoutComments} from './shader';
+import {analyzePreprocessor} from './preprocessor';
+import {literalIncludeSpecifier} from './preprocessorMacros';
 import {readVariantPragmas, type VariantGroup} from './variantGroups';
 import {isShaderTargetPragma, type ShaderTargetPragma} from './shaderTarget';
 import {isRendererPragma, type RendererPragma} from './shaderRenderer';
@@ -65,18 +67,92 @@ function logicalSource(source: string) {
     };
 }
 
+type PassSource = Pick<ShaderPassContext, 'file' | 'segments'>;
+type ReadSource = (file: string) => Promise<string | undefined>;
+type ResolveInclude = (from: string, specifier: string) => Promise<string | undefined>;
+const includeSite = (file: string, offset: number) => normalize(file) + '\0' + offset;
+
+/** Resolve paths using the macro definitions that precede each include. */
+async function discoverComputedIncludes(pass: PassSource, read: ReadSource, resolve: ResolveInclude,
+    cancelled: () => boolean) {
+    const includes = new Map<string, string>();
+    const stack = new Set([normalize(pass.file)]);
+    const visited = new Set(stack);
+    const repeated = new Set<string>();
+    let totalLength = 0;
+
+    async function visit(file: string, source: string, offset: number, macros: ReadonlyMap<string, string>) {
+        if (cancelled() || source.length > maxSourceLength || totalLength + source.length > maxTotalLength) return;
+        totalLength += source.length;
+        const result = await analyzePreprocessor(source, macros, async (specifier, directive, state, _pragmas, computed) => {
+            if (cancelled() || stack.size > maxDepth) return;
+            if (computed) includes.set(includeSite(file, offset + directive), specifier);
+            const target = await resolve(file, specifier);
+            if (!target || cancelled()) return;
+            const path = normalize(target);
+            if (visited.has(path)) repeated.add(path);
+            if (stack.has(path) || (!visited.has(path) && visited.size > maxFiles)) return;
+            visited.add(path);
+            const text = await read(target);
+            if (text === undefined) return;
+            stack.add(path);
+            const next = await visit(path, text, 0, state);
+            stack.delete(path);
+            return next;
+        }, undefined, undefined, true);
+        return result.complete ? result.macros : undefined;
+    }
+
+    let macros: ReadonlyMap<string, string> = new Map();
+    const [program, ...shared] = pass.segments;
+    for (const segment of program ? [...shared, program] : []) {
+        const next = await visit(pass.file, segment.text, segment.offset, macros);
+        if (!next) break;
+        macros = next;
+    }
+    for (const site of includes.keys()) {
+        if (repeated.has(site.slice(0, site.indexOf('\0')))) includes.delete(site);
+    }
+    return includes;
+}
+
 /** Collect explicit variant groups from the pass and its unconditional pragma-include graph. */
-export async function readPassVariantGroups(
-    pass: Pick<ShaderPassContext, 'file' | 'segments'>,
-    read: (file: string) => Promise<string | undefined>,
-    resolve: (from: string, specifier: string) => Promise<string | undefined>,
-    cancelled: () => boolean = () => false,
-    options: VariantPragmaIncludeOptions = {},
-): Promise<PassVariantGroups> {
+export async function readPassVariantGroups(pass: PassSource, read: ReadSource, resolve: ResolveInclude,
+    cancelled: () => boolean = () => false, options: VariantPragmaIncludeOptions = {}): Promise<PassVariantGroups> {
+    const files = new Map<string, Promise<string | undefined>>();
+    const paths = new Map<string, Promise<string | undefined>>();
+    const readOnce: ReadSource = file => {
+        const key = normalize(file);
+        let result = files.get(key);
+        if (!result) {
+            result = read(file).catch(() => undefined);
+            files.set(key, result);
+        }
+        return result;
+    };
+    const resolveOnce: ResolveInclude = async (from, specifier) => {
+        const key = normalize(from) + '\0' + specifier;
+        let result = paths.get(key);
+        if (!result) {
+            if (paths.size >= maxResolutions) return;
+            result = resolve(from, specifier).catch(() => undefined);
+            paths.set(key, result);
+        }
+        return result;
+    };
+    let needsComputed = false;
+    const baseline = await collectPragmas(pass, readOnce, resolveOnce, cancelled, options, new Map(), () => needsComputed = true);
+    if (!needsComputed || cancelled()) return baseline;
+    const computed = await discoverComputedIncludes(pass, readOnce, resolveOnce, cancelled);
+    return collectPragmas(pass, readOnce, resolveOnce, cancelled, options, computed);
+}
+
+async function collectPragmas(pass: PassSource, read: ReadSource, resolve: ResolveInclude,
+    cancelled: () => boolean, options: VariantPragmaIncludeOptions, computed: ReadonlyMap<string, string>,
+    missingComputed?: () => void): Promise<PassVariantGroups> {
     const groups = new Map<string, VariantGroup>();
     const locations: VariantGroupLocation[] = [];
     const pragmaSources: string[] = [];
-    const targetPragmas: ShaderTargetPragma[] = [];
     let conditionalCompilerIncludes = false;
     let rendererOrderIncomplete = false;
     const visited = new Set([normalize(pass.file)]);
@@ -84,7 +160,8 @@ export async function readPassVariantGroups(
     let incomplete = false;
     let totalLength = 0;
 
-    async function visit(file: string, source: string, offset: number, depth: number, renderers: RendererPragma[]): Promise<void> {
+    async function visit(file: string, source: string, offset: number, depth: number,
+        renderers: RendererPragma[], targets: ShaderTargetPragma[]): Promise<void> {
         if (source.length > maxSourceLength || totalLength + source.length > maxTotalLength) {
             incomplete = true;
             return;
@@ -109,7 +186,7 @@ export async function readPassVariantGroups(
             } else if (directive === 'pragma') {
                 const pragma = match[0].trimStart();
                 if (isShaderTargetPragma(pragma)) {
-                    targetPragmas.push(conditionalDepth ? {text: pragma, possible: true} : {text: pragma});
+                    targets.push(conditionalDepth ? {text: pragma, possible: true} : {text: pragma});
                 }
                 if (isRendererPragma(pragma)) renderers.push({text: pragma, possible: conditionalDepth > 0});
                 const parsed = readVariantPragmas([pragma]);
@@ -128,8 +205,10 @@ export async function readPassVariantGroups(
             } else if (directive === 'include_with_pragmas' ||
                 (directive === 'include' && options.legacyOrdinaryInclude)) {
                 const ordinary = directive === 'include';
-                const literal = /^[ \t]*(?:"([^"\r\n]+)"|<([^>\r\n]+)>)[ \t]*$/.exec(args);
-                if (conditionalDepth || !literal) {
+                const physical = offset + logical.offset(match.index + indentation.length);
+                const specifier = literalIncludeSpecifier(args) ?? computed.get(includeSite(file, physical));
+                if (conditionalDepth || !specifier) {
+                    if (!conditionalDepth && !specifier && /^[ \t]*[A-Za-z_]/.test(args)) missingComputed?.();
                     if (!ordinary) incomplete = true;
                     else conditionalCompilerIncludes = true;
                     continue;
@@ -138,7 +217,6 @@ export async function readPassVariantGroups(
                     incomplete = true;
                     continue;
                 }
-                const specifier = literal[1] ?? literal[2];
                 const key = JSON.stringify([normalize(file), specifier]);
                 if (!resolved.has(key)) {
                     if (resolved.size >= maxResolutions) {
@@ -177,22 +255,23 @@ export async function readPassVariantGroups(
                     incomplete = true;
                     continue;
                 }
-                await visit(target, included, 0, depth + 1, renderers);
+                await visit(target, included, 0, depth + 1, renderers, targets);
             }
         }
         if (conditionalDepth) incomplete = true;
     }
 
-    const rendererBySegment: RendererPragma[][] = [];
+    const bySegment: {renderers: RendererPragma[]; targets: ShaderTargetPragma[]}[] = [];
     for (const segment of pass.segments) {
         if (cancelled()) break;
-        const renderers: RendererPragma[] = [];
-        await visit(pass.file, segment.text, segment.offset, 0, renderers);
-        rendererBySegment.push(renderers);
+        const entry = {renderers: [], targets: []};
+        await visit(pass.file, segment.text, segment.offset, 0, entry.renderers, entry.targets);
+        bySegment.push(entry);
     }
     if (cancelled()) return {groups: [], locations: [], pragmaSources: [], targetPragmas: [], conditionalCompilerIncludes,
         rendererPragmas: [], rendererOrderIncomplete: true, incomplete: true};
-    const [program, ...shared] = rendererBySegment;
-    return {groups: [...groups.values()], locations, pragmaSources, targetPragmas, conditionalCompilerIncludes,
-        rendererPragmas: [...shared.flat(), ...(program ?? [])], rendererOrderIncomplete, incomplete};
+    const [program, ...shared] = bySegment;
+    const compilationOrder = program ? [...shared, program] : [];
+    return {groups: [...groups.values()], locations, pragmaSources, targetPragmas: compilationOrder.flatMap(item => item.targets),
+        conditionalCompilerIncludes, rendererPragmas: compilationOrder.flatMap(item => item.renderers), rendererOrderIncomplete, incomplete};
 }

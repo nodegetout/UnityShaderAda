@@ -137,9 +137,7 @@ function substitute(body: MacroToken[], bindings: ReadonlyMap<string, MacroToken
     return replacement;
 }
 
-/** Expand preprocessing tokens while keeping the original document text and offsets intact. */
-export function expandPreprocessorTokens(source: string, macros: ReadonlyMap<string, string>,
-    protectDefined = false): string[] | undefined {
+function expandMacroTokens(source: string, macros: ReadonlyMap<string, string>, protectDefined = false) {
     let budget = tokenLimit;
 
     function expand(tokens: MacroToken[], depth: number): MacroToken[] | undefined {
@@ -206,5 +204,24 @@ export function expandPreprocessorTokens(source: string, macros: ReadonlyMap<str
         return tokens;
     }
 
-    return expand(tokenize(source), 0)?.map(token => token.text);
+    return expand(tokenize(source), 0);
+}
+
+/** Expand preprocessing tokens while keeping the original document text and offsets intact. */
+export function expandPreprocessorTokens(source: string, macros: ReadonlyMap<string, string>, protectDefined = false) {
+    return expandMacroTokens(source, macros, protectDefined)?.map(token => token.text);
+}
+
+export function literalIncludeSpecifier(argument: string) {
+    const literal = /^\s*(?:"([^"\r\n\0]+)"|<([^>\r\n\0]+)>)\s*$/.exec(argument);
+    return literal?.[1] ?? literal?.[2];
+}
+
+export function computedIncludeSpecifier(argument: string, macros: ReadonlyMap<string, string>) {
+    const tokens = expandMacroTokens(argument, macros);
+    if (!tokens?.length || tokens.some(token => token.uncertain)) return;
+    if (tokens.length === 1) return literalIncludeSpecifier(tokens[0].text);
+    if (tokens[0].text !== '<' || tokens.at(-1)?.text !== '>') return;
+    const spelling = tokens.map((token, index) => (index && token.spaceBefore ? ' ' : '') + token.text).join('');
+    return literalIncludeSpecifier(spelling);
 }

@@ -1,13 +1,15 @@
 import {withoutComments} from './shader';
-import {expandPreprocessorTokens, isFunctionMacro, macroDefinition} from './preprocessorMacros';
+import {computedIncludeSpecifier, expandPreprocessorTokens, isFunctionMacro, literalIncludeSpecifier, macroDefinition} from './preprocessorMacros';
 
 export const unknownMacro = '\0';
 type Truth = boolean | undefined;
 const and = (a: Truth, b: Truth): Truth => a === false || b === false ? false : a === true && b === true ? true : undefined;
 const not = (a: Truth): Truth => a === undefined ? undefined : !a;
 
-function defined(name: string, macros: ReadonlyMap<string,string>): Truth {
-    return macros.get(name) === unknownMacro ? undefined : macros.has(name);
+function defined(name: string, macros: ReadonlyMap<string,string>, absentUnknown: boolean): Truth {
+    const value = macros.get(name);
+    if (value === unknownMacro || (value === undefined && absentUnknown)) return;
+    return value !== undefined;
 }
 
 const levels = [['||'], ['&&'], ['|'], ['^'], ['&'], ['==','!='], ['<','>','<=','>='], ['<<','>>'], ['+','-'], ['*','/','%']];
@@ -36,7 +38,7 @@ function apply(operator: string, a?: bigint, b?: bigint): bigint | undefined {
     }
 }
 
-function evaluate(source: string, macros: ReadonlyMap<string,string>): Truth {
+function evaluate(source: string, macros: ReadonlyMap<string,string>, absentUnknown: boolean): Truth {
     const expanded = expandPreprocessorTokens(source, macros, true);
     if (!expanded || expanded.length > 512) return undefined;
     const input: string[] = expanded;
@@ -50,7 +52,7 @@ function evaluate(source: string, macros: ReadonlyMap<string,string>): Truth {
             if (bracket) index++;
             const name = input[index++];
             if (!isName(name) || (bracket && input[index++] !== ')')) valid = false;
-            const result = defined(name, macros);
+            const result = defined(name, macros, absentUnknown);
             return result === undefined ? undefined : BigInt(result);
         }
         if (token === '(') {
@@ -67,7 +69,7 @@ function evaluate(source: string, macros: ReadonlyMap<string,string>): Truth {
         }
         if (isName(token)) {
             const value = macros.get(token);
-            return value === undefined || isFunctionMacro(value) ? 0n : undefined;
+            return (value === undefined && !absentUnknown) || isFunctionMacro(value) ? 0n : undefined;
         }
         if (/^\d/.test(token ?? '')) {
             const number = token.replace(/[uUlL]+$/, '');
@@ -101,7 +103,8 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
     include?: (specifier: string, offset: number, macros: ReadonlyMap<string,string>, pragmas: boolean,
         computed?: {start: number; end: number}) => Promise<ReadonlyMap<string,string> | undefined>,
     captureOffset?: number,
-    onPragma?: (text: string, possible: boolean) => void) {
+    onPragma?: (text: string, possible: boolean) => void,
+    discoverPragmaIncludes = false) {
     let macros = new Map(initial);
     const macroNames = new Set(macros.keys());
     const frames: Frame[] = [];
@@ -113,6 +116,7 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
     let macrosAtOffset: Map<string,string> | undefined;
     let active: Truth = true;
     let complete = true;
+    let includeFailed = false;
     const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
     const splices = /\\(?:\r\n|\r|\n)/g;
     const seen = withoutComments(source.replace(splices, splice => ' '.repeat(splice.length)));
@@ -141,8 +145,8 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
         const previous = active;
         let control = false;
         if (kind === 'if' || kind === 'ifdef' || kind === 'ifndef') {
-            const condition = kind === 'if' ? evaluate(argument, macros) :
-                /^[A-Za-z_]\w*$/.test(argument) ? defined(argument, macros) : undefined;
+            const condition = kind === 'if' ? evaluate(argument, macros, discoverPragmaIncludes) :
+                /^[A-Za-z_]\w*$/.test(argument) ? defined(argument, macros, discoverPragmaIncludes) : undefined;
             const chosen = kind === 'ifndef' ? not(condition) : condition;
             frames.push({parent: active, remaining: not(chosen), macros: new Map(macros), uncertain: new Set(), seenElse: false});
             active = and(active, chosen);
@@ -151,7 +155,7 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
             if (frame.seenElse) complete = false;
             frame.seenElse ||= kind === 'else';
             if (previous === undefined) macros = new Map(frame.macros);
-            const condition = kind === 'else' ? true : evaluate(argument, frame.macros);
+            const condition = kind === 'else' ? true : evaluate(argument, frame.macros, discoverPragmaIncludes);
             active = and(frame.parent, and(frame.remaining, condition));
             frame.remaining = and(frame.remaining, not(condition));
             control = true;
@@ -175,12 +179,11 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
                 else macros.set(name, macroDefinition(value));
             }
         } else if (active !== false && include && (kind === 'include' || kind === 'include_with_pragmas')) {
-            const literal = /^(?:"([^"\r\n\0]+)"|<([^>\r\n\0]+)>)$/.exec(argument);
-            let specifier = literal?.[1] ?? literal?.[2];
+            const literal = literalIncludeSpecifier(argument);
+            let specifier = literal;
             let computed: {start: number; end: number} | undefined;
-            if (active === true && !literal && kind === 'include' && raw && argument) {
-                const tokens = expandPreprocessorTokens(argument, macros);
-                if (tokens?.length === 1) specifier = /^"([^"\r\n\0]+)"$/.exec(tokens[0])?.[1];
+            if (active === true && !literal && argument) {
+                specifier = computedIncludeSpecifier(argument, macros);
                 if (specifier) {
                     const physicalOffset = (position: number) => {
                         for (const splice of continuations) {
@@ -194,10 +197,14 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
                         end: physicalOffset(codeStart + code.length)};
                 }
             }
-            const result = active === true && specifier && await include(specifier, seen.indexOf('#', start),
+            const result = !includeFailed && active === true && specifier && await include(specifier, seen.indexOf('#', start),
                 new Map(macros), kind === 'include_with_pragmas', computed);
             if (result) macros = new Map(result);
-            else complete = false;
+            else {
+                complete = false;
+                // An unresolved include may modify macros used by later paths.
+                includeFailed = discoverPragmaIncludes;
+            }
         }
         if (control && kind !== 'endif' && active === false) {
             // Nested directives are evidence of inactivity without a second hint.
