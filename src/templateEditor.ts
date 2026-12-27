@@ -1,10 +1,12 @@
 import * as vscode from 'vscode';
 import { shaderTemplate, ShaderTemplateKind } from './shaderTemplates';
 
-const choices: {label: string; template: ShaderTemplateKind}[] = [
+const choices: {label: string; description?: string; template: ShaderTemplateKind}[] = [
     {label: 'Built-in Unlit Shader', template: 'builtin-unlit'},
     {label: 'Built-in Surface Shader', template: 'builtin-surface'},
+    {label: 'Built-in Image Effect Shader', description: 'Graphics.Blit', template: 'builtin-image-effect'},
     {label: 'URP Unlit Shader', template: 'urp-unlit'},
+    {label: 'URP Full Screen Pass Shader', description: 'URP 14+', template: 'urp-fullscreen'},
     {label: 'HDRP Unlit Shader', template: 'hdrp-unlit'},
     {label: 'Compute Shader', template: 'compute'}
 ];

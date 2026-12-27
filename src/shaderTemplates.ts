@@ -1,4 +1,6 @@
-export type ShaderTemplateKind = 'builtin-unlit' | 'builtin-surface' | 'urp-unlit' | 'hdrp-unlit' | 'compute';
+export type ShaderTemplateKind =
+    'builtin-unlit' | 'builtin-surface' | 'builtin-image-effect' |
+    'urp-unlit' | 'urp-fullscreen' | 'hdrp-unlit' | 'compute';
 
 const unlit = {
     'builtin-unlit': {
@@ -29,6 +31,39 @@ const unlit = {
             + '            #include "Packages/com.unity.render-pipelines.high-definition/Runtime/ShaderLibrary/ShaderVariables.hlsl"',
         transform: 'TransformObjectToHClip(positionOS)',
     },
+};
+
+const imageEffect = {
+    'builtin-image-effect': {
+        sourceProperty: '        _MainTex ("Source", 2D) = "white" {}\n',
+        tags: '',
+        pass: 'ImageEffect',
+        program: 'CGPROGRAM',
+        end: 'ENDCG',
+        vertex: 'vert_img',
+        includes: '#include "UnityCG.cginc"',
+        parameters: '            sampler2D _MainTex;\n            half _EffectStrength;',
+        input: 'v2f_img',
+        fragmentSetup: '',
+        sample: 'tex2D(_MainTex, input.uv)'
+    },
+    'urp-fullscreen': {
+        sourceProperty: '',
+        tags: '        Tags { "RenderPipeline" = "UniversalPipeline" }\n',
+        pass: 'Fullscreen',
+        program: 'HLSLPROGRAM',
+        end: 'ENDHLSL',
+        vertex: 'Vert',
+        includes: '#pragma target 3.5\n'
+            + '            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"\n'
+            + '            #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"',
+        parameters: '            CBUFFER_START(UnityPerMaterial)\n'
+            + '                half _EffectStrength;\n'
+            + '            CBUFFER_END',
+        input: 'Varyings',
+        fragmentSetup: '                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);\n',
+        sample: 'SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, input.texcoord)'
+    }
 };
 
 export function shaderTemplate(kind: ShaderTemplateKind, name: string): string {
@@ -72,6 +107,45 @@ void WriteIndex(uint3 threadID : SV_DispatchThreadID)
             outputData.Alpha = 1.0;
         }
         ENDCG
+    }
+}
+`;
+    }
+
+    if (kind === 'builtin-image-effect' || kind === 'urp-fullscreen') {
+        const options = imageEffect[kind];
+        return `Shader "${title}"
+{
+    Properties
+    {
+${options.sourceProperty}        _EffectStrength ("Grayscale Strength", Range(0, 1)) = 0
+    }
+
+    SubShader
+    {
+${options.tags}        Cull Off
+        ZWrite Off
+        ZTest Always
+
+        Pass
+        {
+            Name "${options.pass}"
+            ${options.program}
+            #pragma vertex ${options.vertex}
+            #pragma fragment Frag
+            ${options.includes}
+
+${options.parameters}
+
+            half4 Frag(${options.input} input) : SV_Target
+            {
+${options.fragmentSetup}                half4 color = ${options.sample};
+                half gray = dot(color.rgb, half3(0.2126h, 0.7152h, 0.0722h));
+                color.rgb = lerp(color.rgb, half3(gray, gray, gray), _EffectStrength);
+                return color;
+            }
+            ${options.end}
+        }
     }
 }
 `;
