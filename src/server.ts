@@ -63,10 +63,10 @@ import { macEditorIncludes, windowsEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
 import { shaderEntries } from './entries';
 import { compatibilityIssues } from './compatibility';
-import { findUnityProject, readEditorVersion } from './editor';
+import { enclosingWorkspace, findUnityProject, readEditorVersion } from './editor';
 import { unityVersionMacro } from './unityVersionMacro';
 import { completeInclude } from './includeCompletion';
-import { resolveInclude } from './includes';
+import { configuredIncludePaths, resolveInclude } from './includes';
 import { regions, shaderProgramScopes, visibleSegments, functionOffset, withoutComments, Segment } from './shader';
 
 const connection = createConnection(ProposedFeatures.all);
@@ -154,9 +154,11 @@ documents.onDidChangeContent(({document}) => {
     if (isShaderLab(document) || document.languageId === 'hlsl') branchLensContextChanged();
 });
 
-async function environment(doc: TextDocument) {
-    const directory = path.dirname(fileURLToPath(doc.uri));
+async function environment(doc: TextDocument, passFile?: string) {
+    const directory = path.dirname(passFile ?? fileURLToPath(doc.uri));
     const project = await findUnityProject(directory);
+    const workspaceRoot = enclosingWorkspace(directory, workspaceRoots);
+    let scopeUri = passFile ? pathToFileURL(passFile).href : doc.uri;
     let root = project?.root ?? directory;
     let version = project?.version;
     // External includes opened by F12 may live outside the project's ancestor tree.
@@ -165,17 +167,19 @@ async function environment(doc: TextDocument) {
         if (workspaceVersion) {
             root = workspaceRoots[0];
             version = workspaceVersion;
+            if (!workspaceRoot) scopeUri = pathToFileURL(root).href;
         }
     }
-    const configured = await connection.workspace.getConfiguration({
-        scopeUri: doc.uri, section: 'unityShaderAda.editorIncludes'
-    });
-    let editorIncludes: string | undefined = configured || undefined;
+    const [configured, customPaths] = await connection.workspace.getConfiguration([
+        {scopeUri, section: 'unityShaderAda.editorIncludes'},
+        {scopeUri, section: 'unityShaderAda.includeSearchPaths'}
+    ]);
+    let editorIncludes = typeof configured === 'string' && configured ? configured : undefined;
     if (!editorIncludes && version) {
         if (process.platform === 'darwin') editorIncludes = await macEditorIncludes(version);
         if (process.platform === 'win32') editorIncludes = await windowsEditorIncludes(version);
     }
-    return {root: version ? root : directory, version, editorIncludes};
+    return {root, version, editorIncludes, includePaths: configuredIncludePaths(customPaths, version ? root : workspaceRoot ?? directory)};
 }
 
 async function loadDocument(file: string) {
@@ -301,8 +305,8 @@ function isPreviewEnabled(doc: TextDocument, pass: ShaderPassContext) {
 }
 
 async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token: CancellationToken) {
-    const env = await environment(doc);
-    const resolve = (file: string, specifier: string) => resolveInclude(specifier, file, env.root, env.editorIncludes);
+    const env = await environment(doc, pass.file);
+    const resolve = (file: string, specifier: string) => resolveInclude(specifier, file, env.root, env.editorIncludes, env.includePaths);
     const source = await readSource(pass.file);
     const segments = source === undefined ? pass.segments : pass.segments.map(segment => ({
         offset: segment.offset, text: source.slice(segment.offset, segment.offset + segment.text.length)
@@ -349,7 +353,7 @@ async function previewInPass(doc: TextDocument, offset: number, token: Cancellat
         ? ['HLSLSupport.cginc', 'UnityShaderVariables.cginc'] : [];
     const analysis = await analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, readSource,
         resolve, () => token.isCancellationRequested, environment, prelude);
-    return {analysis, keywords: groups.flatMap(group => group.keywords)};
+    return {analysis, env, keywords: groups.flatMap(group => group.keywords)};
 }
 
 connection.onCodeLens(async ({textDocument}, token): Promise<CodeLens[]> => {
@@ -393,7 +397,7 @@ connection.onRequest(variantRequests.passes, async ({uri, shaders}: {uri: string
                 (!env.version || isUnityProjectSource(env.root, file));
         });
     const passes = await findPassContexts(fileURLToPath(uri), candidates, readSource,
-        (from, specifier) => resolveInclude(specifier, from, env.root, env.editorIncludes),
+        (from, specifier) => resolveInclude(specifier, from, env.root, env.editorIncludes, env.includePaths),
         () => token.isCancellationRequested);
     if (!token.isCancellationRequested) passOptions.set(uri, new Map(passes.map(pass => [pass.id, pass])));
     return passes.map(describePass);
@@ -619,6 +623,7 @@ connection.onDidChangeWatchedFiles(event => {
         invalidateShaderCatalog();
     branchLensContextChanged();
 });
+connection.onDidChangeConfiguration(diagnosticContextChanged);
 connection.onInitialized(async () => {
     if (supportsWatchers) {
         await connection.client.register(DidChangeWatchedFilesNotification.type, {
@@ -694,9 +699,9 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
     }
     const local = await localShaderBinding(doc, offset, token, false);
     if (local) return at(doc, local.binding.declaration.start, local.binding.name.length);
-    const env = await environment(doc);
+    const env = evaluated?.env ?? await environment(doc, selectedPasses.get(doc.uri)?.file);
     const resolve = (file: TextDocument, spec: string) =>
-        resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes);
+        resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes, env.includePaths);
 
     for (const inc of segments[0].text.matchAll(includes)) {
         const start = segments[0].offset + inc.index! + inc[0].lastIndexOf(inc[1]);
@@ -842,7 +847,7 @@ async function localMacroContext(doc: TextDocument, offset: number, segments: Se
     const version = doc.version;
     const file = fileURLToPath(doc.uri);
     const first = segments[0];
-    const env = await environment(doc);
+    const env = await environment(doc, allContexts ? undefined : selectedPasses.get(doc.uri)?.file);
     const reads = new Map<string, string | undefined>([[file, source]]);
     const read = async (name: string) => {
         if (!reads.has(name)) reads.set(name, await readSource(name));
@@ -851,7 +856,7 @@ async function localMacroContext(doc: TextDocument, offset: number, segments: Se
     const resolutions = new Map<string, string | undefined>();
     const resolve = async (from: string, specifier: string) => {
         const key = from + '\0' + specifier;
-        if (!resolutions.has(key)) resolutions.set(key, await resolveInclude(specifier, from, env.root, env.editorIncludes));
+        if (!resolutions.has(key)) resolutions.set(key, await resolveInclude(specifier, from, env.root, env.editorIncludes, env.includePaths));
         return resolutions.get(key);
     };
     const sources: HlslSource[] = [];
@@ -937,7 +942,7 @@ async function hlslRefactorWorkspace(doc: TextDocument, segment: Segment, offset
     const resolutions = new Map<string, Promise<string | undefined>>();
     const resolve = (from: string, name: string) => {
         const id = from + '\0' + name;
-        if (!resolutions.has(id)) resolutions.set(id, resolveInclude(name, from, root, env.editorIncludes)
+        if (!resolutions.has(id)) resolutions.set(id, resolveInclude(name, from, root, env.editorIncludes, env.includePaths)
             .then(found => found ? canonical(found) : undefined));
         return resolutions.get(id)!;
     };
@@ -1569,15 +1574,15 @@ connection.onCompletion(async (request, token) => {
     if (active && doc.uri.startsWith('file:')) {
         const lineStart = doc.offsetAt({ line: request.position.line, character: 0 });
         const leading = active.text.slice(Math.max(lineStart - active.offset, 0), offset - active.offset);
-        const include = /^[ \t]*#[ \t]*include(?:_with_pragmas)?[ \t]*"[^"\r\n]*$/.exec(leading);
+        const include = /^[ \t]*#[ \t]*include(?:_with_pragmas)?[ \t]*(?:"([^"\r\n]*)|<([^>\r\n]*))$/.exec(leading);
         if (include) {
-            const openingQuote = leading.indexOf('"');
-            const prefix = source.slice(Math.max(lineStart, active.offset) + openingQuote + 1, offset);
+            const prefix = include[1] ?? include[2];
             const start = offset - prefix.length + Math.max(prefix.lastIndexOf('/'), prefix.lastIndexOf('\\')) + 1;
-            const remaining = /^[^"\\/\r\n]*/.exec(source.slice(offset))?.[0] ?? '';
+            const suffix = include[1] === undefined ? /^[^>\\/\r\n]*/ : /^[^"\\/\r\n]*/;
+            const remaining = suffix.exec(source.slice(offset))?.[0] ?? '';
             const end = offset + remaining.length;
-            const env = await environment(doc);
-            const candidates = await completeInclude(prefix, fileURLToPath(doc.uri), env.root, env.editorIncludes);
+            const env = evaluated?.env ?? await environment(doc, selectedPasses.get(doc.uri)?.file);
+            const candidates = await completeInclude(prefix, fileURLToPath(doc.uri), env.root, env.editorIncludes, env.includePaths);
             return candidates.map(label => {
                 const directory = label.endsWith('/');
                 const existingSeparator = directory && /[\\/]/.test(source.charAt(end));
@@ -1688,7 +1693,7 @@ async function hlslCandidates(doc: TextDocument, segments: Segment[],
                         incomplete = true;
                         return discovered;
                     }
-                    const resolved = await resolveInclude(inc[1], fileURLToPath(file.uri), env.root, env.editorIncludes);
+                    const resolved = await resolveInclude(inc[1], fileURLToPath(file.uri), env.root, env.editorIncludes, env.includePaths);
                     if (!resolved) {
                         incomplete = true;
                         continue;
@@ -1873,7 +1878,7 @@ async function expressionDiagnosticsInScope(doc: TextDocument, scopes: Segment[]
         if (env.version) {
             if (!isUnityProjectSource(env.root, file)) return [];
             const contexts = await projectPassesIncluding(file, env, readSource,
-                (from, specifier) => resolveInclude(specifier, from, env.root, env.editorIncludes),
+                (from, specifier) => resolveInclude(specifier, from, env.root, env.editorIncludes, env.includePaths),
                 () => token.isCancellationRequested);
             if (contexts.length || token.isCancellationRequested) return [];
         }
@@ -1984,7 +1989,7 @@ connection.languages.diagnostics.on(async (request, token) => {
     const items = [];
     const contextRevision = diagnosticContextRevision;
     if (doc && !isCsharp(doc)) {
-        const env = await environment(doc);
+        const env = await environment(doc, selectedPasses.get(doc.uri)?.file);
         const version = doc.version;
         const original = doc.getText();
         const source = withoutComments(original);
@@ -2019,7 +2024,7 @@ connection.languages.diagnostics.on(async (request, token) => {
         }
         if (isShaderLab(doc)) {
             const resolve = (file: TextDocument, spec: string) =>
-                resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes);
+                resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes, env.includePaths);
             const results = new Map<number, boolean>();
             for (const entry of shaderEntries(doc.getText())) {
                 if (token.isCancellationRequested) break;
@@ -2039,7 +2044,7 @@ connection.languages.diagnostics.on(async (request, token) => {
         }
         if (isCompute(doc) && !/^[ \t]*#[ \t]*(?:if|ifdef|ifndef|define)\b/m.test(source)) {
             const resolve = (file: TextDocument, spec: string) =>
-                resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes);
+                resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes, env.includePaths);
             for (const kernel of computeKernels(source)) {
                 if (token.isCancellationRequested) break;
                 if (source.slice(kernel.offset, kernel.offset + kernel.name.length) !== kernel.name) continue;
@@ -2071,10 +2076,10 @@ connection.languages.diagnostics.on(async (request, token) => {
         }
         for (const inc of source.matchAll(includes)) {
             const spec = inc[1];
-            if (!await resolveInclude(spec, fileURLToPath(doc.uri), env.root, env.editorIncludes)) {
+            if (!await resolveInclude(spec, fileURLToPath(doc.uri), env.root, env.editorIncludes, env.includePaths)) {
                 const offset = inc.index! + inc[0].lastIndexOf(spec);
                 items.push({range: at(doc, offset, spec.length).range, severity: DiagnosticSeverity.Warning,
-                    source: 'UnityShaderAda', message: 'Include could not be resolved in the project or configured Unity Editor: ' + spec});
+                    source: 'UnityShaderAda', message: 'Include could not be resolved in the configured search paths: ' + spec});
             }
         }
     }

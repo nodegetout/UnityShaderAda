@@ -1,16 +1,9 @@
 import {realpath} from 'node:fs/promises';
-import {dirname, isAbsolute, relative, resolve, sep} from 'node:path';
-import {findUnityProject} from './editor';
+import {dirname, resolve} from 'node:path';
+import {enclosingWorkspace, findUnityProject} from './editor';
 import type {VariantSelections} from './variantGroups';
 
 const canonical = (directory: string) => realpath(directory).catch(() => directory);
-
-function enclosingWorkspace(directory: string, workspaceRoots: readonly string[]) {
-    return workspaceRoots.map(root => resolve(root)).filter(root => {
-        const child = relative(root, directory);
-        return child !== '..' && !child.startsWith('..' + sep) && !isAbsolute(child);
-    }).sort((left, right) => right.length - left.length)[0];
-}
 
 export async function variantProjectScope(file: string, workspaceRoots: readonly string[]) {
     const directory = dirname(resolve(file));

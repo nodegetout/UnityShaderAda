@@ -169,6 +169,7 @@ export async function resolveInclude(
   sourcePath: string,
   projectRoot: string,
   editorIncludes?: string,
+  extraPaths: readonly string[] = [],
 ): Promise<string | undefined> {
   const include = specifier.replace(/\\/g, '/');
   if (!include || path.isAbsolute(include) || path.win32.isAbsolute(include)) {
@@ -189,9 +190,25 @@ export async function resolveInclude(
     return root ? findFile(root, segments.join('/')) : undefined;
   }
 
-  const relative = await findFile(path.dirname(sourcePath), include);
-  if (relative || !editorIncludes || include.split('/').includes('..')) {
-    return relative;
+  for (const root of includeSearchRoots(sourcePath, include, editorIncludes, extraPaths)) {
+    const found = await findFile(root, include);
+    if (found) return found;
   }
-  return findFile(editorIncludes, include);
+}
+
+export function configuredIncludePaths(value: unknown, base: string): string[] {
+  if (!Array.isArray(value)) return [];
+  const paths = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== 'string' || !entry.trim() || entry.includes('\0')) continue;
+    if (!path.isAbsolute(entry) && (path.win32.isAbsolute(entry) || /^[A-Za-z]:/.test(entry))) continue;
+    paths.add(path.resolve(base, entry));
+  }
+  return [...paths];
+}
+
+export function includeSearchRoots(sourcePath: string, relative: string, editorIncludes?: string, extraPaths: readonly string[] = []) {
+  const local = path.dirname(sourcePath);
+  if (relative.split('/').includes('..')) return [local];
+  return [...new Set([local, ...(editorIncludes ? [editorIncludes] : []), ...extraPaths])];
 }

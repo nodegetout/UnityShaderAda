@@ -60,6 +60,13 @@
           "scope": "resource",
           "description": "Absolute path to the CGIncludes directory of the project's Unity Editor. Empty uses standard Unity Hub installations."
         },
+        "unityShaderAda.includeSearchPaths": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "default": [],
+          "scope": "resource",
+          "description": "Extra include directories for VS Code, in search order after the source directory and Unity Editor includes. Use absolute paths or paths relative to the Unity project root."
+        },
         "unityShaderAda.formatting.tagsSingleLine": {
           "type": "boolean",
           "default": false,

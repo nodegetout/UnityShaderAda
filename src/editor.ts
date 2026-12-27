@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export async function readEditorVersion(projectRoot: string): Promise<string | undefined> {
   const versionFile = join(projectRoot, 'ProjectSettings', 'ProjectVersion.txt');
@@ -30,4 +30,11 @@ export async function findUnityProject(directory: string) {
     if (version) return {root, version};
     if (dirname(root) === root) return;
   }
+}
+
+export function enclosingWorkspace(directory: string, workspaceRoots: readonly string[]) {
+  return workspaceRoots.map(root => resolve(root)).filter(root => {
+    const child = relative(root, directory);
+    return child !== '..' && !child.startsWith('..' + sep) && !isAbsolute(child);
+  }).sort((left, right) => right.length - left.length)[0];
 }

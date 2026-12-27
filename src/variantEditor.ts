@@ -176,6 +176,12 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
         vscode.workspace.onDidChangeTextDocument(event => {
             if (['shaderlab', 'UnityShader', 'hlsl'].includes(event.document.languageId)) schedule();
         }),
+        vscode.workspace.onDidChangeConfiguration(event => {
+            if (event.affectsConfiguration('unityShaderAda.includeSearchPaths') || event.affectsConfiguration('unityShaderAda.editorIncludes')) {
+                refreshVisible = true;
+                schedule();
+            }
+        }),
         {dispose() { if (timer) clearTimeout(timer); request?.cancel(); request?.dispose(); }},
         vscode.commands.registerCommand(setVariantKeywordCommand, async (selection: VariantKeywordChange) => {
             if (!selection || !commandTarget(selection)) return false;

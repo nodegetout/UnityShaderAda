@@ -1,6 +1,6 @@
 import { readdir, stat } from 'node:fs/promises';
 import * as path from 'node:path';
-import { packageRoot, resolvedPackageNames } from './includes';
+import { includeSearchRoots, packageRoot, resolvedPackageNames } from './includes';
 
 async function children(directory: string, partialName: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
@@ -19,6 +19,7 @@ export async function completeInclude(
   sourcePath: string,
   projectRoot: string,
   editorIncludes?: string,
+  extraPaths: readonly string[] = [],
 ): Promise<string[]> {
   const include = prefix.replace(/\\/g, '/');
   if (path.isAbsolute(include) || path.win32.isAbsolute(include)) {
@@ -46,10 +47,7 @@ export async function completeInclude(
     }
     results = await children(path.join(projectRoot, ...segments), partialName);
   } else {
-    const roots = [path.dirname(sourcePath)];
-    if (editorIncludes && !segments.includes('..')) {
-      roots.push(editorIncludes);
-    }
+    const roots = includeSearchRoots(sourcePath, segments.join('/'), editorIncludes, extraPaths);
     results = (await Promise.all(roots.map(root => children(path.join(root, ...segments), partialName)))).flat();
     if (segments.length === 0) {
       results = results.filter(name => name !== 'Assets/' && name !== 'Packages/');
