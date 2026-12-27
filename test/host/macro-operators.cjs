@@ -102,6 +102,12 @@ exports.run = async () => {
     await expectInactive(shader, ['KEYWORD_ON', 'RAW_WRONG']);
     await expectDefinition(shader, keywordCall, 'KeywordNumber', 'KEYWORD_OFF');
 
+    assert.equal(await command('selectVariantTarget', {graphicsApi: 'metal'}), true);
+    await expectInactive(shader, ['KEYWORD_ON', 'RAW_WRONG', 'API_OFF']);
+    await expectDefinition(shader, 'InvalidPaste(), ApiNumber()', 'ApiNumber', 'API_ON');
+    assert.equal(await command('selectVariantTarget', {graphicsApi: null}), true);
+    await expectInactive(shader, ['KEYWORD_ON', 'RAW_WRONG']);
+
     const passes = new Map(shaderPasses(shader.uri.fsPath, shader.getText()).map(pass => [pass.passName, pass.id]));
     assert.ok(passes.has('Low') && passes.has('High'));
     await focus(shared);
@@ -117,5 +123,5 @@ exports.run = async () => {
         assert.equal(doc.isDirty, false);
         assert.deepEqual(readFileSync(doc.uri.fsPath), original);
     }
-    console.log('ADA_CHECK numeric token paste previews, direct raw operands, selected Passes and malformed paste uncertainty');
+    console.log('ADA_CHECK numeric token paste previews, Unity operand prescan, selected Passes and conservative malformed/automatic cases');
 };
