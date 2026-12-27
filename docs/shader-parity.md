@@ -638,3 +638,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Built-in Metal 测试验证 16 种配置。编译器按源码顺序处理覆盖与排除。排除 Metal 的 Pass 不可用且无编译错误。普通项目 include 的渲染器指令在 2022.3.62f3 生效，在 6.7.1f1 和 7.0.0b2 忽略。 |
 
 [VS Code 与 Unity 复现](../tests/unity-renderer-pragma-preview/README.md) · [Unity 图形 API 参数](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-ShaderCompilationAPIs.html)
+
+## 0.71.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 定参函数式宏变体预览 | 独立 VS Code 宿主验证零参数、嵌套调用、宏别名、Shader 关键字、共享 include 的 Pass 上下文、Compute Kernel 和图形 API。验证精确 F12 和分支灰显，保留无法确定的分支以及源文件偏移。单元测试覆盖 CRLF 续行、操作符优先级和 include 宏传播。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Built-in Metal 测试中，关键字关闭和开启分别读回 RGBA `11,255,0,255` 与 `31,255,0,255`，两个 Compute Kernel 分别写出 `11` 和 `31`。在条件中单独写函数式宏名称会选中 false 分支。 |
+
+[VS Code 与 Unity 复现](../tests/unity-function-macro-preview/README.md) · [Rider 变体检查](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [HLSL 宏定义](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-appendix-pre-define)

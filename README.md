@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.71.0 变体预览支持定参函数式宏
+
+ShaderLab、HLSL/CG include 和 Compute 的变体预览可展开 `#if` 和 `#elif` 中的定参函数式宏，包括零参数宏、嵌套调用和通过对象式宏调用的别名。共享 include 跟随选定的 Pass 或 Compute Kernel。灰显和 F12 使用展开结果，保留当前源码及其位置。遇到尚无法确定的递归、可变参数、字符串化或令牌拼接时，预览保留可能的分支。
+
+[VS Code 与 Unity 复现](tests/unity-function-macro-preview/README.md) · [HLSL 宏定义](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-appendix-pre-define)
+
 ### 0.70.0 渲染器限制预览
 
 当选中的图形 API 被当前 Pass 的编译指令明确排除时，程序起始处会提示原因，并提供切换 API 的入口。状态栏同步显示排除状态，编辑器仍提供静态导航。`only_renderers` 会替换允许列表，`exclude_renderers` 会从当前列表移除指定后端。共享 include 使用选定 Pass 的上下文。
