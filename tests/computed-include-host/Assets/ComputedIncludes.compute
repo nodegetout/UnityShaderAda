@@ -1,0 +1,17 @@
+#pragma kernel ComputeOff ROUTE_KERNEL=0
+#pragma kernel ComputeOn ROUTE_KERNEL=1
+
+#if ROUTE_KERNEL
+#define OBJECT_HEADER "ObjectOn.hlsl"
+#else
+#define OBJECT_HEADER "ObjectOff.hlsl"
+#endif
+#include OBJECT_HEADER
+
+RWStructuredBuffer<float> Output;
+
+[numthreads(1, 1, 1)]
+void ComputeOff(uint3 id : SV_DispatchThreadID) { Output[id.x] = ObjectValue(); }
+
+[numthreads(1, 1, 1)]
+void ComputeOn(uint3 id : SV_DispatchThreadID) { Output[id.x] = ObjectValue(); }
