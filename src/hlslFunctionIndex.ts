@@ -346,8 +346,11 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             }
             const argumentReader = (input.signature || ranked) && item.kind === 'call' && item.segment
                 ? hlslSignatureArguments(item.segment, macros) : undefined;
-            const exact = argumentReader && item.kind === 'call' ? item.token.arguments.map(argument =>
-                argumentReader.exact(argument) ?? (ranked ? argumentReader.suggestedParameter(argument)?.type : undefined)) : undefined;
+            const writable = ranked && argumentReader && item.kind === 'call' &&
+                group.some(candidate => candidate.token.parameters.some(parameter => parameter.qualifier === 'out' || parameter.qualifier === 'inout'))
+                ? item.token.arguments.map(argumentReader.writableType) : undefined;
+            const exact = argumentReader && item.kind === 'call' ? item.token.arguments.map((argument, index) =>
+                argumentReader.exact(argument) ?? writable?.[index] ?? (ranked ? argumentReader.suggestedParameter(argument)?.type : undefined)) : undefined;
             const possible = candidates(item, group, available, Boolean(input.signature), exact, ranked, prefix?.requestedParameters);
             const macroCall = (input.signature || ranked) && invocations.get(item.source.file)?.some(group => group.some(invocation =>
                 macros.has(invocation.name) && invocation.start <= item.token.start && item.token.end < invocation.close));
@@ -357,7 +360,8 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
                 const visibility = available.get(signature(candidate.token));
                 return !visibility?.definite || Boolean(!prefix && (input.signature || ranked) && candidate.token.parameters.slice(item.token.arguments.length)
                     .some((_, index) => !visibility.definiteDefaults.has(item.token.arguments.length + index))) ||
-                    ranked && candidate.token.parameters.some(parameter => parameter.qualifier === 'out' || parameter.qualifier === 'inout');
+                    ranked && candidate.token.parameters.some((parameter, index) =>
+                        (parameter.qualifier === 'out' || parameter.qualifier === 'inout') && writable?.[index] !== parameter.type);
             });
             const id = key(item);
             const result = resolutions.get(id) ?? {occurrence: item, possible: new Map(), definite: new Set(), uncertain: false,

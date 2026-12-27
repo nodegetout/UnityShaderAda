@@ -1,6 +1,6 @@
 import {hlslExpressionTokens, parseHlslExpression, type HlslExpression} from './hlslExpression';
 import {hlslNumericExpressionEvaluator} from './hlslNumericExpression';
-import {hlslNumericShape, type HlslNumericShape} from './hlslNumericTypes';
+import {hlslNumericShape, hlslSwizzle, type HlslNumericShape} from './hlslNumericTypes';
 import {withoutComments, type Segment} from './shader';
 import {cleanHlsl} from './hlslSignatures';
 import {hlslLocalProbe, hlslVisibleSymbolLookup} from './sourceSymbols';
@@ -84,6 +84,25 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         if (/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?f$/i.test(node.text)) return 'float';
     }
 
+    function writable(node: HlslExpression): string | undefined {
+        if (node.kind === 'group') return writable(node.children[0]);
+        if (node.kind === 'name') {
+            const symbol = numericLocal(node);
+            if (symbol?.kind === 'variable' && symbol.value?.arrayRank === 0 && !symbol.value.readOnly &&
+                hlslStableSignatureType(symbol.detail, macros)) return symbol.detail;
+            return;
+        }
+        if (node.kind !== 'member') return;
+        const receiver = writable(node.children[0]);
+        const shape = receiver && hlslNumericShape(receiver);
+        if (!receiver || !shape || shape.kind !== 'vector') return;
+        const lanes = hlslSwizzle(shape, node.text);
+        if (typeof lanes === 'string' || new Set(lanes).size !== lanes.length) return;
+        const base = receiver.slice(0, -1);
+        const type = lanes.length === 1 ? base : base + lanes.length;
+        if (hlslStableSignatureType(type, macros)) return type;
+    }
+
     function suggest(node: HlslExpression): string | undefined {
         const known = exact(node);
         if (known) return known;
@@ -106,6 +125,10 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
             const node = expression(argument);
             const type = node && exact(node);
             if (type && hlslStableSignatureType(type, macros)) return type;
+        },
+        writableType(argument: Argument) {
+            const node = expression(argument);
+            return node && writable(node);
         },
         suggestedParameter(argument: Argument) {
             const node = expression(argument);
