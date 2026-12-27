@@ -41,6 +41,8 @@ Unity 保存后编译回传、材质和实时预览已有单独的实测记录�
 
 [JetBrains Frame Viewer Tool](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [Windows 原生夹具](../tests/renderdoc-native/README.md) · [现有回放及宿主测试](../tools/renderdoc/README.md)
 
+UnityShaderAda 另有独立的 macOS 可行性验证。Apple Silicon 上的自研 RenderDoc 构建已回放 Metal 和 Vulkan 样例，按后端记录帧检查、顶点输出与源码调试的能力边界。 [macOS Frame Viewer 评估](frame-viewer-macos.md)
+
 | 验收项 | UnityShaderAda 0.97.0 证据 | Windows 原生验收条件 |
 | --- | --- | --- |
 | 打开捕获与事件树 | 模拟覆盖打开、分页、层级、事件 ID、管线和资源摘要、关闭及重开。 | 对照同一捕获中两个已知 draw call 的事件 ID、层级与绑定阶段。关闭、重新打开或换帧后验证当前事件和资源。 |

@@ -2,6 +2,8 @@
 
 This adapter inspects existing local RenderDoc capture files. It opens one capture at a time and returns the action tree plus texture bindings and a summary of the active shader pipeline for a selected action. It uses RenderDoc 1.43's replay API and descriptor model.
 
+[Experimental macOS replay assessment and supported capabilities](../../docs/frame-viewer-macos.md)
+
 ## Windows setup
 
 Build the native Python replay module using the official RenderDoc source and build instructions. Run the adapter with the same CPython version and architecture as the module build. Put the build's module on `PYTHONPATH` and its same-build `renderdoc.dll` alongside the module or in the DLL search path. The adapter expects this locally configured installation.
@@ -62,7 +64,7 @@ Pixel sampling mock tests check event bindings, coordinates and selected samples
 python -B -m unittest discover -s tests/renderdoc-replay
 ```
 
-The mock tests exercise action hierarchy, pagination, event validation, resource bindings, unsupported replay, cleanup, and stdout isolation with native-style FD output, texture mip selection, PNG header limits, resource-binding verification, and temporary-file cleanup. Vertex-specific mock tests cover exact instance and view selection, index and vertex offsets, base vertex, pagination, and unsupported data. The vertex operation has yet to be checked on native Windows replay. The development machine is macOS arm64 with no installed RenderDoc Python module or executable. Windows replay against an authorized local capture requires a Windows verification environment.
+The mock tests exercise action hierarchy, pagination, event validation, resource bindings, unsupported replay, cleanup, and stdout isolation with native-style FD output, texture mip selection, PNG header limits, resource-binding verification, and temporary-file cleanup. Vertex-specific mock tests cover exact instance and view selection, index and vertex offsets, base vertex, pagination, and unsupported data. Native Windows replay still requires validation on Windows. The local macOS fork was tested separately with its matching arm64 Python module. [macOS test results](../../docs/frame-viewer-macos.md)
 
 The isolated VS Code host test loads the bundled Python adapter with a mock RenderDoc module. It checks opening a fixture capture, loading a second page, retrieving metadata for events on both pages, and releasing capture resources on close. Run `npm run compile`, then the command below. Set `ADA_EXTENSION_ROOT` to test an installed VSIX instead.
 
