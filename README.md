@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.89.0 变体内的限定函数重载
+
+限定函数的签名提示和 F12 跟随当前 Shader Pass 或 Compute Kernel 使用的预处理分支，包含宏计算得到的 include 路径。引用和重命名继续检查使用该声明的各个编译上下文。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-qualified-variant/README.md)
+
 ### 0.88.0 HLSL 命名空间回退
 
 限定函数先按当前作用域查找同名重载组，再对该组排序。相对限定名在内层缺少同名函数时会查找外层，绝对限定名从根命名空间查找。内层已经声明同名函数时，参数不匹配只影响该重载组。

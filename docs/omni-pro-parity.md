@@ -25,7 +25,7 @@
 | 重命名 | 部分覆盖 | 已验证 HLSL 局部符号、部分跨文件函数和字段，以及 Shader/Pass 名称与 C# 字面调用。遇到歧义会拒绝编辑。宏、全局变量、用户类型、复杂重载和部分预处理分支仍存在覆盖缺口。C# 常量与符号绑定在独立分支开发中。见 [字段重命名实测](shader-parity.md#0360-验收进展)及 [跨语言重命名实测](../tests/unity-csharp-concat-shader-find/README.md)。 |
 | Live Testing | 部分覆盖 | 已有关键词、图形 API、着色阶段、Pass 和 Compute Kernel 驱动的分支灰显、导航与补全。Omni 还可从 `//!` 注释读取临时宏名和值。0.77.0 缺少等效的任意宏临时输入。可选 Unity Editor 桥支持真实编译及材质、网格、场景预览。见 [分支预览测试](../tests/variant-branch-lens-host/run.cjs)、[Unity 编译联测](../tests/unity-live-bridge/README.md)及 [Omni Live Testing 定义](https://github.com/OmniShader/ISSUES/blob/main/CHANGELOG_VSCODE_UNITY.md#112)。 |
 
-## 0.78.0 至 0.88.0 更新
+## 0.78.0 至 0.89.0 更新
 
 | Pro 功能 | 新增验收 | 仍待完成 |
 | --- | --- | --- |
@@ -36,7 +36,7 @@
 
 [0.78.0](shader-parity.md#0780-验收进展) · [0.79.0](shader-parity.md#0790-验收进展) · [0.80.0](shader-parity.md#0800-验收进展) · [0.81.0](shader-parity.md#0810-验收进展) · [0.82.0](shader-parity.md#0820-验收进展) · [0.83.0](shader-parity.md#0830-验收进展) · [0.84.0](shader-parity.md#0840-验收进展) · [0.85.0](shader-parity.md#0850-验收进展) · [0.86.0](shader-parity.md#0860-验收进展)
 
-0.87.0 增加精确类型的可写 `out` 和 `inout` 重载。0.88.0 按三版 Unity 的实测顺序处理相对和绝对限定函数。仍待对照更多参数回写转换和编译器宏影响下的重载。 [0.87.0](shader-parity.md#0870-验收进展) · [0.88.0](shader-parity.md#0880-验收进展)
+0.87.0 增加精确类型的可写 `out` 和 `inout` 重载。0.88.0 按三版 Unity 的实测顺序处理相对和绝对限定函数。0.89.0 验证当前 Pass 或 Kernel 的计算式 include 与限定函数签名和跳转。仍待对照更多参数回写转换和复杂类型别名的重载。 [0.87.0](shader-parity.md#0870-验收进展) · [0.88.0](shader-parity.md#0880-验收进展) · [0.89.0](shader-parity.md#0890-验收进展)
 
 ## 后续验收顺序
 

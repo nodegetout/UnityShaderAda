@@ -826,3 +826,11 @@ Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上重编译 VS Code 保存的
 Unity 2022.3.62f3、6.7.1f1、7.0.0b2 的 Metal Editor 对 11 个用例得出一致结果。真实 VS Code 导出只修改各自绑定的根函数与内层函数，并可通过原生复编译。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-namespace-fallback/README.md)
+
+## 0.89.0 验收进展
+
+隔离 VS Code 验证两个 Shader Pass 和两个 Compute Kernel 经由计算式 include 选中不同的限定函数重载。改变未保存的 `//! MODE` 或切换 Kernel 后，签名与 F12 同步更新。选定预览和静态模式都拒绝跨变体绑定不一致的重命名。
+
+Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 Metal 使用同一夹具验证。原样编译的 Shader 两个 Pass 均读回 `17,19`，临时加入与编辑器预览等效的宏后分别读回 `17,19` 和 `29,31`。Compute 用实际 Kernel pragma 宏读回对应两组值。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-qualified-variant/README.md)
