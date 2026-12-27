@@ -22,6 +22,7 @@ import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
+import { variantArgumentContexts } from './variantArgumentDiagnostics';
 import { hlslLocalDiagnostics } from './hlslUnusedLocals';
 import { inlineHlslLocal } from './hlslInlineLocal';
 import { extractHlslLocal } from './hlslExtractLocal';
@@ -2030,6 +2031,9 @@ connection.languages.diagnostics.on(async (request, token) => {
         const programScopes = shaderlab ? shaderProgramScopes(original) : [];
         const diagnosticScopes = shaderlab ? programScopes : [{block: undefined, segments: [{text: original, offset: 0}]}];
         const syntax = new Map<number, VariantSyntaxCopy[] | null>();
+        type ArityIssue = ReturnType<typeof hlslArgumentIssues>[number];
+        const arity = new Map<number, Map<string, ArityIssue>>();
+        const arityKey = (issue: ArityIssue) => `${issue.start}/${issue.end}/${issue.message}`;
         items.push(...await spellingDiagnostics(doc, diagnosticScopes.map(scope => scope.segments), token));
         for (const {block, segments: scopes} of diagnosticScopes) {
             if (token.isCancellationRequested || doc.version !== version) break;
@@ -2042,11 +2046,18 @@ connection.languages.diagnostics.on(async (request, token) => {
             if (!block?.shared) {
                 for (const scope of scopes) {
                     const previous = syntax.get(scope.offset);
-                    if (previous === null) continue;
-                    const copies = variantSyntaxCopies(preview?.analysis, file, original, scope);
-                    if (!copies) syntax.set(scope.offset, null);
-                    else if (previous) previous.push(...copies);
-                    else syntax.set(scope.offset, copies);
+                    if (previous !== null) {
+                        const copies = variantSyntaxCopies(preview?.analysis, file, original, scope);
+                        if (!copies) syntax.set(scope.offset, null);
+                        else if (previous) previous.push(...copies);
+                        else syntax.set(scope.offset, copies);
+                    }
+                    const contexts = variantArgumentContexts(preview?.analysis, file, original, scope);
+                    if (contexts) {
+                        const known = arity.get(scope.offset) ?? new Map<string, ArityIssue>();
+                        for (const issue of agreedVariantIssues(contexts, arityKey)) known.set(arityKey(issue), issue);
+                        arity.set(scope.offset, known);
+                    }
                 }
             }
             if (doc.version !== version || token.isCancellationRequested) break;
@@ -2097,11 +2108,12 @@ connection.languages.diagnostics.on(async (request, token) => {
             items.push({range: sourceRange(doc, entry), severity: DiagnosticSeverity.Warning,
                 source: 'UnityShaderAda', message: entryWarning + entry.name});
         }
-        const programs = isShaderLab(doc) ? programScopes.filter(scope => scope.block.name === 'HLSLPROGRAM')
-            .map(scope => scope.segments) : isCompute(doc) ? [[{text: source, offset: 0}]] : [];
-        for (const segments of programs) {
+        for (const {block, segments} of diagnosticScopes) {
             if (token.isCancellationRequested) break;
-            for (const issue of hlslArgumentIssues(segments)) {
+            const projected = arity.get(segments[0].offset);
+            const issues = projected ? projected.values()
+                : compute || block?.name === 'HLSLPROGRAM' ? hlslArgumentIssues(segments) : [];
+            for (const issue of issues) {
                 items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning,
                     source: 'UnityShaderAda', code: 'hlsl-intrinsic-arity', message: issue.message});
             }

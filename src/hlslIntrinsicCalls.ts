@@ -5,6 +5,7 @@ export interface HlslIntrinsicCall {
     /** UTF-16 identifier span, relative to the supplied source. */
     start: number;
     end: number;
+    callEnd: number;
     argumentCount: number;
     acceptedArities: readonly number[];
 }
@@ -18,7 +19,7 @@ interface Frame {
     commas: number;
     hasArgument: boolean;
     invalid: boolean;
-    call?: Omit<HlslIntrinsicCall, 'argumentCount'>;
+    call?: Omit<HlslIntrinsicCall, 'argumentCount' | 'callEnd'>;
 }
 
 const incompleteEnd = new Set(['+', '-', '/', '*', '%', '<', '=', '!', '&', '|', '^', '~', '?', ':', '::', '->', '.']);
@@ -93,7 +94,7 @@ export function hlslIntrinsicCalls(
                 (frame.hasArgument ? argumentEndsAt(tokens, index) : frame.commas === 0));
             if (complete && frame.call && tokens[index + 1]?.[0] !== '{' &&
                 !/^[ \t]*#/m.test(source.slice(frame.call.start, match.index))) {
-                found.push({...frame.call, argumentCount: frame.hasArgument ? frame.commas + 1 : 0});
+                found.push({...frame.call, callEnd: match.index + 1, argumentCount: frame.hasArgument ? frame.commas + 1 : 0});
             }
             const parent = frames.at(-1);
             if (parent) {

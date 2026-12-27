@@ -1,0 +1,11 @@
+#pragma kernel MainKernel
+#define ADA_ARITY_PROFILE 0
+#include "IntrinsicArityShared.hlsl"
+
+RWStructuredBuffer<float> Output;
+
+[numthreads(1, 1, 1)]
+void MainKernel(uint3 index : SV_DispatchThreadID)
+{
+    Output[index.x] = IntrinsicValue();
+}
