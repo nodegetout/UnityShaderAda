@@ -52,6 +52,7 @@ import { configureInactiveBranchCommand, setVariantKeywordCommand, variantReques
 import { variantKeywordGroups, variantKeywordStatus, variantKeywordTokens } from './variantKeywordTokens';
 import { graphicsApiLabels, graphicsApis, platformClasses, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
+import {hlslLogicalLinePrefix} from './hlslPragmaEntries';
 import { compilerPragmaCompletion, compilerPragmaHover } from './compilerPragma';
 import { declaredShaderKeywords } from './shaderKeywordCompletion';
 import { unknownMacro } from './preprocessor';
@@ -1929,16 +1930,27 @@ connection.onCompletion(async (request, token) => {
     const method = active && hlslMethodAt(active, offset);
     const locals = method ? visibleSourceSymbols([method.segment], offset).filter(symbol => symbol.value) : [];
     const merged = new Map(items.map(item => [item.name, item]));
-    if (active && useLanguageKeywords) {
+    const directive = /^\s*#\s*(\w+)/.exec(active ? hlslLogicalLinePrefix(source, offset) : '')?.[1];
+    const macroCompletion = directive && ['if', 'ifdef', 'ifndef', 'elif', 'undef'].includes(directive);
+    if (active && (!directive && useLanguageKeywords || macroCompletion)) {
         const file = fileURLToPath(doc.uri);
         const graphs = await currentHlslSymbolGraphs(doc, offset, token);
+        if (token.isCancellationRequested) return [];
         const available = graphs.map(graph => graph.visibleAt(file, offset));
+        if (graphs.length && graphs.every(graph => graph.complete)) {
+            for (const [name, item] of merged) {
+                if (item.kind === 'macro' && graphs.some(graph => graph.macroNames.has(name)) &&
+                    !available.every(list => list.some(symbol => symbol.name === name && symbol.kind === 'macro')) &&
+                    !view?.cursorMacros?.has(name)) merged.delete(name);
+            }
+        }
         for (const symbol of available[0] ?? []) {
+            if (macroCompletion && symbol.kind !== 'macro') continue;
             if (!available.every(list => list.some(candidate => candidate.name === symbol.name && candidate.kind === symbol.kind &&
                 candidate.file === symbol.file && candidate.start === symbol.start))) continue;
             const previous = merged.get(symbol.name);
-            if (previous?.kind === 'parameter' || previous?.kind === 'variable' && previous.value &&
-                previous.value.segmentOffset !== previous.value.scopeStart) continue;
+            if (symbol.kind !== 'macro' && (previous?.kind === 'parameter' || previous?.kind === 'variable' && previous.value &&
+                previous.value.segmentOffset !== previous.value.scopeStart)) continue;
             merged.set(symbol.name, symbol);
         }
     }
