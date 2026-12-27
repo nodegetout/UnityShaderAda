@@ -3,7 +3,7 @@ const path = require('node:path');
 const {test} = require('node:test');
 const {shaderPasses} = require('../out/passContexts');
 const {analyzePreprocessor, unknownMacro} = require('../out/preprocessor');
-const {analyzeVariant} = require('../out/variantAnalysis');
+const {analyzeVariant, inactiveVariantDirectives} = require('../out/variantAnalysis');
 
 function masked(text) {
     return text.replace(/[^\r\n]/g, ' ');
@@ -142,4 +142,36 @@ test('projects shared and active program markers to ShaderLab offsets and keeps 
     const outerB = await analyze(passB, file);
     assert.deepEqual(outerB.active.inactiveDirectives,
         [shader.indexOf('#else /* shared fallback'), shader.indexOf('#if LOCAL_DISABLE')]);
+});
+
+test('only reports branch anchors inactive across repeated instances of the same include', async () => {
+    const root = path.resolve('fixture', 'Main.compute');
+    const header = path.resolve('fixture', 'Shared.hlsl');
+    const shader = '#define FEATURE 1\n#include "Shared.hlsl"\n#undef FEATURE\n#include "Shared.hlsl"\n';
+    const include = '#if FEATURE\nfloat enabled;\n#else\nfloat disabled;\n#endif\n';
+    const files = new Map([[root, shader], [header, include]]);
+    const analysis = await analyzeVariant({file: root, segments: [{offset: 0, text: shader}]}, header, 0, new Map(),
+        async file => files.get(file), async (from, specifier) => path.resolve(path.dirname(from), specifier), () => false);
+    assert.equal(analysis.complete, true);
+    assert.deepEqual(analysis.sources.filter(source => source.file === header).map(source => source.inactiveDirectives),
+        [[include.indexOf('#else')], [include.indexOf('#if FEATURE')]]);
+    assert.deepEqual(inactiveVariantDirectives(analysis), []);
+});
+
+test('keeps a genuine inactive branch hint when a later include is skipped by its guard', async () => {
+    const root = path.resolve('fixture', 'Main.compute');
+    const header = path.resolve('fixture', 'Guarded.hlsl');
+    const shader = '#include "Guarded.hlsl"\n#define FEATURE 1\n#include "Guarded.hlsl"\n';
+    const include = [
+        '#ifndef GUARDED_INCLUDED', '#define GUARDED_INCLUDED', '#if FEATURE',
+        'float enabled;', '#else', 'float disabled;', '#endif', '#endif'
+    ].join('\n');
+    const files = new Map([[root, shader], [header, include]]);
+    const analysis = await analyzeVariant({file: root, segments: [{offset: 0, text: shader}]}, header, 0, new Map(),
+        async file => files.get(file), async (from, specifier) => path.resolve(path.dirname(from), specifier), () => false);
+    const [first, skipped] = analysis.sources.filter(source => source.file === header);
+    assert.equal(analysis.complete, true);
+    assert.deepEqual(first.inactiveDirectives, [include.indexOf('#if FEATURE')]);
+    assert.deepEqual(skipped.inactiveDirectives, [include.indexOf('#ifndef GUARDED_INCLUDED')]);
+    assert.deepEqual(inactiveVariantDirectives(analysis), [include.indexOf('#if FEATURE')]);
 });
