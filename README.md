@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.63.0 跟随预览变体的语法诊断
+
+选中 Shader Pass、共享 include 的所属 Pass 或 Compute Kernel 的变体后，括号与缺失 include 检查会随当前上下文更新。共享块的缺失 include 警告会在所有相关 Program 都能确定该引用失活时清除。宏、共享片段或未知分支可能改变括号配对时，编辑器继续使用静态检查。
+
+[VS Code 与 Unity 复现](tests/unity-variant-syntax-diagnostics/README.md) · [Rider 变体检查](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
+
 ### 0.62.0 HLSL include guard 缩进
 
 将 `unityShaderAda.formatting.indentIncludeGuard` 设为 `false` 后，使用层级预处理样式格式化 HLSL 头文件时，包裹整个文件的 `#ifndef` 和配对的 `#define` 不再增加一层缩进。头文件内嵌套的条件、代码块和已启用的 CBUFFER 缩进仍按各自规则处理。默认继续缩进 include guard。

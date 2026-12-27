@@ -566,3 +566,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal 后端分别重复引入并编译宿主导出的原始头文件与格式化头文件。两版在 `USE_ALT` 关闭时均读回品红色，开启时均读回绿色。 |
 
 [VS Code 与 Unity 复现](../tests/unity-include-guard-format/README.md) · [ShaderLab Kit 格式化设置](https://marketplace.visualstudio.com/items?itemName=rgx-studio.shaderlab-kit)
+
+## 0.63.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 变体语法诊断 | 隔离 VS Code 验证 ShaderLab 嵌入程序、共享块、外部 include 和 Compute Kernel 的括号及缺失 include 警告随选定变体刷新。共享块在至少一个相关 Program 仍可能使用缺失 include 时保留提示。单元测试覆盖重复引入、未知分支、过期源码、CRLF 及由宏和片段提供的配对。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal 编译器在默认分支下均渲染绿色 `[0,255,0,255]`，通过独立夹具激活错误分支后均报告第 18 行语法错误。 |
+
+[VS Code 与 Unity 复现](../tests/unity-variant-syntax-diagnostics/README.md) · [Rider 变体检查](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
