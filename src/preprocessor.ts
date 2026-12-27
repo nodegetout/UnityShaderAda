@@ -113,7 +113,8 @@ interface Frame {
 
 export async function analyzePreprocessor(source: string, initial: ReadonlyMap<string,string>,
     include?: (specifier: string, offset: number, macros: ReadonlyMap<string,string>, pragmas: boolean) => Promise<ReadonlyMap<string,string> | undefined>,
-    captureOffset?: number) {
+    captureOffset?: number,
+    onPragma?: (text: string, possible: boolean) => void) {
     let macros = new Map(initial);
     const macroNames = new Set(macros.keys());
     const frames: Frame[] = [];
@@ -138,6 +139,7 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
         const directive = /^#\s*([A-Za-z_]\w*)\b(.*)$/.exec(code);
         const [,kind,raw] = directive ?? [];
         const argument = raw?.trim() ?? '';
+        if (kind === 'pragma' && active !== false) onPragma?.(code, active === undefined);
         const frame = frames.at(-1);
         const previous = active;
         let control = false;

@@ -1,17 +1,16 @@
 import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
 import { configureInactiveBranchCommand, resetProjectVariantKeywordsCommand, setVariantKeywordCommand, PassOption, ShaderLocation, VariantBranchLocation,
-    VariantKeywordChange, VariantSelection, VariantState, VariantTargetSelection, variantRequests } from './variantProtocol';
-import { graphicsApis, platformClasses, shaderStages } from './variantEnvironment';
+    VariantKeywordChange, VariantSelection, VariantState, VariantTargetSelection, variantRequests,
+    selectVariantTargetCommand as selectTargetCommand } from './variantProtocol';
+import { graphicsApiLabels as apiLabels, graphicsApis, platformClasses, shaderStages } from './variantEnvironment';
 import type { VariantCombinationCount } from './variantCombinations';
 import { selectUnityMaterialCommand, selectUnityMaterialVariant } from './unityMaterialVariant';
 
 const selectPassCommand = 'unityShaderAda.selectPassContext';
 const selectComputeKernelCommand = 'unityShaderAda.selectComputeKernel';
 const selectVariantCommand = 'unityShaderAda.selectVariant';
-const selectTargetCommand = 'unityShaderAda.selectVariantTarget';
 const showCombinationsCommand = 'unityShaderAda.showVariantCombinations';
-const apiLabels = {d3d11: 'Direct3D 11', glcore: 'OpenGL Core', gles3: 'OpenGL ES 3', metal: 'Metal', vulkan: 'Vulkan'};
 const platformLabels = {desktop: 'Desktop', mobile: 'Mobile'};
 const stageLabels = {
     vertex: 'Vertex', fragment: 'Fragment', compute: 'Compute',
@@ -129,14 +128,17 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 const target = [state.target?.graphicsApi && apiLabels[state.target.graphicsApi],
                     state.target?.platformClass && platformLabels[state.target.platformClass],
                     state.target?.stage && stageLabels[state.target.stage]].filter(Boolean);
-                const label = state.incomplete ? 'Partial' : state.analyzing ? selected.join(', ') || 'Default' : 'Static';
+                const rendererExcluded = state.rendererSupport === 'excluded';
+                const label = rendererExcluded ? 'Renderer excluded' : state.incomplete ? 'Partial'
+                    : state.analyzing ? selected.join(', ') || 'Default' : 'Static';
                 const stripped = state.groups.some(group => group.stripped);
                 const suppressed = Object.values(state.suppressedKeywords ?? {}).some(keywords => keywords.length);
                 variantStatus.text = '$(symbol-keyword) Variant: ' + label +
                     (stripped ? ' · Stripped' : '') +
                     (suppressed ? ' · Suppressed' : '') +
                     (target.length ? ' · ' + target.join(' / ') : '');
-                const tooltip = state.incomplete
+                const tooltip = rendererExcluded ? 'Compiler pragmas exclude the selected graphics API for this Pass.'
+                    : state.incomplete
                     ? 'Some variant directives could not be evaluated. The editor keeps all source branches visible.'
                     : stripped ? 'At least one required keyword group has no compiled choices for this Pass.'
                     : 'Choose keywords for ' + state.pass.label;

@@ -3,6 +3,7 @@ import type {ShaderPassContext} from './passContexts';
 import {withoutComments} from './shader';
 import {readVariantPragmas, type VariantGroup} from './variantGroups';
 import {isShaderTargetPragma, type ShaderTargetPragma} from './shaderTarget';
+import {isRendererPragma, type RendererPragma} from './shaderRenderer';
 
 const maxDepth = 16;
 const maxFiles = 128;
@@ -25,6 +26,8 @@ interface PassVariantGroups {
     pragmaSources: string[];
     targetPragmas: ShaderTargetPragma[];
     conditionalCompilerIncludes: boolean;
+    rendererPragmas: RendererPragma[];
+    rendererOrderIncomplete: boolean;
     /** Conditional, unsupported, unresolved, cancelled or bounded work was skipped. */
     incomplete: boolean;
 }
@@ -75,12 +78,13 @@ export async function readPassVariantGroups(
     const pragmaSources: string[] = [];
     const targetPragmas: ShaderTargetPragma[] = [];
     let conditionalCompilerIncludes = false;
+    let rendererOrderIncomplete = false;
     const visited = new Set([normalize(pass.file)]);
     const resolved = new Map<string, string | undefined>();
     let incomplete = false;
     let totalLength = 0;
 
-    async function visit(file: string, source: string, offset: number, depth: number): Promise<void> {
+    async function visit(file: string, source: string, offset: number, depth: number, renderers: RendererPragma[]): Promise<void> {
         if (source.length > maxSourceLength || totalLength + source.length > maxTotalLength) {
             incomplete = true;
             return;
@@ -107,6 +111,7 @@ export async function readPassVariantGroups(
                 if (isShaderTargetPragma(pragma)) {
                     targetPragmas.push(conditionalDepth ? {text: pragma, possible: true} : {text: pragma});
                 }
+                if (isRendererPragma(pragma)) renderers.push({text: pragma, possible: conditionalDepth > 0});
                 const parsed = readVariantPragmas([pragma]);
                 if (!conditionalDepth || parsed.implicitKeywords.length) pragmaSources.push(pragma);
                 else if (/^[ \t]*skip_variants\b/.test(args)) incomplete = true;
@@ -150,7 +155,12 @@ export async function readPassVariantGroups(
                 }
                 if (ordinary && !options.legacyOrdinaryInclude?.(target)) continue;
                 const identity = normalize(target);
-                if (visited.has(identity)) continue;
+                if (visited.has(identity)) {
+                    // The semantic preprocessor decides whether a repeated include
+                    // (for example behind an include guard) actually forwards pragmas.
+                    rendererOrderIncomplete = true;
+                    continue;
+                }
                 if (depth >= maxDepth || visited.size - 1 >= maxFiles) {
                     incomplete = true;
                     continue;
@@ -162,16 +172,22 @@ export async function readPassVariantGroups(
                     incomplete = true;
                     continue;
                 }
-                await visit(target, included, 0, depth + 1);
+                await visit(target, included, 0, depth + 1, renderers);
             }
         }
         if (conditionalDepth) incomplete = true;
     }
 
+    const rendererBySegment: RendererPragma[][] = [];
     for (const segment of pass.segments) {
         if (cancelled()) break;
-        await visit(pass.file, segment.text, segment.offset, 0);
+        const renderers: RendererPragma[] = [];
+        await visit(pass.file, segment.text, segment.offset, 0, renderers);
+        rendererBySegment.push(renderers);
     }
-    if (cancelled()) return {groups: [], locations: [], pragmaSources: [], targetPragmas: [], conditionalCompilerIncludes, incomplete: true};
-    return {groups: [...groups.values()], locations, pragmaSources, targetPragmas, conditionalCompilerIncludes, incomplete};
+    if (cancelled()) return {groups: [], locations: [], pragmaSources: [], targetPragmas: [], conditionalCompilerIncludes,
+        rendererPragmas: [], rendererOrderIncomplete: true, incomplete: true};
+    const [program, ...shared] = rendererBySegment;
+    return {groups: [...groups.values()], locations, pragmaSources, targetPragmas, conditionalCompilerIncludes,
+        rendererPragmas: [...shared.flat(), ...(program ?? [])], rendererOrderIncomplete, incomplete};
 }

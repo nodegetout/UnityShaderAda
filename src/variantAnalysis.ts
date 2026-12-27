@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { ShaderPassContext } from './passContexts';
 import { analyzePreprocessor, unknownMacro } from './preprocessor';
 import { Segment, withoutComments } from './shader';
+import {isRendererPragma, type RendererPragma} from './shaderRenderer';
 import { isCompilerVariantMacro, resolvesVariantMacro, VariantEnvironment, variantEnvironmentMacros } from './variantEnvironment';
 
 export interface VariantSource {
@@ -20,6 +21,7 @@ export interface VariantAnalysis {
     active?: VariantSource;
     sources: VariantSource[];
     macroNames: ReadonlySet<string>;
+    rendererPragmas: RendererPragma[];
     complete: boolean;
 }
 
@@ -45,6 +47,7 @@ export async function analyzeVariant(
 ): Promise<VariantAnalysis> {
     const sources: VariantSource[] = [];
     const macroNames = new Set<string>();
+    const rendererPragmas: RendererPragma[] = [];
     const root = path.normalize(pass.file);
     const query = path.normalize(queryFile);
     const stack = new Set<string>();
@@ -88,7 +91,9 @@ export async function analyzeVariant(
                 textCache.set(target, text);
                 const forwardsPragmas = includePragmas || legacyOrdinaryPragmas?.(target) === true;
                 return visit(target, text, [{text, offset: 0}], includeMacros, pragmas && forwardsPragmas);
-            }, capture);
+            }, capture, pragmas ? (text, possible) => {
+                if (isRendererPragma(text)) rendererPragmas.push({text, possible});
+            } : undefined);
             macros = parsed.macros;
             complete &&= parsed.complete;
             for (const name of parsed.macroNames) macroNames.add(name);
@@ -111,7 +116,7 @@ export async function analyzeVariant(
     }
 
     const source = await read(root);
-    if (source === undefined || !pass.segments.length) return {sources, macroNames, complete: false};
+    if (source === undefined || !pass.segments.length) return {sources, macroNames, rendererPragmas, complete: false};
     textCache.set(root, source);
     let macros: ReadonlyMap<string, string> = new Map([...initial, ...variantEnvironmentMacros(environment)]);
     for (const include of prelude) {
@@ -130,5 +135,5 @@ export async function analyzeVariant(
         offset: segment.offset,
         text: source.slice(segment.offset, segment.offset + segment.text.length)
     })), macros, true);
-    return {active, sources, macroNames, complete: complete && !cancelled()};
+    return {active, sources, macroNames, rendererPragmas, complete: complete && !cancelled()};
 }

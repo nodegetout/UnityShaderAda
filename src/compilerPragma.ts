@@ -145,6 +145,10 @@ function listFor(slot: Slot, version: string | undefined, keywords: readonly str
         ...(modern ? {playstation: 'PlayStation 4 and PlayStation 5 compiler alias.'} : {})};
 }
 
+export function compilerRendererNames(version?: string) {
+    return Object.keys(listFor('renderer', version, []));
+}
+
 function reference(slot: Slot, version?: string) {
     const generation = Number(version?.split('.')[0] ?? 0);
     const modern = generation === 6 || generation === 7 || generation >= 6000;
