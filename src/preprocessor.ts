@@ -1,4 +1,5 @@
 import {withoutComments} from './shader';
+import {expandPreprocessorTokens, isFunctionMacro, macroDefinition} from './preprocessorMacros';
 
 export const unknownMacro = '\0';
 type Truth = boolean | undefined;
@@ -36,28 +37,10 @@ function apply(operator: string, a?: bigint, b?: bigint): bigint | undefined {
 }
 
 function evaluate(source: string, macros: ReadonlyMap<string,string>): Truth {
-    const tokens = (text: string) => text.match(/0[xX][0-9a-fA-F]+[uUlL]*|0[bB][01]+[uUlL]*|\d+[uUlL]*|[A-Za-z_]\w*|&&|\|\||==|!=|<=|>=|<<|>>|[^\s]/g) ?? [];
-    const input: string[] = [];
+    const expanded = expandPreprocessorTokens(source, macros, true);
+    if (!expanded || expanded.length > 512) return undefined;
+    const input: string[] = expanded;
     const isName = (token?: string) => /^[A-Za-z_]\w*$/.test(token ?? '');
-    function expand(values: string[], expanded: Set<string>): boolean {
-        for (let i = 0; i < values.length; i++) {
-            const token = values[i];
-            input.push(token);
-            if (input.length > 4096) return false;
-            if (token === 'defined') {
-                if (values[i+1] === '(') input.push(...values.slice(i+1, (i+=3)+1));
-                else if (values[i+1]) input.push(values[++i]);
-                continue;
-            }
-            const value = macros.get(token);
-            if (!isName(token) || !value || value.startsWith('\0') || expanded.has(token)) continue;
-            if (expanded.size >= 32) return false;
-            input.pop();
-            if (!expand(tokens(value), new Set([...expanded, token]))) return false;
-        }
-        return true;
-    }
-    if (!expand(tokens(source), new Set()) || input.length > 512) return undefined;
     let index = 0;
     let valid = true;
     function primary(): bigint | undefined {
@@ -82,7 +65,10 @@ function evaluate(source: string, macros: ReadonlyMap<string,string>): Truth {
             if (token === '~') return ~value;
             return token === '-' ? -value : value;
         }
-        if (isName(token)) return macros.has(token) ? undefined : 0n;
+        if (isName(token)) {
+            const value = macros.get(token);
+            return value === undefined || isFunctionMacro(value) ? 0n : undefined;
+        }
         if (/^\d/.test(token ?? '')) {
             const number = token.replace(/[uUlL]+$/, '');
             try { return BigInt(/^0[0-7]+$/.test(number) ? '0o' + number.slice(1) : number); }
@@ -127,15 +113,23 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
     let active: Truth = true;
     let complete = true;
     const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
-    const seen = withoutComments(source.replace(/\\\r?\n/g, splice => ' '.repeat(splice.length)));
-    for (const match of source.matchAll(/(?:\\\r?\n|[^\r\n])*(?:\r?\n|\r|$)/g)) {
+    const splices = /\\(?:\r\n|\r|\n)/g;
+    const seen = withoutComments(source.replace(splices, splice => ' '.repeat(splice.length)));
+    for (const match of source.matchAll(/(?:\\(?:\r\n|\r|\n)|[^\r\n])*(?:\r?\n|\r|$)/g)) {
         const original = match[0];
         if (!original.length) continue;
         const start = match.index!;
         const end = start + original.length;
         if (captureOffset !== undefined && captureOffset >= start && captureOffset < end)
             macrosAtOffset = new Map(macros);
-        const code = seen.slice(start, end).trim();
+        let logical = '';
+        let previousEnd = start;
+        for (const splice of original.matchAll(splices)) {
+            const at = start + splice.index;
+            logical += seen.slice(previousEnd, at);
+            previousEnd = at + splice[0].length;
+        }
+        const code = (logical + seen.slice(previousEnd, end)).trim();
         const directive = /^#\s*([A-Za-z_]\w*)\b(.*)$/.exec(code);
         const [,kind,raw] = directive ?? [];
         const argument = raw?.trim() ?? '';
@@ -175,7 +169,7 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
                     for (const enclosing of frames) enclosing.uncertain.add(name);
                     macros.set(name, unknownMacro);
                 } else if (kind === 'undef') macros.delete(name);
-                else macros.set(name, value.startsWith('(') ? '\0function' : value.trim());
+                else macros.set(name, macroDefinition(value));
             }
         } else if (active !== false && include && (kind === 'include' || kind === 'include_with_pragmas')) {
             const locator = /^(?:"([^"]+)"|<([^>]+)>)$/.exec(argument);
