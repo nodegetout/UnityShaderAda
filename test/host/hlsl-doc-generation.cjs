@@ -21,7 +21,23 @@ async function until(label, read, ready) {
 
 async function typeAt(editor, position, text) {
     editor.selection = new vscode.Selection(position, position);
-    await vscode.commands.executeCommand('type', {text});
+    // Flush the selection to the workbench before sending a separate typing command.
+    await vscode.commands.executeCommand('cursorEnd');
+    assert.ok(editor.selection.active.isEqual(position));
+    const document = editor.document;
+    const offset = document.offsetAt(position);
+    let typed = false;
+    const listener = vscode.workspace.onDidChangeTextDocument(event => {
+        if (event.document === document && event.contentChanges.some(change =>
+            change.rangeOffset === offset && change.rangeLength === 0 && change.text === text)) typed = true;
+    });
+    try {
+        await vscode.commands.executeCommand('type', {text});
+        await until('Typing did not edit the expected marker at ' + position.line + ':' + position.character,
+            () => typed, Boolean);
+    } finally {
+        listener.dispose();
+    }
 }
 
 async function generate(editor, declaration, character, ready) {
