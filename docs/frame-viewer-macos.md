@@ -1,6 +1,6 @@
 # Frame Viewer 的 macOS 可行性评估
 
-**可以在 Apple Silicon 上支持实验性本地帧检查。** UnityShaderAda 0.97.0 的现有回放适配器可加载自研 `renderdoc_mac` 的 Python 模块，并回放本机 Metal 和 Vulkan 样例。当前 Metal 着色器调试和 Unity 源码映射仍有依赖缺口。
+**macOS Frame Viewer 是面向 Apple Silicon 的试验性功能，后续开发暂缓。** UnityShaderAda 0.97.0 的回放适配器可加载自研 `renderdoc_mac` 的 Python 模块，并回放本机 Metal 和 Vulkan 样例。当前 Metal 着色器调试和 Unity 源码映射仍有依赖缺口。
 
 Rider 的官方 Frame Viewer 当前仅支持 Windows。RenderDoc 上游也未将 macOS 或 Metal 列为正式支持平台。本报告针对工作区的自研 `renderdoc_mac` 分支，与上游发布版的平台支持分别记录。 [Rider Frame Viewer](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [RenderDoc 上游平台矩阵](https://github.com/baldurk/renderdoc#api-support) · [上游 macOS 构建说明](https://github.com/baldurk/renderdoc/blob/v1.x/docs/CONTRIBUTING/Compiling.md#mac)
 

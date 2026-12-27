@@ -24,3 +24,9 @@
 在 ShaderLab 与 Compute 中，对同一调用核对签名选中的重载、悬停显示的类型和 F12 的声明位置。三者应与 Unity 实测一致。至少覆盖向量算术截断、标量广播三元、向量分量索引、数组元素和结构数组字段；验证直接访问 `lanes` 和普通变量实参的行为。补齐 Rider 悬停的可见证据，保留 ShaderLab 与 Compute 的实测差别。
 
 本轮只做对照和记录。临时夹具恢复后逐字节比对通过，BuiltinExample 保持只读，Windows Frame Viewer 继续暂缓。
+
+## 0.98.0 修复验收
+
+在 ShaderLab 和 Compute 中复用上表五个复合实参与普通变量对照。0.98.0 在实参起点和终点均选择正确的活动签名。调用和返回字段的悬停与 F12 对应实际重载和声明，实参内的 `lanes` 也保持可导航。标量与向量重载分别从复合调用发起查找引用和重命名，检查涉及的 ShaderLab、Compute 和共享 HLSL 中的完整位置与替换文本。重命名以 `WorkspaceEdit` 验证，夹具源码保持原样。
+
+Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在临时 Built-in 项目的 Metal 回归中，Compute 缓冲区和 ShaderLab 红色通道均读回 `143`。条件字段、宏和越界实参在单测中保持未判定。以嵌套用户函数返回值作为实参的类型推导仍待补充。Rider 的悬停证据沿用上方记录。 [夹具和复现方式](../tests/unity-hlsl-compound-overloads/README.md)
