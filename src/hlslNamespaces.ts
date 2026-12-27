@@ -9,19 +9,18 @@ interface NamespaceScope {
 const identifier = /^[A-Za-z_]\w*$/;
 const statementWord = /^(?:return|case|else|typedef|struct)$/;
 
-export function hlslNamespaceScopes(segment: Segment): NamespaceScope[] {
-    const scopes: NamespaceScope[] = [{path: '', segment}];
+export function hlslNamespaceScopes(segment: Segment, inherited = ''): NamespaceScope[] {
+    const scopes: NamespaceScope[] = [{path: inherited, segment}];
     if (!/\bnamespace\b/.test(segment.text)) return scopes;
     const tokens = hlslTokens(cleanHlsl(segment.text));
     const braces: (NamespaceScope | undefined)[] = [];
     for (let index = 0; index < tokens.length; index++) {
         const token = tokens[index];
-        const parent = braces.at(-1);
-        const rootOrNamespace = !braces.length || parent !== undefined;
+        const parent = braces.length ? braces.at(-1) : scopes[0];
         const name = tokens[index + 1]?.[0];
-        if (rootOrNamespace && token[0] === 'namespace' && identifier.test(name ?? '') && tokens[index + 2]?.[0] === '{') {
+        if (parent && token[0] === 'namespace' && identifier.test(name ?? '') && tokens[index + 2]?.[0] === '{') {
             const open = tokens[index + 2].index! + 1;
-            const scope = {path: parent ? parent.path + '::' + name : name,
+            const scope = {path: parent.path ? parent.path + '::' + name : name,
                 segment: {offset: segment.offset + open, text: segment.text.slice(open)}};
             scopes.push(scope);
             braces.push(scope);
@@ -36,6 +35,14 @@ export function hlslNamespaceScopes(segment: Segment): NamespaceScope[] {
     return scopes;
 }
 
+export function hlslNamespaceAt(scopes: readonly NamespaceScope[], offset: number) {
+    for (let index = scopes.length - 1; index > 0; index--) {
+        const {segment} = scopes[index];
+        if (segment.offset <= offset && offset <= segment.offset + segment.text.length) return scopes[index];
+    }
+    return scopes[0];
+}
+
 export function hlslNamespaceQualifier(tokens: readonly RegExpMatchArray[], index: number) {
     if (tokens[index - 1]?.[0] !== '::') return;
     const components: string[] = [];
@@ -48,7 +55,8 @@ export function hlslNamespaceQualifier(tokens: readonly RegExpMatchArray[], inde
 }
 
 export function hlslNamespaceCompletion(source: string, offset: number, segment: Segment) {
-    const prefix = source.slice(segment.offset, offset);
+    const line = Math.max(source.lastIndexOf('\n', offset - 1), source.lastIndexOf('\r', offset - 1));
+    const prefix = source.slice(Math.max(segment.offset, line + 1), offset);
     const tail = /((?:(?:[A-Za-z_]\w*)?[ \t]*::[ \t]*)+)([A-Za-z_]\w*)?$/.exec(prefix);
     if (!tail) return;
     const tokens = hlslTokens(cleanHlsl(tail[1]));

@@ -7,6 +7,7 @@ import { isCompilerVariantMacro, resolvesVariantMacro, VariantEnvironment, varia
 
 export interface VariantSource {
     file: string;
+    includedFrom?: {source: VariantSource; offset: number};
     originalText: string;
     pragmas: boolean;
     segments: Segment[];
@@ -58,11 +59,12 @@ export async function analyzeVariant(
     let remainingIncludes = 512;
     let complete = true;
 
-    async function visit(file: string, originalText: string, segments: Segment[], initialMacros: ReadonlyMap<string, string>, pragmas: boolean) {
+    async function visit(file: string, originalText: string, segments: Segment[], initialMacros: ReadonlyMap<string, string>, pragmas: boolean,
+        includedFrom?: VariantSource['includedFrom']) {
         if (cancelled()) return initialMacros;
         stack.add(file);
         const result: VariantSource = {
-            file, originalText, pragmas, segments: [], computedIncludes: [], inactive: [], inactiveDirectives: [], nestedInactiveDirectives: [], uncertain: []
+            file, includedFrom, originalText, pragmas, segments: [], computedIncludes: [], inactive: [], inactiveDirectives: [], nestedInactiveDirectives: [], uncertain: []
         };
         sources.push(result);
         if (file === query && !active) active = result;
@@ -81,7 +83,7 @@ export async function analyzeVariant(
                 if (isCompilerVariantMacro(name) && !known.has(name) && !resolvesVariantMacro(name, environment))
                     known.set(name, unknownMacro);
             }
-            const parsed = await analyzePreprocessor(segment.text, known, async (specifier, _includeOffset, includeMacros, includePragmas, computed) => {
+            const parsed = await analyzePreprocessor(segment.text, known, async (specifier, includeOffset, includeMacros, includePragmas, computed) => {
                 if (cancelled() || remainingIncludes <= 0 || stack.size >= 64) return;
                 const resolved = await resolve(file, specifier);
                 if (!resolved) return;
@@ -94,7 +96,8 @@ export async function analyzeVariant(
                 if (computed) result.computedIncludes.push({start: segment.offset + computed.start,
                     end: segment.offset + computed.end, target});
                 const forwardsPragmas = includePragmas || legacyOrdinaryPragmas?.(target) === true;
-                return visit(target, text, [{text, offset: 0}], includeMacros, pragmas && forwardsPragmas);
+                return visit(target, text, [{text, offset: 0}], includeMacros, pragmas && forwardsPragmas,
+                    {source: result, offset: segment.offset + includeOffset});
             }, capture, pragmas ? (text, possible) => {
                 if (isRendererPragma(text)) rendererPragmas.push({text, possible});
             } : undefined, false, observe ? (line, macros) => observe(result, segment, line, macros) : undefined);

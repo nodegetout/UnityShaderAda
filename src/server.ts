@@ -21,7 +21,7 @@ import { bindHlslMember, HlslMemberSource } from './hlslMemberBindings';
 import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import {hlslDocumentationAt} from './hlslDocumentation';
-import {hlslNamespaceCompletion} from './hlslNamespaces';
+import {hlslNamespaceAt, hlslNamespaceCompletion, hlslNamespaceScopes} from './hlslNamespaces';
 import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { variantArgumentContexts } from './variantArgumentDiagnostics';
@@ -831,6 +831,8 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
     const name = source.slice(start, end);
     if (!name || !segments[0].text.slice(start - segments[0].offset, end - segments[0].offset).trim()) return;
     if (/\.\s*$/.test(segments[0].text.slice(0, start - segments[0].offset))) return;
+    const qualified = hlslNamespaceCompletion(source, end, segments[0]);
+    if (qualified && !/^\s*\(/.test(source.slice(end))) return;
     if (!view) {
         const semantic = await functionShaderBinding(doc, offset, token, false);
         if (semantic) {
@@ -930,7 +932,8 @@ async function localShaderBinding(doc: TextDocument, offset: number, token: Canc
     const first = segments[0];
     if (!first) return;
     const program = {offset: first.offset, text: source.slice(first.offset, first.offset + first.text.length)};
-    const segment = hlslMethodAt(program, offset)?.segment ?? program;
+    const scoped = hlslNamespaceAt(hlslNamespaceScopes(program), offset).segment;
+    const segment = hlslMethodAt(scoped, offset)?.segment ?? scoped;
     if (!inline && !findLocalBinding(segment, offset)) return;
     const context = await localMacroContext(doc, offset, segments, token, allContexts);
     if (!context) return;

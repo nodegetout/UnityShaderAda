@@ -3,7 +3,7 @@ import {scanHlslFunctionBindings} from './hlslFunctionBindings';
 import {hlslImplicitAccess} from './hlslMethodFields';
 import {hlslMacroReplacementBindings} from './hlslMacroReplacementBindings';
 import {hlslMethodAt, hlslStructs} from './hlslMembers';
-import {hlslNamespaceQualifier, hlslNamespaceScopes} from './hlslNamespaces';
+import {hlslNamespaceAt, hlslNamespaceQualifier, hlslNamespaceScopes} from './hlslNamespaces';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
 import {hlslGlobalDeclarations, hlslLocalProbe} from './sourceSymbols';
 import type {ShaderPassContext} from './passContexts';
@@ -219,13 +219,23 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
 
     const chunks: {source: VariantSource; unit: Unit; scopes: ReturnType<typeof hlslNamespaceScopes>}[] = [];
     const namespaces = new Map<string, number>();
+    const scopesBySource = new Map<VariantSource, ReturnType<typeof hlslNamespaceScopes>[]>();
     for (const source of analysis.sources) {
+        const owner = source.includedFrom;
+        const parent = owner && scopesBySource.get(owner.source)?.find(scopes => {
+            const {offset, text} = scopes[0].segment;
+            return offset <= owner.offset && owner.offset < offset + text.length;
+        });
+        const inherited = parent && owner ? hlslNamespaceAt(parent, owner.offset).path : undefined;
+        const sourceScopes: ReturnType<typeof hlslNamespaceScopes>[] = [];
+        scopesBySource.set(source, sourceScopes);
         for (const segment of source.segments) {
             const unit = units.get(source)?.get(segment.offset);
             if (!unit || cancelled()) continue;
-            const scopes = hlslNamespaceScopes(segment);
+            const scopes = hlslNamespaceScopes(segment, inherited);
+            sourceScopes.push(scopes);
             chunks.push({source, unit, scopes});
-            for (const scope of scopes) {
+            for (const scope of scopes.slice(1)) {
                 const where = lineAt(unit.lines, scope.segment.offset);
                 if (scope.path && where?.active === true)
                     namespaces.set(scope.path, Math.min(namespaces.get(scope.path) ?? Infinity, where.order));
@@ -256,8 +266,6 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
         const matches = (globals.get(name) ?? []).filter(binding => activeBefore(binding, line.order, offset));
         return new Map(matches.map(({symbol}) => [siteKey(symbol), symbol]));
     };
-    const scopeAt = (scopes: ReturnType<typeof hlslNamespaceScopes>, offset: number) => scopes.findLast(scope =>
-        scope.segment.offset <= offset && offset <= scope.segment.offset + scope.segment.text.length) ?? scopes[0];
     const enclosing = (scope: string) => {
         const parts = scope ? scope.split('::') : [];
         return Array.from({length: parts.length + 1}, (_, depth) => parts.slice(0, parts.length - depth).join('::'));
@@ -296,7 +304,7 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
             if (!identifier.test(token[0])) continue;
             const site = tokenSite(token);
             const where = lineAt(unit.lines, site.start);
-            if (!where || where.active === false || scopeAt(scopes, site.start) !== scope ||
+            if (!where || where.active === false || hlslNamespaceAt(scopes, site.start) !== scope ||
                 macroSites.has(siteKey(site)) || declaredSites.has(siteKey(site))) continue;
             const before = tokens[index - 1]?.[0];
             const after = tokens[index + 1]?.[0];
@@ -338,7 +346,7 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
         const candidates = chunks.filter(chunk => chunk.source.file === path.normalize(file))
             .flatMap(chunk => {
                 const line = lineAt(chunk.unit.lines, offset);
-                return line ? [{line, scope: scopeAt(chunk.scopes, offset).path}] : [];
+                return line ? [{line, scope: hlslNamespaceAt(chunk.scopes, offset).path}] : [];
             });
         if (candidates.length !== 1 || candidates[0].line.active === false) return [];
         const {line: where, scope} = candidates[0];
