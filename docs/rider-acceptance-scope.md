@@ -1,6 +1,6 @@
 # Rider Unity Shader Development 与 Frame Viewer 验收清单
 
-当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v0.97.0`（`62b1275`）。清单记录已可复现的 UnityShaderAda 行为及 Rider 同输入对照的验收条件。历史夹具结果可直接作为本插件证据，Rider 同输入对照仍待采集。
+当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v0.97.0`（`62b1275`）。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
 
 [JetBrains Unity shader development](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [JetBrains Frame Viewer Tool](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [历次实现与实测](shader-parity.md)
 
@@ -23,15 +23,15 @@
 
 ### HLSL 资源对照
 
-资源编辑沿用原 B 的三项检查，即方法或成员补全、签名提示、错误定位。JetBrains 的 Unity Shader 文档描述语义提示和诊断场景。具体资源 API 以同夹具中可复现的 Rider 行为为对照证据。
+**B 已确认结项。** 验收覆盖下表所列资源的方法或成员补全、签名提示及错误定位。0.97.0 有隔离 VS Code 与 Unity 原生回归证据，Rider 2026.3.2 的实测差异见记录。
 
-[Rider 实际诊断对照和 B 阶段剩余检查](rider-resource-acceptance.md)
+[B 阶段 Rider 对照与结项记录](rider-resource-acceptance.md)
 
 | 比较场景 | 当前证据和验收判定 |
 | --- | --- |
-| `Texture2D`／`Texture2DArray` 的 `Sample`、`SampleLevel`、`SampleGrad`、`Load` | 已有 Unity 原生与 VS Code 夹具。逐项比较方法候选、当前参数、返回分量和错误实参。 [纹理采样夹具](../tests/unity-hlsl-texture-sampling/README.md) |
-| `StructuredBuffer<T>`／`RWStructuredBuffer<T>` 元素访问 | 已有 Unity 原生与 VS Code 夹具。比较索引提示、元素成员、非法索引和未知字段。 [资源夹具](../tests/unity-hlsl-resource/README.md) |
-| 其余代表性 API | 候选场景为 `SampleBias`、`SampleCmp`、`Gather`、`GetDimensions`，以及 Cube/3D 采样、可写纹理和其他缓冲区访问。先记录 Rider 实际支持的行为，再确认纳入本阶段的条目及验收条件。 |
+| `Texture2D`／`Texture2DArray` 的 `Sample`、`SampleLevel`、`SampleGrad`、`Load` | 代表性方法候选已确认。Rider 在所测纹理调用中未显示活动参数提示，类型化返回值未接受到对应分量候选。0.97.0 的纹理签名、分量补全和精确诊断已有宿主与原生回归记录。 [纹理采样夹具](../tests/unity-hlsl-texture-sampling/README.md) |
+| `StructuredBuffer<T>`／`RWStructuredBuffer<T>` 元素访问 | 两类缓冲区已确认字段补全和 Compute 下标签名。Rider 区分只读与可写返回引用，0.97.0 显示元素类型与 `uint index`。返回引用的展示差异已记录。 [资源夹具](../tests/unity-hlsl-resource/README.md) |
+| 后续候选 API | `SampleBias`、`SampleCmp`、`Gather`、`GetDimensions`、Cube/3D 采样、可写纹理和其他缓冲区访问可按独立场景对照。 |
 
 Unity 保存后编译回传、材质和实时预览已有单独的实测记录，继续按本项目的 Unity 集成目标维护。 [Live Testing 与编译回传联测](../tests/unity-live-bridge/README.md)
 
