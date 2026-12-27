@@ -13,7 +13,8 @@ import {
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
 import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
-import {csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName, renameCsharpShaderParts} from './csharpShaderNames';
+import {completeCsharpShaderPart, csharpShaderNameCompletion, encodeCsharpShaderName, renameCsharpShaderParts} from './csharpShaderNames';
+import {csharpShaderProject, disposeCsharpShaderCompilers, matchesCsharpSource} from './csharpShaderProject';
 import { activeHlslCallSite, cleanHlsl, hlslSignatures, hlslTokens, HlslSignatureSegment, makeHlslSignature } from './hlslSignatures';
 import { hlslActiveSignature } from './hlslSignatureSelection';
 import { hlslMemberAccess, hlslMethodAt, HlslMemberAccess } from './hlslMembers';
@@ -93,6 +94,7 @@ import { regions, shaderProgramScopes, visibleSegments, functionOffset, withoutC
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
+connection.onShutdown(disposeCsharpShaderCompilers);
 const warnAboutHdrp = createHdrpDeprecationNotifier(projectRoot => {
     void connection.sendNotification(hdrpDeprecatedNotification, {projectRoot});
 });
@@ -785,11 +787,11 @@ connection.onWorkspaceSymbol(async ({query}, token) => {
 async function target(doc: TextDocument, offset: number, token: CancellationToken) {
     const source = doc.getText();
     if (isCsharp(doc)) {
-        const reference = csharpShaderNames(source).find(use =>
-            (use.parts ?? [use]).some(part => part.start <= offset && offset <= part.end));
-        if (!reference) return;
         const env = await environment(doc);
         if (!env.version) return;
+        const uses = await csharpDocumentUses(doc, env.root, env.version, token);
+        const reference = uses && shaderUseAt(uses, offset);
+        if (!reference) return;
         const declarations = await projectShaders(env.root, env.editorIncludes);
         if (token.isCancellationRequested) return;
         const matches = declarations.filter(item => item.kind === 'shader' && item.name === reference.name);
@@ -933,13 +935,34 @@ interface ShaderRefactorRequest {
     position: Position;
 }
 
-function shaderUse(request: ShaderRefactorRequest) {
+async function csharpDocumentUses(doc: TextDocument, root: string, version: string, token: CancellationToken) {
+    const file = fileURLToPath(doc.uri);
+    const source = doc.getText();
+    const revision = doc.version;
+    const project = await csharpShaderProject({root, version, file, drafts: currentDrafts()});
+    if (token.isCancellationRequested || doc.version !== revision) return;
+    if (!project) return shaderUses(file, source);
+    return project.files.filter(result => matchesCsharpSource(result, source))
+        .flatMap(result => result.uses.map((use): ShaderUse => ({kind: 'shader', ...use})));
+}
+
+async function shaderUse(request: ShaderRefactorRequest, token: CancellationToken) {
     const doc = documents.get(request.textDocument.uri);
     if (!doc || (!isShaderLab(doc) && !isCsharp(doc))) return;
     const source = doc.getText();
     const version = doc.version;
     const file = fileURLToPath(doc.uri);
-    const use = shaderUseAt(shaderUses(file, source), doc.offsetAt(request.position));
+    const offset = doc.offsetAt(request.position);
+    if (isCsharp(doc)) {
+        const env = await environment(doc);
+        if (!env.version) return;
+        const uses = await csharpDocumentUses(doc, env.root, env.version, token);
+        if (doc.version !== version) return;
+        const use = uses && shaderUseAt(uses, offset);
+        if (use) return {doc, source, version, file, use};
+        return;
+    }
+    const use = shaderUseAt(shaderUses(file, source), offset);
     if (use) return {doc, source, version, file, use};
 }
 
@@ -1038,13 +1061,12 @@ async function localMacroContext(doc: TextDocument, offset: number, segments: Se
     return {...context, env, file, version};
 }
 
-async function shaderReferenceMatches(request: ShaderRefactorRequest, token: CancellationToken) {
-    const target = shaderUse(request);
+async function shaderReferenceMatches(token: CancellationToken, target: Awaited<ReturnType<typeof shaderUse>>) {
     if (!target) return;
     const env = await environment(target.doc);
     if (!env.version) return;
     const index = await indexShaderRefactoring(env.root, env.editorIncludes, currentDrafts(),
-        () => token.isCancellationRequested, target.use.kind === 'shader');
+        () => token.isCancellationRequested, target.use.kind === 'shader', env.version);
     if (token.isCancellationRequested || target.doc.version !== target.version) return;
     const matches = index.files.map(file => ({
         ...file, uses: file.uses.filter(use => sameShaderIdentity(use, target.use))
@@ -1428,7 +1450,7 @@ connection.onReferences(async (request, token) => {
             .filter(item => request.context.includeDeclaration || item.kind !== 'declaration' || item.token.prototype)
             .map(item => Location.create(semantic.uri(item.source), sourceRange(semantic.document(item.source), item.token)));
     }
-    const result = await shaderReferenceMatches(request, token);
+    const result = await shaderReferenceMatches(token, await shaderUse(request, token));
     if (!result || result.declarations.length !== 1) return [];
     return result.matches.flatMap(file => {
         const uri = pathToFileURL(file.file).href;
@@ -1439,8 +1461,10 @@ connection.onReferences(async (request, token) => {
 });
 
 connection.onPrepareRename(async (request, token) => {
-    const target = shaderUse(request);
+    const target = await shaderUse(request, token);
     if (target) {
+        if (target.use.style === 'expression')
+            throw refactorError('A computed Shader.Find argument requires a manual shader rename.');
         const offset = target.doc.offsetAt(request.position);
         const part = target.use.parts?.find(part => part.start <= offset && offset <= part.end);
         return {range: sourceRange(target.doc, part ?? target.use), placeholder: target.use.kind === 'shader'
@@ -1475,7 +1499,9 @@ connection.onPrepareRename(async (request, token) => {
 
 connection.onRenameRequest(async (request, token) => {
     const doc = documents.get(request.textDocument.uri);
-    if (doc && !shaderUse(request)) {
+    const shader = await shaderUse(request, token);
+    if (doc && !shader) {
+        if (isCsharp(doc)) return;
         const offset = doc.offsetAt(request.position);
         const field = await fieldShaderBinding(doc, offset, token, request.newName);
         if (field) {
@@ -1511,7 +1537,7 @@ connection.onRenameRequest(async (request, token) => {
         return {documentChanges: [TextDocumentEdit.create({uri: doc.uri, version: local.version},
             spans.map(span => TextEdit.replace(sourceRange(doc, span), request.newName)))]};
     }
-    const result = await shaderReferenceMatches(request, token);
+    const result = await shaderReferenceMatches(token, shader);
     if (!result) return;
     const {target, env, index, matches, declarations} = result;
     if (declarations.length !== 1) throw refactorError('Rename requires one unambiguous Shader asset for this name.');
@@ -1522,6 +1548,10 @@ connection.onRenameRequest(async (request, token) => {
         if (owners.length !== 1) throw refactorError('The Pass belongs to an ambiguous Shader name.');
     }
     if (target.use.name.includes('\\')) throw refactorError('Rename requires an unescaped ShaderLab name.');
+    if (index.csharpIncomplete)
+        throw refactorError('The Unity C# compilation inputs changed or could not be read. Run rename again after Unity compiles.');
+    if (matches.some(file => file.uses.some(use => use.style === 'expression')))
+        throw refactorError('A computed Shader.Find argument requires a manual shader rename.');
 
     const next = renamedIdentity(target.use, request.newName);
     if (!next) throw refactorError('Enter a valid Shader name or a single Pass name.');
@@ -1544,6 +1574,7 @@ connection.onRenameRequest(async (request, token) => {
             throw refactorError('A source file changed during rename. Run rename again.');
         const snapshot = TextDocument.create(uri, '', file.version ?? 0, file.text);
         edits.push(TextDocumentEdit.create({uri, version: file.version}, file.uses.flatMap(use => {
+            if (use.style === 'expression') return [];
             const name = use.kind === 'pass' && !use.declaration ? request.newName.toUpperCase() : request.newName;
             if (use.parts) return renameCsharpShaderParts(use.parts, name)
                 .map(part => TextEdit.replace(sourceRange(snapshot, part), part.text));
@@ -1873,10 +1904,15 @@ connection.onCompletion(async (request, token) => {
     const offset = doc.offsetAt(request.position);
     const source = doc.getText();
     if (isCsharp(doc)) {
-        const use = csharpShaderNameCompletion(source, offset);
-        if (!use) return [];
+        const version = doc.version;
         const env = await environment(doc);
         if (!env.version) return [];
+        const project = await csharpShaderProject({root: env.root, version: env.version, file: fileURLToPath(doc.uri),
+            offset, drafts: currentDrafts()});
+        if (token.isCancellationRequested || doc.version !== version) return [];
+        const use = project ? project.completion && completeCsharpShaderPart(source, offset, project.completion)
+            : csharpShaderNameCompletion(source, offset);
+        if (!use) return [];
         const declarations = await projectShaders(env.root, env.editorIncludes);
         if (token.isCancellationRequested) return [];
         const before = use.before ?? '';
