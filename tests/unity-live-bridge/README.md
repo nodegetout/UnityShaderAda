@@ -23,3 +23,5 @@ ADA_LIVE_HOST=1 ADA_EXTENSION_ROOT=/path/to/installed/nodegetout.unity-shader-ad
 VS Code 将选中的 `LIVE_RED` 变体交给 Unity 编译，将真实的编译错误定位到 `Assets/Broken.shader:14`，并验证旧诊断清理和拒绝编译未保存源码。桥接测试另验证了哈希、Pass 和路径边界，两个 Shader 的磁盘内容均保持原样。
 
 此临时工程的 Graphics Settings 未分配渲染管线资产，仅对独立的 HLSL Pass 做同步编译。实际场景渲染、活动 URP 或 HDRP 资产和其他图形后端未纳入此次联测。
+
+Set `ADA_LIVE_AUTO_COMPILE=1` to exercise Compile on Save in the isolated VS Code host with the live Unity Editor. The test saves a separate temporary Shader fixture, checks the real Problems diagnostic line and the selected Pass and keyword request, and verifies that fixing or superseding a save updates the diagnostics. It also checks that unsaved edits and disabled automatic compilation do not send a request and that manual compilation is still available.

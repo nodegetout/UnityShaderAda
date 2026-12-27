@@ -16,6 +16,7 @@ const extensionRoot = process.env.ADA_EXTENSION_ROOT || root;
 const project = realpathSync(mkdtempSync(path.join(tmpdir(), 'unity-live-bridge-')));
 const asset = 'Assets/Good.shader';
 const brokenAsset = 'Assets/Broken.shader';
+const autoCompile = process.env.ADA_LIVE_AUTO_COMPILE === '1';
 const template = (name, color) => `Shader "Hidden/UnityShaderAda/${name}" {
 SubShader {
     Pass {
@@ -48,6 +49,7 @@ write('ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: ' + version + '\n'
 write('Packages/manifest.json', '{"dependencies":{}}\n');
 write(asset, template('LiveGood', 'float4(0.2, 0.5, 1, 1)'));
 write(brokenAsset, template('LiveBroken', 'UNDEFINED_LIVE_FIXTURE'));
+if (autoCompile) write('Assets/AutoCompile.shader', template('LiveAutoCompile', 'float4(0.2, 0.5, 1, 1)'));
 write('Outside.shader', template('Outside', 'float4(1,1,1,1)'));
 symlinkSync(path.join(project, 'Outside.shader'), path.join(project, 'Assets', 'Symlink.shader'));
 cpSync(path.join(extensionRoot, 'unity', 'com.nodegetout.unityshaderada'),
@@ -127,6 +129,7 @@ async function main() {
         const rejected = await request({operation:'inspect', assetPath:escape});
         assert.equal(rejected.ok, false, escape);
     }
+    if (autoCompile) await runLiveHost(project, 'unity-save-compile.cjs', extensionRoot);
     if (process.env.ADA_LIVE_HOST === '1') await runLiveHost(project, 'unity-live.cjs', extensionRoot);
     assert.equal(sha(asset), original);
     assert.equal(sha(brokenAsset), broken);
