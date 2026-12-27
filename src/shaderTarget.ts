@@ -7,10 +7,11 @@ export interface ShaderTargetPragma {
     possible?: boolean;
 }
 
-const targetPragma = /^[ \t\uFEFF]*#[ \t]*pragma[ \t]+(target|require|geometry|hull|domain)\b([^\r\n]*)/;
+const targetPragma = /^[ \t\uFEFF]*#[ \t]*pragma[ \t]+(target|require|geometry|hull|domain|surface)\b([^\r\n]*)/;
+// Values observed for graphics programs without geometry or tessellation stages.
 const targetLevels = new Map<string, number>([
-    ['2.0', 20], ['2.5', 25], ['3.0', 30], ['3.5', 35], ['4.0', 40],
-    ['4.5', 45], ['4.6', 45], ['5.0', 50]
+    ['2.0', 20], ['2.5', 25], ['3.0', 30], ['3.5', 35], ['4.0', 35],
+    ['4.5', 45], ['4.6', 45], ['5.0', 45]
 ]);
 
 export function isShaderTargetPragma(pragma: string) {
@@ -57,15 +58,14 @@ const features = new Map<number, string[]>([
     [25, ['derivatives']],
     [30, ['interpolators10', 'samplelod', 'fragcoord']],
     [35, ['interpolators15', 'mrt4', 'integers', '2darray', 'instancing']],
-    [40, ['geometry']],
-    [45, ['compute', 'randomwrite', 'msaatex']],
-    [50, ['compute', 'randomwrite', 'msaatex', 'tesshw', 'tessellation']]
+    [45, ['compute', 'randomwrite', 'msaatex']]
 ]);
 
-function levelFeatures(target: number): Set<string> {
-    const previous = target === 45 ? 35 : target === 50 ? 40 : target - 5;
-    const result = target >= 25 ? levelFeatures(previous) : new Set<string>();
-    for (const feature of features.get(target) ?? []) result.add(feature);
+function levelFeatures(target: number) {
+    const result = new Set<string>();
+    for (const [level, requirements] of features) {
+        if (level <= target) for (const feature of requirements) result.add(feature);
+    }
     return result;
 }
 
@@ -105,7 +105,7 @@ export function shaderTargetMacro(pragmas: readonly ShaderTargetPragma[], keywor
             const applies = possible || active === undefined ? possibleRequirements : requirements;
             for (const feature of required) applies.add(feature === 'uav' ? 'randomwrite' : feature);
         } else {
-            // A geometry or tessellation stage may raise the compiler's target.
+            // Geometry, tessellation and generated surface programs have stage-specific requirements.
             return;
         }
     }
