@@ -33,8 +33,8 @@ Shader "Hidden/UnityShaderAda/ExplicitTargets"
             #include_with_pragmas "TargetPragmas.hlsl"
             #include "SharedTarget.hlsl"
 
-            #if SHADER_TARGET >= 50
-            float EmbeddedB() { return 50.0; }
+            #if SHADER_TARGET == 45
+            float EmbeddedB() { return 45.0; }
             #else
             float EmbeddedB() { return 35.0; }
             #endif

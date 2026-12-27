@@ -7,8 +7,6 @@ float SharedModel() { return 30.0; }
 float SharedModel() { return 35.0; }
 #elif SHADER_TARGET == 45
 float SharedModel() { return 45.0; }
-#elif SHADER_TARGET == 50
-float SharedModel() { return 50.0; }
 #else
 float SharedModel() { return 0.0; }
 #endif
