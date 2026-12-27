@@ -97,3 +97,44 @@ test('indexes absolute and relative qualified calls without confusing same-named
         assert.equal(indexed.occurrences.filter(site => site.kind === 'call').length, 1, marker);
     }
 });
+
+test('keeps namespace-specific rename safety and visible prototype defaults', async () => {
+    const file = path.resolve('fixture', 'Scopes.compute');
+    function fixture(lines) {
+        const text = lines.join('\n');
+        return async (marker, newName) => {
+            const offset = text.indexOf(marker) + marker.indexOf('Shade');
+            const selected = hlslFunctionSelection({text, offset: 0}, offset + 1);
+            if (!selected) return;
+            return indexHlslFunction(selected, file, {
+                programs: hlslPrograms(file, text),
+                read: async name => name === file ? {file, text, version: null} : undefined,
+                resolve: async () => undefined, cancelled: () => false, editorIncludes: false
+            }, newName);
+        };
+    }
+    const declarations = [
+        'namespace ScopeA {',
+        'float Shade(float value, float exposure = 1);',
+        'float Shade(float value, float exposure) { return value * exposure; }',
+        '}',
+        'namespace ScopeB {',
+        'float Shade(float value) { return value; }',
+        'float Shade(uint value) { return value; }',
+        '}'
+    ];
+    const ambiguity = 'float Other() { return ScopeB::Shade(UnknownArgument); }';
+    const ordinary = 'float Read() { return ScopeA::Shade(float(1)); }';
+    const good = fixture([...declarations, ambiguity, ordinary]);
+    const result = await good('ScopeA::Shade(float(1))', 'ShadeRenamed');
+    assert.equal(result.ambiguous, false);
+    assert.equal(result.definition.token.parameters[1].hasDefault, false);
+    assert.deepEqual(result.occurrences.map(({kind}) => kind), ['declaration', 'declaration', 'call']);
+    assert.ok(result.safe && !result.conflict);
+
+    const macro = fixture(['#define ACTIVE_SCOPE ScopeA', ...declarations, ordinary,
+        'float ViaMacro() { return ACTIVE_SCOPE::Shade(float(2)); }']);
+    assert.equal(await macro('ACTIVE_SCOPE::Shade(float(2))'), undefined);
+    const affected = await macro('ScopeA::Shade(float(1))', 'ShadeRenamed');
+    assert.ok(!affected?.safe);
+});
