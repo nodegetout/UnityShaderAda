@@ -101,3 +101,29 @@ test('uses physical UTF-16 ranges for declarations, continued conditions, and ea
     assert.deepEqual(tokens.map(token => token.groupId),
         [group.id, group.id, undefined, undefined, undefined, undefined, undefined, undefined]);
 });
+
+test('ignores numeric and quoted lookalikes and maps split keywords across a physical splice', () => {
+    const source = [
+        '#pragma multi_compile _ FI\\',
+        'RST xFF u QUOTED HIDDEN',
+        '#if 0xFF && 1u && \'QUOTED\' && defined(FI\\',
+        'RST)',
+        '#endif',
+        '// still a comment \\',
+        '#if HIDDEN',
+        '#endif'
+    ].join('\r\n');
+    const offset = '// 🎨 before the segment\r\n'.length;
+    const tokens = variantKeywordTokens([{offset, text: source}]);
+    const physicalSpelling = 'FI\\\r\nRST';
+    const declarationStart = source.indexOf(physicalSpelling);
+    const conditionStart = source.lastIndexOf(physicalSpelling);
+    const [group] = groupsFor(source);
+    assert.deepEqual(group.keywords, ['FIRST', 'xFF', 'u', 'QUOTED', 'HIDDEN']);
+    assert.deepEqual(tokens.filter(token => !token.groupId).map(token => token.name), ['FIRST']);
+    assert.deepEqual(tokens.filter(token => token.name === 'FIRST'), [
+        {name: 'FIRST', start: offset + declarationStart, end: offset + declarationStart + physicalSpelling.length,
+            groupId: group.id},
+        {name: 'FIRST', start: offset + conditionStart, end: offset + conditionStart + physicalSpelling.length}
+    ]);
+});
