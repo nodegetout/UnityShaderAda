@@ -818,17 +818,19 @@ async function analyzeSignatureActions(doc: TextDocument, start: number, end: nu
     const segment = refactorSegment(doc, start);
     if (!segment) return;
     const selected = hlslSignatureSelection(segment, start);
-    const returnType = includeTypes && !selected ? hlslReturnTypeSelection(segment, start) : undefined;
-    const selection = selected?.selection ?? returnType?.selection;
-    const rangeEnd = selected ? selected.selection.occurrence.token.list.slots[selected.parameter].end : returnType?.range.end;
-    if (!selection || rangeEnd === undefined || end > rangeEnd) return;
+    const parameter = selected && end <= selected.selection.occurrence.token.list.slots[selected.parameter].end ? selected : undefined;
+    const returned = includeTypes ? hlslReturnTypeSelection(segment, start) : undefined;
+    const returnType = returned && end <= returned.range.end ? returned : undefined;
+    if (!parameter && !returnType) return;
     const workspace = await hlslRefactorWorkspace(doc, segment, start, token, true);
     if (!workspace) return;
     const {file, inputs, standaloneInclude, activePrograms} = workspace;
+    const fallback = standaloneInclude ? {...inputs, programs: activePrograms} : undefined;
     let configuration: HlslArgumentConfiguration | undefined;
-    const plans = await hlslChangeSignature(selection, selected?.parameter, file, inputs,
-        standaloneInclude ? {...inputs, programs: activePrograms} : undefined,
-        {configureArguments: value => {configuration = value;}, parameterTypeChanges: includeTypes});
+    const plans = parameter ? await hlslChangeSignature(parameter.selection, parameter.parameter, file, inputs, fallback,
+        {configureArguments: value => {configuration = value;}, parameterTypeChanges: includeTypes}) : [];
+    if (returnType && !token.isCancellationRequested)
+        plans.push(...await hlslChangeSignature(returnType.selection, undefined, file, inputs, fallback));
     if (token.isCancellationRequested) return;
     return {workspace, plans, configuration};
 }
