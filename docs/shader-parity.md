@@ -516,3 +516,15 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 关键字在声明及引用处的直接切换、同组冲突的状态展示，以及 Windows 原生 RenderDoc 帧分析和源码调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-variant-branch-lens/README.md) · [Rider 失活分支提示](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
+
+## 0.58.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 源码关键字开关与抑制状态 | 隔离 VS Code 从 pragma 和条件宏引用发起动作，同组可保留多个显式选择。两个声明顺序相反的 Pass 分别验证优先项、被抑制项恢复或直接启用、清空回默认、独立配置、过期动作及注释排除。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Built-in、Metal 环境运行宿主导出的同一 Shader。双启用时，两个材质关键字均保持启用，两个 Pass 分别按各自的 pragma 首项渲染。反转启用顺序后结果一致。 |
+| 冲突材质联动 | Unity 6.7.1f1 的真实材质通过可选 Editor 桥返回两个已启用的关键字。VS Code 导入后按 pragma 顺序跳转到活动定义，并在关闭优先项后跳转到恢复的分支。Shader 和材质字节均保持一致。 |
+
+该冲突实验覆盖 Built-in 的本地 `multi_compile` 组和 Metal Editor。其他组组合、运行时剥离、编译阶段限定关键字以及 Windows 原生 RenderDoc 调试继续验收。
+
+[VS Code 与 Unity 复现](../tests/unity-variant-keyword-conflicts/README.md) · [Rider 关键字状态](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [Unity 同组关键字规则](https://docs.unity.com/en-us/engine/6000.7/manual/materials-and-shaders/shaders/writing-custom/shader-writing/sl-multiple-program-variants/declare)

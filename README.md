@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.58.0 从源码开关 Shader 关键字
+
+将光标放在关键字的 `#pragma` 声明或 `#if`、`#elif`、`#ifdef`、`#ifndef` 引用处，打开 **Quick Fix** 启用或禁用该关键字。变体分析会区分显式启用、隐式启用、关闭、抑制和剥离。同组启用多个关键字时，预览采用声明顺序中的优先项。可关闭该项，或从被抑制的关键字直接选择 **Make shader keyword … active**。
+
+[VS Code 与 Unity 验证](tests/unity-variant-keyword-conflicts/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.57.0 从失活分支配置 Shader 变体
 
 在状态栏选择变体后，确定失活的 `#if`、`#elif` 或 `#else` 上方会显示 **Configure variant**。点击可打开该 Pass 或 Compute Kernel 的变体选择器，光标留在其他 Pass 时也适用。共享 ShaderLab 代码块的提示会标出各自的 Pass，外部 include 使用已选的 Pass 上下文。
