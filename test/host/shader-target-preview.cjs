@@ -64,10 +64,11 @@ async function checkDefinition(doc, anchor, name, number) {
 exports.run = async () => {
     const root = vscode.workspace.workspaceFolders[0].uri;
     const open = name => vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, 'Assets', name));
-    const [shader, shared, pragmas, uncertain] = await Promise.all([
-        'ExplicitTargets.shader', 'SharedTarget.hlsl', 'TargetPragmas.hlsl', 'UncertainTarget.shader'
+    const [shader, shared, pragmas, uncertain, directive, compute] = await Promise.all([
+        'ExplicitTargets.shader', 'SharedTarget.hlsl', 'TargetPragmas.hlsl', 'UncertainTarget.shader',
+        'DefinedTarget.shader', 'ComputeTarget.compute'
     ].map(open));
-    const originals = [shader, shared, pragmas, uncertain].map(doc => [doc, doc.version, readFileSync(doc.uri.fsPath)]);
+    const originals = [shader, shared, pragmas, uncertain, directive, compute].map(doc => [doc, doc.version, readFileSync(doc.uri.fsPath)]);
     const extension = vscode.extensions.getExtension('nodegetout.unity-shader-ada');
     await extension.activate();
     const {shaderPasses} = require(join(extension.extensionPath, 'out/passContexts'));
@@ -85,15 +86,15 @@ exports.run = async () => {
     await focus(shader, 'EmbeddedB');
     assert.equal(await command('selectVariant', {mode: 'default'}), true);
     await checkDefinition(shader, 'return float4(EmbeddedB()', 'EmbeddedB', 35);
-    await checkTarget(shader, '#if SHADER_TARGET >= 50', 35);
+    await checkTarget(shader, '#if SHADER_TARGET == 45', 35);
     assert.equal(await command('selectVariant', {groupId, keyword: 'WHEN_ON'}), true);
-    await checkDefinition(shader, 'return float4(EmbeddedB()', 'EmbeddedB', 50);
-    await checkTarget(shader, '#if SHADER_TARGET >= 50', 50);
+    await checkDefinition(shader, 'return float4(EmbeddedB()', 'EmbeddedB', 45);
+    await checkTarget(shader, '#if SHADER_TARGET == 45', 45);
 
     const includeEditor = await vscode.window.showTextDocument(shared);
     const caret = token(shared, 'return SharedModel();', 'SharedModel').start.translate(0, 1);
     includeEditor.selection = new vscode.Selection(caret, caret);
-    for (const [name, number] of [['TargetA', 45], ['TargetB', 50]]) {
+    for (const [name, number] of [['TargetA', 45], ['TargetB', 45]]) {
         assert.equal(await command('selectPassContext', {id: passes.get(name)}), true);
         await checkDefinition(shared, 'return SharedModel();', 'SharedModel', number);
         await checkTarget(shared, '#if SHADER_TARGET == 30', number);
@@ -112,6 +113,15 @@ exports.run = async () => {
     const lenses = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', uncertain.uri, 100) ?? [];
     assert.ok(!lenses.some(item => item.command?.command === 'unityShaderAda.configureInactiveBranch'),
         'No definitely inactive branch when SHADER_TARGET depends on an unresolved compiler macro');
+
+    await focus(directive, 'DefinedTarget');
+    assert.equal(await command('selectVariant', {mode: 'default'}), true);
+    await checkDefinition(directive, 'return float4(DefinedTarget()', 'DefinedTarget', 45);
+    await checkTarget(directive, '#if SHADER_TARGET >= 45', 45);
+
+    await vscode.window.showTextDocument(compute);
+    assert.equal(await command('selectComputeKernel', {name: 'CSMain'}), true);
+    await checkDefinition(compute, 'Output[id.x] = ComputeTargetProbe();', 'ComputeTargetProbe', 0);
 
     for (const [doc, version, bytes] of originals) {
         assert.equal(doc.version, version);
