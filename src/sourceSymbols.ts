@@ -24,7 +24,7 @@ interface Token {
 }
 
 const identifier = /^[A-Za-z_]\w*$/;
-const modifier = /^(?:const|static|uniform|volatile|extern|precise|groupshared|shared|in|out|inout|linear|centroid|nointerpolation|noperspective|sample|row_major|column_major|inline|snorm|unorm)$/;
+const modifier = /^(?:const|static|uniform|volatile|extern|precise|groupshared|globallycoherent|shared|in|out|inout|linear|centroid|nointerpolation|noperspective|sample|row_major|column_major|inline|snorm|unorm)$/;
 const reserved = /^(?:if|else|for|while|do|switch|case|default|break|continue|return|discard|struct|cbuffer|tbuffer|typedef|namespace|register|packoffset|true|false)$/;
 
 function tokenize(segment: Segment): Token[] {

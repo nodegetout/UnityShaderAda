@@ -38,7 +38,7 @@ export function activeHlslCallSite(source: string, offset: number) {
             const qualified = ['.', '::', '->'].includes(sourceTokens[i - 2]?.[0] ?? '');
             stack.push({close, call: name ? {name, start: sourceTokens[i - 1].index!, qualified,
                 argumentStart: sourceTokens[i].index! + 1, arguments: []} : undefined});
-        } else if (token === '<' && identifier.test(previous) && /^\w+Buffer$|^Texture|^RWTexture|^(?:vector|matrix)$/.test(previous)) {
+        } else if (token === '<' && identifier.test(previous) && /^\w*Buffer$|^Texture|^RWTexture|^(?:vector|matrix)$/.test(previous)) {
             stack.push({close: '>'});
         } else if (token === current?.close) {
             stack.pop();

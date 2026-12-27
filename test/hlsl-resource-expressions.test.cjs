@@ -1,17 +1,32 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {activeHlslIndexSite, hlslEditorExpressionReader, hlslExpressionMemberAccess} = require('../out/hlslEditorExpressions');
+const {hlslResourceIndex, hlslResourceMethod, hlslResourceMethods} = require('../out/hlslResources');
 
 function fixture(expressions) {
     const active = {offset: 139, uri: 'file:///Assets/Resources.hlsl', text: [
         '// 🎨 CRLF and UTF-16 offsets',
         'struct Payload { float2 value; };',
         'Texture2D<float4> image;',
+        'Texture2DArray<uint2> layers;',
+        'TextureCube<float2> cube;',
+        'Texture3D<float2> volume;',
+        'globallycoherent RWTexture2D<float2> writableImage;',
         'SamplerState linearSampler;',
         'SamplerComparisonState compareSampler;',
         'StructuredBuffer<Payload> data;',
         'RWStructuredBuffer<Payload> rw;',
+        'Buffer<float2> buffer;',
+        'RWBuffer<uint3> writableBuffer;',
+        'ByteAddressBuffer raw;',
+        'RWByteAddressBuffer writableRaw;',
+        'AppendStructuredBuffer<Payload> toAppend;',
+        'ConsumeStructuredBuffer<Payload> toConsume;',
         'void Probe() {',
+        '    uint width, height, levels;',
+        '    float fwidth;',
+        '    float2 pair;',
+        '    const uint fixedWidth = 0;',
         ...expressions.map(expression => '    ' + expression + ';'),
         '}'
     ].join('\r\n')};
@@ -45,6 +60,80 @@ test('infers Texture2D sample and load results for native-proven coordinate conv
         assert.equal(result.invalid, false, expression);
     }
     assert.deepEqual(input.issues, []);
+});
+
+test('resolves resource-specific return types and exposes only applicable methods', () => {
+    const expressions = {
+        'layers.SampleBias(linearSampler, float3(0, 0, 0), 0.5)': 'uint2',
+        'image.SampleCmp(compareSampler, float2(0, 0), 0.5)': 'float',
+        'layers.Gather(linearSampler, float3(0, 0, 0))': 'uint4',
+        'cube.Gather(linearSampler, float3(1, 0, 0), width)': 'float4',
+        'volume.SampleGrad(linearSampler, float3(0, 0, 0), float3(1, 0, 0), float3(0, 1, 0))': 'float2',
+        'volume.Load(int4(0, 0, 0, 0), int3(0, 0, 0))': 'float2',
+        'image.GetDimensions(width, height)': 'void',
+        'image.GetDimensions(width, fwidth)': 'void',
+        'image.GetDimensions(0, fwidth, height, levels)': 'void',
+        'writableImage[uint2(0, 0)]': 'float2',
+        'writableImage.Load(int3(0, 0, 0))': 'float2',
+        'buffer.Load(0)': 'float2',
+        'writableBuffer[0]': 'uint3',
+        'data.Load(0).value': 'float2',
+        'raw.Load3(0)': 'uint3',
+        'writableRaw.Store2(0, uint2(1, 2))': 'void',
+        'writableRaw.InterlockedAdd(0, 1u, width)': 'void',
+        'toAppend.Append(data[0])': 'void',
+        'toConsume.Consume().value': 'float2'
+    };
+    const fixtureRead = fixture(Object.keys(expressions));
+    for (const [expression, type] of Object.entries(expressions)) {
+        const result = fixtureRead.read(expression);
+        assert.equal(result?.type?.type, type, expression);
+        assert.equal(result.invalid, false, expression);
+    }
+    assert.deepEqual(fixtureRead.issues, []);
+    assert.deepEqual(hlslResourceMethods('RWTexture2D<float2>').sort(), ['GetDimensions', 'Load']);
+    assert.deepEqual(hlslResourceMethods('AppendStructuredBuffer<Payload>').sort(), ['Append', 'GetDimensions']);
+    assert.ok(!hlslResourceMethods('TextureCube<float2>').includes('Load'));
+    assert.ok(!hlslResourceMethods('Texture3D<float2>').includes('Gather'));
+    assert.equal(hlslResourceMethod({type: 'TextureCube<float2>'}, 'Gather').overloads[1][2].output, true);
+    assert.deepEqual(hlslResourceMethod({type: 'Texture2D'}, 'GetDimensions').overloads.map(parameters => parameters.length),
+        [2, 2, 4, 4]);
+    assert.equal(hlslResourceIndex('StructuredBuffer<Payload>').writable, false);
+    assert.equal(hlslResourceIndex('RWStructuredBuffer<Payload>').writable, true);
+    assert.equal(hlslResourceIndex('ByteAddressBuffer'), undefined);
+});
+
+test('diagnoses the resource selector, argument, or result component rejected by Unity', () => {
+    const expressions = [
+        ['image.SampleCmp(linearSampler, float2(0, 0), 0.5)', 'hlsl-resource-arguments', 'linearSampler'],
+        ['image.SampleCmp(compareSampler, float2(0, 0), 0.5).y', 'hlsl-invalid-swizzle', 'y'],
+        ['layers.Gather(linearSampler, float2(0, 0))', 'hlsl-resource-arguments', 'float2(0, 0)'],
+        ['cube.Gather(linearSampler, float3(1, 0, 0), int2(0, 0))', 'hlsl-resource-arguments', 'int2(0, 0)'],
+        ['cube.Load(int4(0, 0, 0, 0))', 'hlsl-unknown-member', 'Load'],
+        ['volume.SampleCmp(compareSampler, float3(0, 0, 0), 0.5)', 'hlsl-unknown-member', 'SampleCmp'],
+        ['image.GetDimensions(width, height, levels)', 'hlsl-resource-arguments', 'image.GetDimensions(width, height, levels)'],
+        ['image.GetDimensions(width + 1, height)', 'hlsl-resource-arguments', 'width + 1'],
+        ['image.GetDimensions(fixedWidth, height)', 'hlsl-resource-arguments', 'fixedWidth'],
+        ['image.GetDimensions(pair, height)', 'hlsl-resource-arguments', 'pair'],
+        ['image.GetDimensions(width, height).x', 'hlsl-unknown-member', 'x'],
+        ['writableImage[0]', 'hlsl-invalid-index', '0'],
+        ['writableImage[uint3(0, 0, 0)]', 'hlsl-invalid-index', 'uint3(0, 0, 0)'],
+        ['buffer[int2(0, 0)]', 'hlsl-invalid-index', 'int2(0, 0)'],
+        ['raw[0]', 'hlsl-invalid-index', '0'],
+        ['toAppend.Append(float2(1, 2))', 'hlsl-resource-arguments', 'float2(1, 2)'],
+        ['toConsume.Consume().missing', 'hlsl-unknown-member', 'missing'],
+        ['raw.Load2(0).z', 'hlsl-invalid-swizzle', 'z'],
+        ['writableRaw.Store4(0, uint2(1, 2))', 'hlsl-resource-arguments', 'uint2(1, 2)']
+    ];
+    const fixtureRead = fixture(expressions.map(([expression]) => expression));
+    for (const [expression, code, token] of expressions) {
+        const before = fixtureRead.issues.length;
+        assert.equal(fixtureRead.read(expression)?.invalid, true, expression);
+        const found = fixtureRead.issues.slice(before).map(issue => [
+            issue.code, fixtureRead.active.text.slice(issue.start - fixtureRead.active.offset, issue.end - fixtureRead.active.offset)
+        ]);
+        assert.deepEqual(found, [[code, token]], expression);
+    }
 });
 
 test('reports known-bad resource method arguments while keeping unresolved operands conservative', () => {

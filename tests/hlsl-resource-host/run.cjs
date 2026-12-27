@@ -3,6 +3,7 @@ const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 const {runLiveHost} = require('../unity-live-host.cjs');
 const {resourceHeader, cases, shaderSource, computeCases, computeSource} = require('../unity-hlsl-resource/fixtures.cjs');
+const resourceApi = require('../unity-hlsl-resource-api/fixtures.cjs');
 
 async function main() {
     const version = process.env.ADA_UNITY_VERSION || '6000.7.1f1';
@@ -21,6 +22,10 @@ async function main() {
         }
         for (const [name, body] of Object.entries(computeCases)) {
             writeFileSync(join(assets, name + '.compute'), computeSource(body));
+        }
+        for (const [name, item] of Object.entries(resourceApi.cases)) {
+            if (resourceApi.hostCases.includes(name))
+                writeFileSync(join(assets, name + (item.compute ? '.compute' : '.shader')), resourceApi.source(name, item));
         }
         mkdirSync(join(workspace, 'ProjectSettings'));
         mkdirSync(join(workspace, 'Packages'));

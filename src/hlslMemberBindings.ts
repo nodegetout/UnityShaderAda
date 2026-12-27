@@ -20,7 +20,8 @@ export interface HlslMemberType {
     type: string;
     declaration?: {uri: string; name: string; start: number};
     resourceElement?: HlslMemberType;
-    bufferElement?: boolean;
+    resourceResult?: true;
+    readOnly?: true;
 }
 
 export type HlslMemberTypeResolver = (source: HlslMemberSource, offset: number, type: string) => HlslMemberType | undefined;
@@ -180,7 +181,7 @@ export function hlslMemberLookup(program: readonly Segment[], uri: string, sourc
         return declaredValue(matches[0].symbol, matches[0].source);
     }
 
-    function value(name: string, offset: number) {
+    function value(name: string, offset: number): HlslMemberType | undefined {
         if (macros.has(name) || name.includes('::')) return;
         const method = methodAt(offset);
         if (active && method && (isUncertain(active, method.method.start) || isUncertain(active, offset))) return;
@@ -199,7 +200,7 @@ export function hlslMemberLookup(program: readonly Segment[], uri: string, sourc
         const dimensions = declaration.dimensions ?? '[]'.repeat(declaration.arrayRank);
         const bracket = resolved.type.indexOf('[');
         const type = bracket < 0 ? resolved.type + dimensions : resolved.type.slice(0, bracket) + dimensions + resolved.type.slice(bracket);
-        return {...resolved, type};
+        return {...resolved, type, ...(declaration.readOnly && !macros.has('const') ? {readOnly: true} : {})};
     }
 
     function call(name: string, offset: number, useExactArguments = true) {
