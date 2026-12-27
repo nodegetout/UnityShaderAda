@@ -872,3 +872,9 @@ Unity 实时编译保留手动命令，并增加默认关闭的工作区设置 `
 Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 对 35 个同源探针得出一致的 GPU 读回和编译诊断。实测覆盖标量广播、向量截断、逐分量三元、浮点索引向零截断，以及非标量索引和常量越界。Unity 返回诊断文件与行，列及完整范围由 VS Code 宿主校验。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-expression-members/README.md)
+
+## 0.95.0 验收进展
+
+保存自动编译覆盖已保存的 Compute Shader。单 Kernel 自动选中，多 Kernel 使用 VS Code 明确选中的 Kernel，Unity 使用源码声明的 Kernel 宏。实际 Unity 编译错误分别回传到 `.compute` 与 include 的物理行。修正后清理上一次错误，连续保存保留最新结果。
+
+Unity 2022.3.62f3、6.7.1f1、7.0.0b2 的原生探针验证 `ComputeShader.IsSupported` 查询会触发选中 Kernel 的编译。保存编译联测使用 6.7 和 7 Beta 的 Live Testing 桥。用例验证未选的兄弟 Kernel 在其专用宏内失败时，有效的选中 Kernel 仍可单独编译。 [原生探针](../tests/unity-compute-import-api/README.md) · [保存回传联测](../tests/unity-live-bridge/README.md)

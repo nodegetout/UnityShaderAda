@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.95.0 保存后编译 Compute Kernel
+
+启用 `unityShaderAda.compileOnSave` 后，保存 Unity 工程 `Assets` 内的 `.compute` 文件会在 Unity 中编译相应 Kernel。单 Kernel 文件可直接保存。多 Kernel 文件先运行 **UnityShaderAda: Select Compute Kernel**。Unity 使用源码里的 `#pragma kernel` 宏，Problems 显示编译消息，include 错误定位到头文件的实际位置。快速连续保存时只发布与当前保存版本匹配的结果。
+
+此功能使用 Unity 6.7 或更新版本和随 VSIX 提供的 **UnityShaderAda Live Testing 0.7.0**。已安装旧版桥接包的工程可从新版扩展安装目录更新。 [VS Code 与 Unity 复现](tests/unity-live-bridge/README.md)
+
 ### 0.94.0 HLSL 表达式成员补全和错误定位
 
 按 Unity 的形状转换推导算术、三元和索引表达式的结果。括号内的表达式和数组、向量、矩阵索引结果可补全合法分量或结构体字段。诊断定位到不兼容的矩阵运算符、三元条件、非法索引表达式或无效分量。小数索引按 Unity 实测向零截断后检查常量边界。
