@@ -1973,8 +1973,11 @@ connection.onCompletion(async (request, token) => {
         return [...functions.values()].map(item => ({label: item.name,
             kind: CompletionItemKind.Function, detail: item.detail}));
     }
-    const method = active && hlslMethodAt(active, offset);
-    const locals = method ? visibleSourceSymbols([method.segment], offset).filter(symbol => symbol.value) : [];
+    const scoped = active && hlslNamespaceAt(hlslNamespaceScopes(active), offset).segment;
+    const method = scoped && hlslMethodAt(scoped, offset);
+    const locals = method ? visibleSourceSymbols([method.segment], offset).filter(symbol => symbol.value)
+        : scoped && scoped !== active ? visibleSourceSymbols([scoped], offset)
+            .filter(symbol => symbol.value && symbol.value.scopeStart !== scoped.offset) : [];
     const merged = new Map(items.map(item => [item.name, item]));
     const directive = /^\s*#\s*(\w+)/.exec(active ? hlslLogicalLinePrefix(source, offset) : '')?.[1];
     const macroCompletion = directive && ['if', 'ifdef', 'ifndef', 'elif', 'undef'].includes(directive);

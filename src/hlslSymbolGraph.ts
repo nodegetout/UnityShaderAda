@@ -261,6 +261,7 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
 
     const macroNames = new Set(macroChanges.map(change => change.name));
     const macroSites = new Set(occurrences.filter(item => item.declaration.kind === 'macro').map(siteKey));
+    const uncertainMacroSites = new Set(uncertain.map(siteKey));
     const declaredSites = new Set(declarations.map(siteKey));
     const bindingsAt = (name: string, line: Line, offset: number) => {
         const matches = (globals.get(name) ?? []).filter(binding => activeBefore(binding, line.order, offset));
@@ -300,6 +301,13 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
         const probe = hlslLocalProbe(segment);
         const tokenSite = (token: RegExpMatchArray) => ({file: source.file, name: token[0],
             start: segment.offset + token.index!, end: segment.offset + token.index! + token[0].length});
+        const qualifierMayExpand = (index: number) => {
+            for (let cursor = index - 2; cursor >= 0 && tokens[cursor + 1][0] === '::' && identifier.test(tokens[cursor][0]); cursor -= 2) {
+                const key = siteKey(tokenSite(tokens[cursor]));
+                if (macroSites.has(key) || uncertainMacroSites.has(key)) return true;
+            }
+            return false;
+        };
         for (const [index, token] of tokens.entries()) {
             if (!identifier.test(token[0])) continue;
             const site = tokenSite(token);
@@ -314,7 +322,7 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
             sites.push(site);
             const qualifier = hlslNamespaceQualifier(tokens, index);
             const definition = definitionAt(site.name, where, site.start, scope.path, qualifier);
-            if (where.active === undefined) {
+            if (where.active === undefined || qualifier !== undefined && qualifierMayExpand(index)) {
                 uncertain.push(site);
                 continue;
             }
