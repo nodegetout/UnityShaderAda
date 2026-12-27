@@ -575,3 +575,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal 编译器在默认分支下均渲染绿色 `[0,255,0,255]`，通过独立夹具激活错误分支后均报告第 18 行语法错误。 |
 
 [VS Code 与 Unity 复现](../tests/unity-variant-syntax-diagnostics/README.md) · [Rider 变体检查](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
+
+## 0.64.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| Surface 和图形阶段入口 | 隔离 VS Code 验证 Surface 主函数和修饰回调的跨 include 导航、函数补全与精确诊断。光照模型、透明度选项和渲染路径参数没有被当作函数。验证 geometry、hull、domain 入口的 Pass 隔离和缺失提示。单测覆盖 CRLF 续行及静态检查的预处理边界。 |
+| Unity 实机 | Unity 2022.3.62f3 和 6.7.1f1 在 Built-in、Metal 中分别生成四个 Surface Pass，首个 Pass 编译通过，并逐一报告三个拼错的函数名。Unity 7.0.0b2 在正确源码的 pragma 行报告 Surface Shader 已移除。geometry、hull、domain 本轮覆盖编辑器行为。 |
+
+[VS Code 与 Unity 复现](../tests/unity-shader-pragma-entries/README.md) · [Unity 入口指令](https://docs.unity3d.com/cn/2022.3/Manual/SL-PragmaDirectives.html) · [Unity Surface Shader 回调](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-SurfaceShaders.html)

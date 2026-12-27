@@ -5,6 +5,8 @@ The fixture uses `#pragma surface Paint Lambert vertex:Adjust finalcolor:Tint` i
 For Unity 7 Beta the runner imports only the correctly spelled fixture and requires the platform-level `Surface shaders are no longer supported` compiler diagnostic.
 
 ```sh
+npm run compile
+node tests/shader-pragma-entries-host/run.cjs
 node tests/unity-shader-pragma-entries/run.cjs /path/to/Unity 6000.7.1f1
 node tests/unity-shader-pragma-entries/run.cjs /path/to/Unity2022 2022.3.62f3 -noUpm
 node tests/unity-shader-pragma-entries/run.cjs /path/to/Unity7 7000.0.0b2

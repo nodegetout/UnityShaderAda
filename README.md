@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.64.0 Shader pragma 入口
+
+`#pragma surface` 的主函数和 `vertex:`、`finalcolor:`、`finalgbuffer:`、`tessellate:` 回调提供函数补全、F12 和缺失入口提示。补全可以查找当前程序可见的 include。`#pragma geometry`、`hull`、`domain` 也会检查当前程序中的入口。在 Unity 7 工程里打开旧 Surface Shader 时，编辑器仍会报告版本不兼容。
+
+[VS Code 与 Unity 复现](tests/unity-shader-pragma-entries/README.md) · [Rider HLSL 支持](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
+
 ### 0.63.0 跟随预览变体的语法诊断
 
 选中 Shader Pass、共享 include 的所属 Pass 或 Compute Kernel 的变体后，括号与缺失 include 检查会随当前上下文更新。共享块的缺失 include 警告会在所有相关 Program 都能确定该引用失活时清除。宏、共享片段或未知分支可能改变括号配对时，编辑器继续使用静态检查。

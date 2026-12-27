@@ -2,7 +2,7 @@
   "name": "unity-shader-ada",
   "displayName": "UnityShaderAda",
   "description": "Unity project-aware ShaderLab and HLSL navigation",
-  "version": "0.63.0",
+  "version": "0.64.0",
   "publisher": "nodegetout",
   "license": "MIT",
   "repository": "https://github.com/nodegetout/UnityShaderAda",
