@@ -52,6 +52,7 @@ export async function hlslAddParameter(sel: HlslFunctionSelection, index: number
     const extra = sel.occurrence.token.arguments[index];
     const list = sel.occurrence.token.list;
     if (!source || !extra || !list.slots[index]) return [];
+    const originalSource = source;
     const removed = signatureSlotRemoval(list, source.text, index, true)!;
     const scratch = new Map([[file, {source, replacements: [removed]}]]);
     let input = primary;
@@ -113,6 +114,9 @@ export async function hlslAddParameter(sel: HlslFunctionSelection, index: number
             if (!hasEditableSignature(occurrence)) return;
             if (occurrence.kind === 'call' && (optional || sameSite(occurrence, file, sel.offset))) return [];
             const item = occurrence.kind === 'call' ? otherValue : occurrence === optional ? `${parameter} = ${otherValue}` : parameter;
+            // A portable value in the initiating call can expand differently at
+            // another caller or in the header that will hold its default.
+            if (hlslTokens(item).some(token => occurrence.macros.has(token[0]))) return;
             const edit = insertItem(occurrence, index, item);
             if (edit) return [edit];
         });
@@ -126,7 +130,7 @@ export async function hlslAddParameter(sel: HlslFunctionSelection, index: number
                 if (edit.end <= removed.start && edit.start < removed.start) replacements.push(edit);
                 else replacements.push({...edit, start: originalOffset(file, edit.start), end: originalOffset(file, edit.end)});
             }
-            edits.set(file, {source: source!, replacements});
+            edits.set(file, {source: originalSource, replacements});
         }
         return edits;
     }
