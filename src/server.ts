@@ -43,6 +43,7 @@ import type { HlslSignaturePlan } from './hlslSignaturePlan';
 import { configureHlslArgumentsCommand, hlslArgumentRequests, type HlslArgumentChoices, type HlslArgumentOrigin,
     type HlslArgumentRequest, type HlslArgumentResult } from './hlslArgumentProtocol';
 import { analyzeVariant, inactiveVariantDirectives } from './variantAnalysis';
+import { liveCommentMacros } from './liveCommentMacros';
 import {applyKernelMacros, computeProgramContext, findPassContexts, includeOwnerPrograms, shaderPasses, ShaderPassContext} from './passContexts';
 import {findComputedPassContexts} from './computedPassOwners';
 import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros, variantGroupState } from './variantGroups';
@@ -232,6 +233,7 @@ function computePass(doc: TextDocument) {
 }
 
 async function currentPass(doc: TextDocument, offset: number) {
+    if (!doc.uri.startsWith('file:')) return;
     if (isCompute(doc)) return computePass(doc);
     if (isShaderLab(doc)) {
         return shaderPasses(fileURLToPath(doc.uri), doc.getText()).find(pass => {
@@ -240,7 +242,12 @@ async function currentPass(doc: TextDocument, offset: number) {
         });
     }
     const saved = selectedPasses.get(doc.uri);
-    if (!saved) return;
+    if (!saved) {
+        const text = doc.getText();
+        if (doc.languageId === 'hlsl' && liveCommentMacros([{text, offset: 0}]).size)
+            return hlslPrograms(fileURLToPath(doc.uri), text)[0];
+        return;
+    }
     const source = await readSource(saved.file);
     return source === undefined ? undefined : includeOwnerPrograms(saved.file, source).find(pass => pass.id === saved.id);
 }
@@ -304,9 +311,14 @@ async function keywordActions(doc: TextDocument, start: number, end: number, tok
     return actions;
 }
 
-function isPreviewEnabled(doc: TextDocument, pass: ShaderPassContext) {
+function isPreviewEnabled(doc: TextDocument, pass: ShaderPassContext, liveMacros: ReadonlyMap<string, string>) {
     const preferences = variantSelections.get(pass.id);
-    return preferences !== null && (preferences !== undefined || !isShaderLab(doc));
+    return preferences !== null && (preferences !== undefined || !isShaderLab(doc) || liveMacros.size > 0);
+}
+
+function couldPreview(doc: TextDocument, pass: ShaderPassContext) {
+    const preferences = variantSelections.get(pass.id);
+    return preferences !== null && (preferences !== undefined || !isShaderLab(doc) || doc.getText().includes('//!'));
 }
 
 // Unity 2022.3.62f3 accepts Unity pragmas from ordinary project includes on Metal.
@@ -315,38 +327,43 @@ function legacyProjectInclude(env: Awaited<ReturnType<typeof environment>>) {
         isUnityProjectSource(env.root, file) || /^Library[\\/]PackageCache[\\/]/.test(path.relative(env.root, file)) : undefined;
 }
 
-async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token: CancellationToken) {
+async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token: CancellationToken, allVariants = false) {
     const env = await environment(doc, pass.file);
     const resolve = (file: string, specifier: string) => resolveInclude(specifier, file, env.root, env.editorIncludes, env.includePaths);
     const source = await readSource(pass.file);
     const segments = source === undefined ? pass.segments : pass.segments.map(segment => ({
         offset: segment.offset, text: source.slice(segment.offset, segment.offset + segment.text.length)
     }));
+    const liveMacros = liveCommentMacros(segments);
+    for (const name of pass.kernelMacros?.keys() ?? []) liveMacros.delete(name);
     if (env.version && /^2019\./.test(env.version)) {
         const sources = segments.map(segment => segment.text);
         const {groups, skippedKeywords, implicitKeywords} = readVariantPragmas(sources);
         const conditionalCompilerIncludes = sources.some(text => /^[ \t]*#[ \t]*if(?:def|ndef)?\b/m.test(text));
         return {env, resolve, groups: applyVariantSkips(groups, skippedKeywords), implicitKeywords, origins: {}, incomplete: false,
             targetPragmas: staticShaderTargetPragmas(sources), conditionalCompilerIncludes, legacyOrdinaryInclude: undefined,
-            rendererPragmas: [], rendererOrderIncomplete: true};
+            rendererPragmas: [], rendererOrderIncomplete: true, liveMacros};
     }
     const legacyOrdinaryInclude = legacyProjectInclude(env);
     const catalog = await readPassVariantGroups({file: pass.file, segments}, readSource, resolve,
-        () => token.isCancellationRequested, {legacyOrdinaryInclude});
+        () => token.isCancellationRequested, {legacyOrdinaryInclude,
+            initialMacros: !allVariants && isPreviewEnabled(doc, pass, liveMacros) ? liveMacros : undefined});
     const origins = Object.fromEntries(catalog.locations.filter(location => location.file !== pass.file)
         .map(location => [location.groupId, {uri: pathToFileURL(location.file).href, line: location.line}]));
     const {skippedKeywords, implicitKeywords} = readVariantPragmas(catalog.pragmaSources);
     return {env, resolve, groups: applyVariantSkips(catalog.groups, skippedKeywords), implicitKeywords, origins,
         incomplete: catalog.incomplete, targetPragmas: catalog.targetPragmas,
         conditionalCompilerIncludes: catalog.conditionalCompilerIncludes, legacyOrdinaryInclude,
-        rendererPragmas: catalog.rendererPragmas, rendererOrderIncomplete: catalog.rendererOrderIncomplete};
+        rendererPragmas: catalog.rendererPragmas, rendererOrderIncomplete: catalog.rendererOrderIncomplete, liveMacros};
 }
 
 async function preview(doc: TextDocument, offset: number, token: CancellationToken, forDiagnostics = false) {
-    if (!isCompute(doc) && !variantSelections.size && !selectedPasses.has(doc.uri)) return;
+    if (!isCompute(doc) && !variantSelections.size && !selectedPasses.has(doc.uri) && !doc.getText().includes('//!')) return;
     const pass = await currentPass(doc, offset);
-    if (!pass || !isPreviewEnabled(doc, pass)) return;
-    const analyzed = await previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token), forDiagnostics);
+    if (!pass || !couldPreview(doc, pass)) return;
+    const catalog = await variantCatalog(doc, pass, token);
+    if (!isPreviewEnabled(doc, pass, catalog.liveMacros)) return;
+    const analyzed = await previewInPass(doc, offset, token, pass, catalog, forDiagnostics);
     return analyzed?.rendererSupport === 'excluded' ? undefined : analyzed;
 }
 
@@ -357,12 +374,13 @@ function passVariantEnvironment(doc: TextDocument, pass: ShaderPassContext): Var
 
 async function previewInPass(doc: TextDocument, offset: number, token: CancellationToken, pass: ShaderPassContext,
     {groups, implicitKeywords, env, resolve, incomplete, legacyOrdinaryInclude, targetPragmas, conditionalCompilerIncludes,
-        rendererPragmas, rendererOrderIncomplete}:
+        rendererPragmas, rendererOrderIncomplete, liveMacros}:
     Awaited<ReturnType<typeof variantCatalog>>, forDiagnostics = false) {
     if (incomplete || token.isCancellationRequested) return;
     const environment = passVariantEnvironment(doc, pass);
     const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {}, environment, env.version);
     for (const name of implicitKeywords) if (!macros.has(name)) macros.set(name, unknownMacro);
+    for (const [name, value] of liveMacros) macros.set(name, value);
     const compute = environment.stage === 'compute';
     const keywordMacros = new Map(macros);
     const targetModel = conditionalCompilerIncludes ? undefined : shaderTargetMacro(targetPragmas, keywordMacros, compute);
@@ -413,9 +431,11 @@ connection.onCodeLens(async ({textDocument}, token): Promise<CodeLens[]> => {
     const lenses: CodeLens[] = [];
     for (const pass of passes) {
         if (token.isCancellationRequested || doc.version !== version || branchLensRevision !== revision) return [];
-        if (!pass || !isPreviewEnabled(doc, pass)) continue;
+        if (!pass || !couldPreview(doc, pass)) continue;
+        const catalog = await variantCatalog(doc, pass, token);
+        if (!isPreviewEnabled(doc, pass, catalog.liveMacros)) continue;
         const offset = pass.file === fileURLToPath(doc.uri) ? pass.offset : 0;
-        const analyzed = await previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token));
+        const analyzed = await previewInPass(doc, offset, token, pass, catalog);
         if (!analyzed) continue;
         if (analyzed.rendererSupport === 'excluded' && analyzed.api) {
             const position = doc.positionAt(offset);
@@ -521,7 +541,8 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
         else if (group.allowsNone) selections[group.id] = '';
         if (state.suppressed.length) suppressedKeywords[group.id] = state.suppressed;
     }
-    const analyzed = isPreviewEnabled(doc, pass) ? await previewInPass(doc, offset, token, pass, catalog) : undefined;
+    const analyzed = isPreviewEnabled(doc, pass, catalog.liveMacros)
+        ? await previewInPass(doc, offset, token, pass, catalog) : undefined;
     if (request.version !== undefined && (doc.version !== version || branchLensRevision !== revision || token.isCancellationRequested))
         return empty;
     const environment = passVariantEnvironment(doc, pass);
@@ -533,6 +554,7 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
         selections, target: variantTargets.get(pass.id),
         rendererSupport,
         analyzing: projected !== undefined,
+        liveMacros: projected && catalog.liveMacros.size ? Array.from(catalog.liveMacros) : undefined,
         reachable: projected === undefined || projected.analysis.active !== undefined,
         inactive: (projected?.analysis.active?.inactive ?? []).map(range =>
             Range.create(doc.positionAt(range.start), doc.positionAt(range.end))),
@@ -1113,14 +1135,18 @@ type SymbolGraphIo = {read: (file: string) => Promise<string | undefined>;
 
 async function programSymbolGraph(doc: TextDocument, pass: ShaderPassContext, token: CancellationToken,
     io: SymbolGraphIo, allVariants: boolean) {
-    const catalog = await variantCatalog(doc, pass, token);
+    const catalog = await variantCatalog(doc, pass, token, allVariants);
     const environment = allVariants ? {} : variantTargets.get(pass.id) ?? {};
     const compute = /\.compute$/i.test(pass.file);
     const target: VariantEnvironment = compute ? {...environment, stage: 'compute'} : environment;
-    const configured = isPreviewEnabled(doc, pass) && !allVariants;
+    const configured = !allVariants && isPreviewEnabled(doc, pass, catalog.liveMacros);
     const macros = configured ? selectedVariantMacros(catalog.groups, variantSelections.get(pass.id) ?? {}, target, catalog.env.version)
         : new Map(catalog.groups.flatMap(group => group.keywords.map(name => [name, unknownMacro] as const)));
     for (const name of catalog.implicitKeywords) if (!macros.has(name)) macros.set(name, unknownMacro);
+    for (const [name, value] of catalog.liveMacros) {
+        if (configured) macros.set(name, value);
+        else if (allVariants) macros.set(name, unknownMacro);
+    }
     const model = catalog.conditionalCompilerIncludes ? undefined : shaderTargetMacro(catalog.targetPragmas, macros, compute);
     if (model !== undefined) macros.set('SHADER_TARGET', model);
     applyKernelMacros(macros, pass);

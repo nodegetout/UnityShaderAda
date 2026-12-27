@@ -134,6 +134,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 const stripped = state.groups.some(group => group.stripped);
                 const suppressed = Object.values(state.suppressedKeywords ?? {}).some(keywords => keywords.length);
                 variantStatus.text = '$(symbol-keyword) Variant: ' + label +
+                    (state.liveMacros?.length ? ' · Live Testing' : '') +
                     (stripped ? ' · Stripped' : '') +
                     (suppressed ? ' · Suppressed' : '') +
                     (target.length ? ' · ' + target.join(' / ') : '');
@@ -142,7 +143,10 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                     ? 'Some variant directives could not be evaluated. The editor keeps all source branches visible.'
                     : stripped ? 'At least one required keyword group has no compiled choices for this Pass.'
                     : 'Choose keywords for ' + state.pass.label;
-                variantStatus.tooltip = state.combinations ? tooltip + '\n' + describeCombinations(state.combinations) : tooltip;
+                const lines = [tooltip];
+                if (state.combinations) lines.push(describeCombinations(state.combinations));
+                if (state.liveMacros?.length) lines.push('Editor preview macros', ...state.liveMacros.map(([name, value]) => name + ' = ' + value));
+                variantStatus.tooltip = lines.join('\n');
                 variantStatus.show();
             } else {
                 variantStatus.hide();

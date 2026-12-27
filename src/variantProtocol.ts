@@ -67,6 +67,7 @@ export interface VariantState {
     combinations?: VariantCombinationCount;
     selections: Record<string, string>;
     analyzing: boolean;
+    liveMacros?: [name: string, replacement: string][];
     reachable: boolean;
     rendererSupport?: RendererSupport;
     inactive: Range[];

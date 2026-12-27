@@ -37,6 +37,7 @@ interface PassVariantGroups {
 export interface VariantPragmaIncludeOptions {
     /** Opt-in for older Unity versions. Return true only for project-owned ordinary headers. */
     legacyOrdinaryInclude?: (resolvedFile: string) => boolean;
+    initialMacros?: ReadonlyMap<string, string>;
 }
 
 function countAtOrBefore(offsets: readonly number[], offset: number): number {
@@ -74,7 +75,7 @@ const includeSite = (file: string, offset: number) => normalize(file) + '\0' + o
 
 /** Resolve paths using the macro definitions that precede each include. */
 async function discoverComputedIncludes(pass: PassSource, read: ReadSource, resolve: ResolveInclude,
-    cancelled: () => boolean) {
+    cancelled: () => boolean, initialMacros: ReadonlyMap<string, string>) {
     const includes = new Map<string, string>();
     const stack = new Set([normalize(pass.file)]);
     const visited = new Set(stack);
@@ -103,7 +104,7 @@ async function discoverComputedIncludes(pass: PassSource, read: ReadSource, reso
         return result.complete ? result.macros : undefined;
     }
 
-    let macros: ReadonlyMap<string, string> = new Map();
+    let macros = initialMacros;
     const [program, ...shared] = pass.segments;
     for (const segment of program ? [...shared, program] : []) {
         const next = await visit(pass.file, segment.text, segment.offset, macros);
@@ -143,7 +144,7 @@ export async function readPassVariantGroups(pass: PassSource, read: ReadSource, 
     let needsComputed = false;
     const baseline = await collectPragmas(pass, readOnce, resolveOnce, cancelled, options, new Map(), () => needsComputed = true);
     if (!needsComputed || cancelled()) return baseline;
-    const computed = await discoverComputedIncludes(pass, readOnce, resolveOnce, cancelled);
+    const computed = await discoverComputedIncludes(pass, readOnce, resolveOnce, cancelled, options.initialMacros ?? new Map());
     return collectPragmas(pass, readOnce, resolveOnce, cancelled, options, computed);
 }
 

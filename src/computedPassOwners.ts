@@ -7,6 +7,7 @@ import type {VariantEnvironment} from './variantEnvironment';
 import {applyVariantSkips, readVariantPragmas, selectedVariantMacros, variantGroupState,
     type VariantGroup, type VariantSelections} from './variantGroups';
 import {readPassVariantGroups, type VariantPragmaIncludeOptions} from './variantPragmaIncludes';
+import {liveCommentMacros} from './liveCommentMacros';
 
 const maxVariantProjections = 64;
 
@@ -51,8 +52,11 @@ export async function findComputedPassContexts(target: string, shaders: readonly
         if (source === undefined || cancelled()) return false;
         const segments = pass.segments.map(segment => ({offset: segment.offset,
             text: source.slice(segment.offset, segment.offset + segment.text.length)}));
+        const liveMacros = liveCommentMacros(segments);
+        for (const name of pass.kernelMacros?.keys() ?? []) liveMacros.delete(name);
         const legacy2019 = options.version?.startsWith('2019.');
-        const catalog = legacy2019 ? undefined : await readPassVariantGroups({...pass, segments}, load, resolveOnce, cancelled, options);
+        const catalog = legacy2019 ? undefined : await readPassVariantGroups({...pass, segments}, load, resolveOnce, cancelled,
+            {...options, initialMacros: liveMacros.size ? liveMacros : options.initialMacros});
         if (catalog?.incomplete || cancelled()) return false;
         const programs = catalog?.pragmaSources ?? segments.map(segment => segment.text);
         const {groups, skippedKeywords, implicitKeywords} = readVariantPragmas(programs);
@@ -68,6 +72,7 @@ export async function findComputedPassContexts(target: string, shaders: readonly
         for (const choice of candidateSelections(variants, options.selections?.(pass) ?? {})) {
             if (cancelled() || attempts++ >= maxVariantProjections) return false;
             const macros = selectedVariantMacros(variants, choice, environment, options.version);
+            for (const [name, value] of liveMacros) macros.set(name, value);
             const identity = JSON.stringify([...macros].sort());
             if (seen.has(identity)) continue;
             seen.add(identity);

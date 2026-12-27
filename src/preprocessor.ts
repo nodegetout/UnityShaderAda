@@ -38,7 +38,7 @@ function apply(operator: string, a?: bigint, b?: bigint): bigint | undefined {
     }
 }
 
-function evaluate(source: string, macros: ReadonlyMap<string,string>, absentUnknown: boolean): Truth {
+function parseCondition(source: string, macros: ReadonlyMap<string,string>, absentUnknown: boolean) {
     const expanded = expandPreprocessorTokens(source, macros, true);
     if (!expanded || expanded.length > 512) return undefined;
     const input: string[] = expanded;
@@ -88,7 +88,15 @@ function evaluate(source: string, macros: ReadonlyMap<string,string>, absentUnkn
         return value;
     }
     const result = expression(0);
-    return valid && index === input.length && result !== undefined ? result !== 0n : undefined;
+    if (valid && index === input.length) return {value: result === undefined ? undefined : result !== 0n};
+}
+
+function evaluate(source: string, macros: ReadonlyMap<string,string>, absentUnknown: boolean): Truth {
+    return parseCondition(source, macros, absentUnknown)?.value;
+}
+
+export function isPreprocessorExpression(source: string): boolean {
+    return parseCondition(source, new Map(), true) !== undefined;
 }
 
 interface Frame {
