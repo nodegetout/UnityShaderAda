@@ -389,7 +389,8 @@ connection.onRequest(variantRequests.passes, async ({uri, shaders}: {uri: string
     const candidates = shaders.filter(candidate => candidate.startsWith('file:')).map(candidate => fileURLToPath(candidate))
         .filter(file => {
             const relative = path.relative(env.root, file);
-            return relative && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+            return relative && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative) &&
+                (!env.version || isUnityProjectSource(env.root, file));
         });
     const passes = await findPassContexts(fileURLToPath(uri), candidates, readSource,
         (from, specifier) => resolveInclude(specifier, from, env.root, env.editorIncludes),

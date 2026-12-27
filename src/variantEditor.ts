@@ -211,7 +211,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             const passes = await vscode.window.withProgress({
                 location: vscode.ProgressLocation.Notification, title: 'Finding shader Passes', cancellable: true
             }, async (_progress, token) => {
-                const pattern = workspace ? new vscode.RelativePattern(workspace, '{Assets,Packages}/**/*.shader') : '**/*.shader';
+                const pattern = workspace ? new vscode.RelativePattern(workspace, '**/{Assets,Packages}/**/*.shader') : '**/*.shader';
                 const files = await vscode.workspace.findFiles(pattern, '**/{Library,Temp}/**', undefined, token);
                 return client.sendRequest<PassOption[]>(variantRequests.passes, {
                     uri: uri.toString(), shaders: files.map(file => file.toString())
