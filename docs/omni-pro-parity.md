@@ -1,4 +1,8 @@
-# UnityShaderAda 0.77.0 对标 Omni Shader Tools for Unity Pro
+# Omni Shader Tools for Unity Pro 历史对标记录
+
+当前验收基线为 0.95.0，逐项结果、实测证据、剩余差距和待确认优先级见 [Omni Pro 14 项功能验收清单](omni-pro-acceptance-scope.md)。以下保留 0.77.0 的基线对照及后续版本记录。
+
+## 0.77.0 基线
 
 基线为 VS Code 版 UnityShaderAda `release/v0.77.0`（`7ec0177`）。以用户提供的 14 项 Pro 功能表为检查范围，用 Omni 的公开变更日志补充各项行为，再核对本仓库实现和验收记录。**14 项都有对应能力，4 项核心工作流已覆盖，10 项存在已知差距或仍需专项对照。整体尚未达到 Pro 同等覆盖。** 本次使用已发布的 UnityShaderAda 安装包做了代表性宿主回归。Omni Pro 的同夹具运行结果仍待采集。
 
@@ -47,11 +51,3 @@
 0.94.0 验收算术、三元和索引表达式的成员补全，以及形状不匹配、无效分量和非法索引的精确诊断。 [0.94.0](shader-parity.md#0940-验收进展)
 
 0.95.0 验收选定 Compute Kernel 的保存后自动编译、真实 Unity 错误回传和 include 文件位置。 [0.95.0](shader-parity.md#0950-验收进展)
-
-## 后续验收顺序
-
-1. **补全与诊断。** 优先验证类型成员、表达式类型和错误定位，使用同源夹具核对编辑器与 Unity 编译结果。
-2. **Live Testing。** 同时验收编辑器内变体跟踪与 Unity 实时编译回传。
-3. **其余功能。** 按用户提供的 14 项功能表逐项确认行为，使用同源夹具验收。 [已确认的验收范围](omni-pro-acceptance-scope.md)
-
-C# `Shader.Find` 常量解析与符号绑定继续在原独立分支处理。Windows RenderDoc 留在总对标矩阵，本轮 Omni Pro 的 Shader 编程验收优先推进。
