@@ -20,21 +20,29 @@ async function until(label, read, ready) {
 }
 
 async function typeAt(editor, position, text) {
-    editor.selection = new vscode.Selection(position, position);
-    // Flush the selection to the workbench before sending a separate typing command.
+    // Keep caret movement and typing on the workbench command queue.
+    await vscode.commands.executeCommand('cursorTop');
+    if (position.line) await vscode.commands.executeCommand('cursorMove', {to: 'down', by: 'line', value: position.line});
     await vscode.commands.executeCommand('cursorEnd');
-    assert.ok(editor.selection.active.isEqual(position));
+    await until('The workbench did not move to the marker', () => editor.selection,
+        selection => selection.isEmpty && selection.active.isEqual(position));
     const document = editor.document;
     const offset = document.offsetAt(position);
     let typed = false;
+    let unexpected;
     const listener = vscode.workspace.onDidChangeTextDocument(event => {
-        if (event.document === document && event.contentChanges.some(change =>
-            change.rangeOffset === offset && change.rangeLength === 0 && change.text === text)) typed = true;
+        if (event.document !== document || typed) return;
+        typed = event.contentChanges.some(change =>
+            change.rangeOffset === offset && change.rangeLength === 0 && change.text === text);
+        if (!typed) unexpected = event.contentChanges.map(change => ({offset: change.rangeOffset, text: change.text}));
     });
     try {
         await vscode.commands.executeCommand('type', {text});
         await until('Typing did not edit the expected marker at ' + position.line + ':' + position.character,
-            () => typed, Boolean);
+            () => {
+                assert.equal(unexpected, undefined, 'Unexpected typing change ' + JSON.stringify(unexpected));
+                return typed;
+            }, Boolean);
     } finally {
         listener.dispose();
     }
