@@ -26,7 +26,9 @@ const graphics = (name, directives = '', keywords = [], required = false) => ({n
 const compute = (name, directives = '') => ({name, directives, compute: true, keywords: []});
 const cases = [
     graphics('GraphicsPlain', '', [], true),
+    graphics('GraphicsTarget20', '#pragma target 2.0'),
     graphics('GraphicsTarget30', target30, [], true),
+    graphics('GraphicsTarget46', '#pragma target 4.6'),
     graphics('GraphicsTargets30Then45', target30 + '\n' + target45),
     graphics('GraphicsTargets45Then30', target45 + '\n' + target30),
     graphics('GraphicsLowBaseOff', lowBase, [], true),
@@ -41,12 +43,15 @@ const cases = [
     graphics('Graphics30RequireIntegers', target30 + '\n' + integers),
     graphics('GraphicsRequireCompute', computeRequirement),
     graphics('Graphics30RequireCompute', target30 + '\n' + computeRequirement),
+    ...['randomwrite', 'msaatex', 'mrt8', 'tessellation', 'geometry'].map(feature =>
+        graphics('GraphicsRequire_' + feature, '#pragma require ' + feature)),
     graphics('GraphicsTargetGl41', '#pragma target gl4.1'),
     graphics('GraphicsPragmaInclude', target30 + '\n#include_with_pragmas "TargetHeader.hlsl"'),
     graphics('GraphicsOrdinaryInclude', target30 + '\n#include "TargetHeader.hlsl"'),
     graphics('GraphicsMacroOff', conditionalMacro(0)),
     graphics('GraphicsMacroOn', conditionalMacro(1)),
     compute('ComputePlain'),
+    {...compute('ComputeGuarded'), guard: true, required: true},
     compute('ComputeTarget30', target30),
     compute('ComputeRequireIntegers', integers),
     compute('Compute30RequireIntegers', target30 + '\n' + integers),
@@ -82,13 +87,16 @@ ${row.directives}
 }
 
 function computeSource(row) {
+    const value = row.guard
+        ? '#if defined(SHADER_TARGET)\n    Output[threadID.x] = (uint)SHADER_TARGET;\n#else\n    Output[threadID.x] = 0;\n#endif'
+        : '    Output[threadID.x] = (uint)SHADER_TARGET;';
     return `#pragma kernel ReadTarget
 ${row.directives}
 RWStructuredBuffer<uint> Output;
 [numthreads(1, 1, 1)]
 void ReadTarget(uint3 threadID : SV_DispatchThreadID)
 {
-    Output[threadID.x] = (uint)SHADER_TARGET;
+${value}
 }
 `;
 }
@@ -123,6 +131,18 @@ try {
 
     const lines = readFileSync(log, 'utf8').split(/\r?\n/);
     const expected = ['UNITY_TARGET_MATRIX_DEVICE ' + version + ' Metal', 'UNITY_TARGET_MATRIX_PASS ' + version];
+    const supplementalTargets = {
+        GraphicsTarget20: 20,
+        GraphicsTarget46: 45,
+        GraphicsRequire_randomwrite: 25,
+        GraphicsRequire_msaatex: 45,
+        GraphicsRequire_mrt8: 25,
+        GraphicsRequire_tessellation: 25,
+        GraphicsRequire_geometry: 25,
+        ComputeGuarded: 0,
+    };
+    for (const [name, value] of Object.entries(supplementalTargets))
+        expected.push('UNITY_TARGET_MATRIX_CASE ' + name + ' SHADER_TARGET=' + value);
     for (const marker of expected) {
         if (!lines.includes(marker)) throw new Error('Missing expected Unity result: ' + marker);
     }
