@@ -40,6 +40,11 @@ public static class BranchLensSmoke
             var alt = shader.keywordSpace.FindKeyword("FEATURE_ON");
             if (!alt.isValid)
                 throw new InvalidOperationException("The FEATURE_ON local keyword did not import.");
+            // Each row is a Pass (LensA, LensB). Columns are FEATURE_ON off and on.
+            var expectedPixels = new Color32[,] {
+                { new Color32(0, 0, 255, 255), new Color32(255, 255, 0, 255) },
+                { new Color32(255, 0, 255, 255), new Color32(0, 255, 255, 255) },
+            };
             for (int pass = 0; pass < 2; pass++)
             {
                 foreach (bool enabled in new[] { false, true })
@@ -48,13 +53,13 @@ public static class BranchLensSmoke
                     else material.DisableKeyword(alt);
                     ShaderUtil.CompilePass(material, pass, true);
                     if (!ShaderUtil.IsPassCompiled(material, pass) || ShaderUtil.ShaderHasError(shader))
-                        throw new InvalidOperationException("Variant diagnostics Shader Pass failed to compile.");
+                        throw new InvalidOperationException("Branch lens Shader Pass failed to compile.");
 
                     Graphics.Blit(Texture2D.blackTexture, target, material, pass);
                     RenderTexture.active = target;
                     pixel.ReadPixels(new Rect(2, 2, 1, 1), 0, 0);
                     Color32 actual = pixel.GetPixel(0, 0);
-                    var expected = new Color32(pass == 0 ? (byte)255 : (byte)0, enabled ? (byte)255 : (byte)0, 255, 255);
+                    Color32 expected = expectedPixels[pass, enabled ? 1 : 0];
                     if (!actual.Equals(expected))
                         throw new InvalidOperationException("Unexpected variant center pixel: " + actual + ", expected " + expected);
                     Debug.Log("UNITY_BRANCH_LENS_SHADER " + (pass == 0 ? "LensA" : "LensB") +
