@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.52.0 从 HLSL 调用新增参数
+
+在调用中写入一个额外的数值实参，选中它后从 **Refactor** 新增参数。必填参数会同步更新原型、定义和其他绑定调用。可移植的常量会复用为补充值；动态实参的其他调用可使用类型明确的零值。可选参数会在可见声明上添加默认值，已有调用可继续省略。
+
+[VS Code 与 Unity 验证](tests/unity-hlsl-add-parameter/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.51.0 移除未使用的 HLSL 参数
 
 在输入参数或对应实参处使用 VS Code 的 **Refactor → Remove unused parameter**，可同步移除原型、定义和已绑定调用中的对应位置。原型提供默认值且调用已经省略该实参时，调用保持原样。扩展会复查重载绑定，并保留有副作用的求值和外部链接签名。

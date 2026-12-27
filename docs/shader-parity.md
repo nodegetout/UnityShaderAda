@@ -449,3 +449,14 @@
 覆盖可证明未引用且对应实参无副作用的输入参数。新增参数、改变参数或返回类型、需要保留副作用的移除，以及 Windows 原生 RenderDoc 帧分析与源码调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-remove-parameter/README.md) · [Rider 修改签名](https://www.jetbrains.com/help/rider/Refactorings__Change_Signature.html)
+
+## 0.52.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 从 HLSL 调用新增参数 | 隔离 VS Code 从额外实参推导数值参数类型，实参原文保留。必填参数的单次编辑更新原型、定义和其他调用；可选参数在原型写入默认值，已有省略调用逐字节保持原样。测试覆盖同文件位置转换、类型零值、已有重载与宏冲突。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上运行原始和 VS Code 保存的两种新增参数夹具。邻近重载保持原样，Shader 中心像素均为 `[0, 255, 0, 255]`，Compute 读回均为 `1.0`。 |
+
+覆盖从一个额外实参出发、能验证绑定且可推导数值类型的签名变更。自定义其他调用的参数值、改变参数或返回类型，以及 Windows 原生 RenderDoc 帧分析和源码调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-add-parameter/README.md) · [Rider 修改签名](https://www.jetbrains.com/help/rider/Refactorings__Change_Signature.html)
