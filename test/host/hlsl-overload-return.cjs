@@ -112,6 +112,12 @@ exports.run = async () => {
     for (const doc of clean) await vscode.window.showTextDocument(doc);
     for (const [doc, expected] of bad) {
         await vscode.window.showTextDocument(doc);
+        if (expected[2] === 'Pair(1.0f, 2.0f)') {
+            const position = tokenRange(doc, expected[2], 'Pair').start;
+            assert.equal(await vscode.commands.executeCommand('unityShaderAda.selectVariantTarget', {graphicsApi: 'metal'}, {
+                uri: doc.uri.toString(), version: doc.version, position
+            }), true);
+        }
         await expectDiagnostics(doc, [expected]);
     }
     for (const doc of clean) await expectDiagnostics(doc, []);
