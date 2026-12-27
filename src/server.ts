@@ -21,7 +21,8 @@ import { hlslImplicitAccess } from './hlslMethodFields';
 import { bindHlslMember, HlslMemberSource, type HlslCallTypeResolver, type HlslMemberTypeResolver } from './hlslMemberBindings';
 import { hlslNumericShape, hlslSwizzleCompletions } from './hlslNumericTypes';
 import { activeHlslIndexSite, hlslEditorExpressionReader, hlslExpressionMemberAccess } from './hlslEditorExpressions';
-import { hlslResourceMethod, hlslResourceMethods, hlslResourceParameterLabel, hlslResourceType } from './hlslResources';
+import { hlslResourceMethod, hlslResourceMethods, hlslResourceParameterLabel, hlslResourceType, hlslStructuredBuffer,
+    hlslTextureMethodNames, hlslTextureTypes } from './hlslResources';
 import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import {hlslDocumentationAt} from './hlslDocumentation';
@@ -1959,7 +1960,8 @@ connection.onCompletion(async (request, token) => {
     const member = active && hlslMemberAccess(active, offset);
     const expressionMember = active && hlslExpressionMemberAccess(active, offset);
     if (member || expressionMember) {
-        const context = expressionMember && (!member || /^$|^[SL]/.test(expressionMember.prefix) || /\[|^\(/.test(
+        const texturePrefix = expressionMember && hlslTextureMethodNames.some(name => name.startsWith(expressionMember.prefix));
+        const context = expressionMember && (!member || texturePrefix || /\[|^\(/.test(
             active!.text.slice(expressionMember.receiverStart - active!.offset, expressionMember.receiverEnd - active!.offset)));
         const expression = context && expressionMember && await hlslExpressionMemberBinding(doc, embedded, evaluated, expressionMember, token);
         const binding = expression || (member && await hlslMemberBinding(doc, embedded, evaluated, member, token, true));
@@ -2092,6 +2094,9 @@ connection.onCompletion(async (request, token) => {
             documentation: item.summary,
             insertTextFormat: item.snippet ? InsertTextFormat.Snippet : InsertTextFormat.PlainText,
             textEdit: TextEdit.replace(sourceRange(doc, {start: active.offset + item.start, end: active.offset + item.end}), item.insertText)
+        })),
+        ...(active ? hlslTextureTypes : []).filter(label => !known.has(label)).map(label => ({
+            label, kind: CompletionItemKind.Class, detail: 'HLSL texture resource'
         })),
         ...words.filter(label => !known.has(label)).map(label => ({label, kind: CompletionItemKind.Keyword}))
     ];
@@ -2227,7 +2232,7 @@ async function resourceSignatureHelp(doc: TextDocument, segments: Segment[], eva
     const scope = segments[0];
     const index = activeHlslIndexSite(scope, offset);
     const name = call && scope.offset + call.start;
-    const methodAccess = call?.qualified && (call.name === 'Sample' || call.name === 'Load') && name !== undefined
+    const methodAccess = call?.qualified && hlslTextureMethodNames.includes(call.name) && name !== undefined
         ? hlslExpressionMemberAccess(scope, name + call.name.length) : undefined;
     const indexAccess = index && (name === undefined || index.opening > name) ? index : undefined;
     if (!indexAccess && !methodAccess) return;
@@ -2235,8 +2240,8 @@ async function resourceSignatureHelp(doc: TextDocument, segments: Segment[], eva
     if (!reader) return;
     if (indexAccess) {
         const indexed = reader.read(indexAccess.receiverStart, indexAccess.receiverEnd);
-        const buffer = indexed?.type && !indexed.invalid && hlslResourceType(indexed.type.type);
-        if (buffer && buffer.kind !== 'Texture2D') {
+        const buffer = indexed?.type && !indexed.invalid && hlslStructuredBuffer(indexed.type.type);
+        if (buffer) {
             const documentation = buffer.kind === 'StructuredBuffer' ? 'Read an element using a scalar index.' :
                 'Read or write an element using a scalar index.';
             const signature = makeHlslSignature(buffer.element, 'operator[]', ['uint index']);
@@ -2251,7 +2256,8 @@ async function resourceSignatureHelp(doc: TextDocument, segments: Segment[], eva
     const labels = method.parameters.map(hlslResourceParameterLabel);
     const signatures = labels.slice(method.required - 1).map((_, index) => {
         const signature = makeHlslSignature(method.elementLabel, call.name, labels.slice(0, method.required + index));
-        return {label: signature.label, parameters: signature.parameters.map(label => ({label}))};
+        return {label: signature.label, parameters: signature.parameters.map((label, parameter) =>
+            ({label, documentation: method.parameters[parameter].documentation}))};
     });
     const activeSignature = Math.min(signatures.length - 1, Math.max(0, call.argument + 1 - method.required));
     return {signatures, activeSignature, activeParameter: Math.min(call.argument, labels.length - 1)};

@@ -22,3 +22,10 @@ Regular Texture2D explicit LOD and gradients select mip 1 and read red 43. The t
 Wider coordinates, gradients and LODs tested here truncate with a warning. Tested scalar coordinates and gradients broadcast. A float2 array coordinate, explicit float1 gradient, and an int3 array Load location are rejected. Writable status forms compile, but the tested status cases all read red zero. A literal status is rejected. `Texture2DArray<float2>` returns a value with a readable y lane and rejects z. A bare `Texture2DArray` Load has an alpha lane.
 
 All three listed Unity versions agreed on the values and compiler diagnostics. The reusable `fixtures.cjs` exports the Shader cases, generator and `TextureSamplingTypes.hlsl` contents.
+
+The isolated VS Code checks use these same fixtures. Set `ADA_EXTENSION_ROOT` to an installed VSIX directory to test a packaged build.
+
+```sh
+npm run compile
+ADA_UNITY_EDITOR_INCLUDES="/path/to/CGIncludes" node tests/hlsl-texture-sampling-host/run.cjs
+```

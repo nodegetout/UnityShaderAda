@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.97.0 HLSL mip 采样和纹理数组
+
+`Texture2D` 新增 `SampleLevel` 和 `SampleGrad`。编辑器补全 `Texture2DArray` 类型及其 `Sample`、`SampleLevel`、`SampleGrad`、`Load` 方法，按元素类型补全返回值分量。签名提示标明当前参数及数组层、mip 和梯度的坐标形状。诊断定位到可确定的错误实参、无效调用或返回分量。
+
+[Unity 实测与 VS Code 复现](tests/unity-hlsl-texture-sampling/README.md)
+
 ### 0.96.0 HLSL 纹理和结构化缓冲区
 
 `Texture2D` 补全 `Sample` 和 `Load`，提供坐标、偏移、clamp 和 status 的签名提示，并按纹理元素类型补全调用结果的分量。`StructuredBuffer<T>` 和 `RWStructuredBuffer<T>` 在输入 `[` 时提示索引签名，并按 `T` 补全元素的成员。错误范围覆盖不匹配的纹理实参、非法的缓冲区索引及可确定的未知字段。

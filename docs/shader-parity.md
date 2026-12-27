@@ -886,3 +886,11 @@ Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 对 35 个 Shader 和 6
 隔离 VS Code 核对 `Sample`、`Load` 及两类缓冲区的索引签名、活动参数、返回值和元素补全。诊断精确覆盖坏实参、错误参数数量的调用、非法索引和未知字段。资源覆盖目前集中在上述类型和操作。
 
 [Unity 实测与 VS Code 复现](../tests/unity-hlsl-resource/README.md) · [Omni Pro 验收清单](omni-pro-acceptance-scope.md)
+
+## 0.97.0 验收进展
+
+Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 对 44 个 Shader 探针给出一致的编译结果和 GPU 读回。2D 纹理的 `SampleLevel` 和 `SampleGrad` 选中预期 mip。纹理数组的 `Sample` 可区分数组层，`SampleLevel`、`SampleGrad` 和 `Load` 可区分数组层及 mip。数组采样使用三分量坐标，两个梯度各用两个分量。`Load` 使用四分量纹素坐标。实测还覆盖偏移、clamp、status、标量广播、向量截断以及显式单分量向量被拒绝的情况。
+
+隔离 VS Code 核对声明和方法补全、前缀替换、活动参数、未完成调用及类型化的返回分量。错误范围与同源 Unity 探针对照，覆盖参数数量、较窄坐标或梯度、字面量 status 及无效返回分量。
+
+[Unity 实测与 VS Code 复现](../tests/unity-hlsl-texture-sampling/README.md) · [Omni Pro 验收清单](omni-pro-acceptance-scope.md)

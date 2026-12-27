@@ -1,7 +1,7 @@
 import type {HlslExpression} from './hlslExpression';
 import type {HlslMemberType} from './hlslMemberBindings';
 import {hlslNumericShape, hlslSwizzle, type HlslNumericShape} from './hlslNumericTypes';
-import {hlslResourceArgumentMismatch, hlslResourceMethod, hlslResourceType} from './hlslResources';
+import {hlslResourceArgumentMismatch, hlslResourceMethod, hlslResourceType, hlslStructuredBuffer} from './hlslResources';
 
 export interface HlslExpressionIssue {
     start: number;
@@ -107,7 +107,7 @@ export function hlslExpressionValue(environment: Environment) {
             if (!method) return;
             if (args.length < method.required || args.length > method.parameters.length) {
                 report(node, 'hlsl-resource-arguments',
-                    `Texture2D.${callee.text} requires ${method.required}–${method.parameters.length} arguments.`);
+                    `${method.kind}.${callee.text} requires ${method.required}–${method.parameters.length} arguments.`);
                 return;
             }
             for (const [index, arg] of args.entries()) {
@@ -138,9 +138,9 @@ export function hlslExpressionValue(environment: Environment) {
             const selector = node.children[1];
             const extent = arraySuffix.exec(left.type);
             const indexShape = hlslNumericShape(right.type);
-            const resource = !extent && hlslResourceType(left.type);
-            if (resource && resource.kind !== 'Texture2D') {
-                if (indexShape?.kind === 'scalar') return {...left.resourceElement ?? {type: resource.element}, bufferElement: true};
+            const buffer = !extent && hlslStructuredBuffer(left.type);
+            if (buffer) {
+                if (indexShape?.kind === 'scalar') return {...left.resourceElement ?? {type: buffer.element}, bufferElement: true};
                 if (indexShape || right.declaration || arraySuffix.test(right.type) || hlslResourceType(right.type))
                     report(selector, 'hlsl-invalid-index', 'A structured buffer index must be a scalar expression.');
                 return;
