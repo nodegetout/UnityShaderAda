@@ -19,6 +19,7 @@ function vector(length: number): HlslNumericShape {
 }
 
 function typedValue(type: string, macros: ReadonlySet<string>, rank?: number): NumericValue | undefined {
+    if (rank !== undefined && rank < 0) return;
     const firstBracket = type.indexOf('[');
     const base = firstBracket < 0 ? type : type.slice(0, firstBracket);
     if (hlslTokens(base).some(token => macros.has(token[0]))) return;

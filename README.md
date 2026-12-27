@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.91.0 HLSL 别名成员补全和错误定位
+
+通过 include 声明的结构体别名可以补全多层字段和已知函数返回值的成员。向量别名按底层向量的宽度建议可用分量。编辑器将不存在的字段、无效分量及重复写入定位到各自的成员标记，将无效的向量扩宽定位到赋值右侧。无法确定结构体成员时会保留判断。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-alias-members/README.md)
+
 ### 0.90.0 HLSL 类型别名与输出参数回写
 
 签名提示、F12、引用和重命名按声明顺序解析命名空间与局部 `typedef` 链，覆盖显式尺寸的向量、矩阵和固定长度数组。签名保留声明里的类型拼写。同形状的 `int`、`uint` 和 `float` 回写参与 `out`／`inout` 排序。别名与底层类型形成歧义时，保留候选并阻止不安全的重命名。

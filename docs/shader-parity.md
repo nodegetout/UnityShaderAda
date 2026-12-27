@@ -842,3 +842,11 @@ Unity 2022.3.62f3、6.7.1f1、7.0.0b2 的 Metal Editor 对 36 个探针得出一
 隔离 VS Code 验证签名、F12、引用和重命名共用绑定。实际导出仅修改向量重载声明和两个调用。三版 Unity 重编译导出文件后，Shader 与 Compute 均读回 `17,29,17,32`。对可能存在结构转换的不同结构体保留候选。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-alias-writeback/README.md) · [Omni Pro 验收范围](omni-pro-acceptance-scope.md)
+
+## 0.91.0 验收进展
+
+隔离 VS Code 对跨 include 的结构体别名链和函数返回值成员验证补全，并检查补全替换整个字段名。向量别名按底层尺寸补全分量。缺失成员、越界分量、混用分量名称、重复分量写入及向量扩宽均定位到对应字段、分量或赋值右侧。宿主另验证了带非 BMP 字符的 UTF-16 文档位置。
+
+Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 使用同源的 13 个探针。6 个合法用例通过 GPU 读回，7 个诊断用例的错误信息与文件行号一致。Unity 的 `ShaderMessage` 在这三版未返回列号，精确范围由 VS Code 宿主用源码标记验证。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-alias-members/README.md)

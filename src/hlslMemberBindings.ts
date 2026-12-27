@@ -126,11 +126,13 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
     access: HlslMemberAccess, macros: ReadonlySet<string>, includeNumericReceiver = false, resolveType?: HlslMemberTypeResolver) {
     if (macros.has(access.receiver)) return;
     const ranges = new Map<HlslMemberSource, readonly Span[]>();
-    const isUncertain = (source: HlslMemberSource, position: number) => {
+    const conditionalRanges = (source: HlslMemberSource) => {
         const intervals = ranges.get(source) ?? source.uncertain ?? staticConditionalRanges(source);
         ranges.set(source, intervals);
-        return intervals.some(range => range.start <= position && position < range.end);
+        return intervals;
     };
+    const isUncertain = (source: HlslMemberSource, position: number) =>
+        conditionalRanges(source).some(range => range.start <= position && position < range.end);
     const visible = (scope: readonly Segment[], name: string, offset: number) =>
         visibleSourceSymbols(scope, offset).find(symbol => symbol.name === name);
     const active = sources.find(source => source.uri === uri && source.offset === program[0]?.offset);
@@ -209,7 +211,8 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
         const fields = declaration.fields.filter(field => counts.get(field.name) === 1 &&
             !macros.has(field.name) && !isUncertain(source, field.start));
         const complete = Boolean(nominal && fields.length === declaration.fields.length &&
-            !declaration.unparsedMembers && !declaration.hasMethods && !isUncertain(source, declaration.start));
+            !declaration.unparsedMembers && !declaration.hasMethods &&
+            !conditionalRanges(source).some(range => range.start < declaration.end && declaration.start < range.end));
         return {type: declaration.type, uri: source.uri, fields, source, complete};
     }
     let binding = membersOf(receiverType);
