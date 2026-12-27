@@ -680,3 +680,14 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 变体目录只登记可确定的 pragma 来源。前置 include 无法解析或宏路径依赖未知条件时，目录会保留不完整状态。从宏引入的头文件反向发现所属 Pass 继续验收。
 
 [VS Code 与 Unity 复现](../tests/unity-macro-pragma-include/README.md) · [Unity Include 指令](https://docs.unity3d.com/6000.0/Documentation/Manual/shader-include-directives.html)
+
+## 0.75.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 宏 include 的 ShaderLab Pass 反查 | 隔离 VS Code 按 Unity 2022.3、6.7 和 7 Beta 工程版本验证两个通过宏引用共享 HLSL 的 Pass、一个字面路径 Pass，以及无关 Pass 的排除。关闭关键字时可发现仅在开启时使用头文件的 Pass。选中 Pass 并设置关键字后，F12 指向该上下文中的活动定义。单元测试覆盖传递引用、同组互斥和两组关键字同时开启。 |
+| Unity 实机 | 三个 Editor 的 Built-in Metal 均验证对象宏 Pass 读回 `17`，字符串化宏 Pass 的回退分支读回 `5`，启用关键字后同一共享头文件读回 `29`。独立 Pass 始终读回 `11`。 |
+
+反查沿用当前 Pass 的编译目标，每个 Pass 最多尝试 64 组选择。Compute Kernel 的共享头文件反查待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-computed-pass-owner/README.md)

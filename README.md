@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.75.0 从宏引入的 HLSL 反查所属 Pass
+
+打开共享头文件后，使用现有 Pass 上下文选择器可以发现通过对象式宏或字符串化 include 引用它的 ShaderLab Pass。发现过程会尝试当前和默认关键字，再检查命名关键字组合。选择 Pass 后，跳转和灰显继续使用该 Pass 当前配置的变体。
+
+[VS Code 与 Unity 复现](tests/unity-computed-pass-owner/README.md)
+
 ### 0.74.0 宏生成的 pragma include
 
 `#include_with_pragmas` 可使用能确定路径的对象式宏或字符串化宏。选中 Pass 后，可切换头文件声明的关键字，预览其 `target` 和渲染器限制，并跳转到解析出的头文件。普通 include 也支持宏生成的尖括号路径。基于实测，Unity 2022.3 会从普通项目头文件读取编译 pragma，Unity 6.7 和 7 Beta 的同组测试只导入 HLSL。
