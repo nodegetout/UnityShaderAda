@@ -58,6 +58,9 @@ if (computeSave) {
     write('Assets/SaveKernel.compute', '#pragma kernel Run\n' + buffer + kernel('Run', '7u'));
     write('Assets/SaveMultiple.compute', '#pragma kernel First\n#pragma kernel Second\n' + buffer +
         kernel('First', '11u') + kernel('Second', '13u'));
+    write('Assets/SaveInclude.compute', '#pragma kernel Run\n// INCLUDE_HOOK\n' + buffer + kernel('Run', '21u'));
+    write('Assets/SaveComputeError.hlsl', '// line before the compiler error\n' +
+        'uint ComputeSaveValue() { return UNDEFINED_COMPUTE_HEADER; }\n');
 }
 write('Outside.shader', template('Outside', 'float4(1,1,1,1)'));
 symlinkSync(path.join(project, 'Outside.shader'), path.join(project, 'Assets', 'Symlink.shader'));

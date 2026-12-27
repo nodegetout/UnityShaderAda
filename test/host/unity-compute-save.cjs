@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const {realpathSync, watch} = require('node:fs');
+const {readFileSync, realpathSync, watch} = require('node:fs');
 const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
 const vscode = require('vscode');
@@ -53,9 +53,35 @@ exports.run = async () => {
     assert.equal(configuration.get(setting), false);
     const queue = path.join(root.fsPath, 'Temp', 'UnityShaderAda', 'v1', 'requests');
     const changes = new Set();
+    const payloads = new Map();
     const observer = watch(queue, (_event, name) => {
-        if (name && /^[a-f0-9]{32}\.json(?:\.tmp)?$/.test(name)) changes.add(name.split('.')[0]);
+        if (!name || !/^[a-f0-9]{32}\.json(?:\.tmp)?$/.test(name)) return;
+        const id = name.split('.')[0];
+        changes.add(id);
+        try {
+            payloads.set(id, JSON.parse(readFileSync(path.join(queue, name), 'utf8')));
+        } catch (error) {
+            if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+        }
     });
+    const responseFolder = path.join(path.dirname(queue), 'responses');
+    const responses = new Map();
+    const observeResponses = watch(responseFolder, (_event, name) => {
+        if (!name || !/^[a-f0-9]{32}\.json$/.test(name)) return;
+        try {
+            responses.set(name.split('.')[0], JSON.parse(readFileSync(path.join(responseFolder, name), 'utf8')));
+        } catch (error) {
+            if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+        }
+    });
+    async function expectRequest(before, assetPath, kernel) {
+        const [id, request] = await until(() => [...payloads].find(([id, value]) => !before.has(id) &&
+            value.operation === 'compileCompute' && value.assetPath === assetPath),
+        'No Compute compile request reached Unity for ' + assetPath);
+        assert.equal(request.kernel, kernel);
+        assert.match(request.sourceSha256, /^[0-9a-f]{64}$/);
+        return id;
+    }
     async function quiet(doc, previousCount) {
         await delay(1400);
         assert.equal(changes.size, previousCount, 'An unrequested Compute compile crossed the Unity bridge');
@@ -96,12 +122,34 @@ exports.run = async () => {
         await save(multiple.document);
         await quiet(multiple.document, beforeUnselected);
         assert.equal(await vscode.commands.executeCommand('unityShaderAda.selectComputeKernel', {name: 'First'}), true);
+        const beforeFirst = new Set(changes);
         await replace(multiple, 'UNDEFINED_COMPUTE_UNSELECTED', 'UNDEFINED_COMPUTE_SELECTED');
         await save(multiple.document);
         await verifyError(multiple.document, 'UNDEFINED_COMPUTE_SELECTED');
+        await expectRequest(beforeFirst, 'Assets/SaveMultiple.compute', 'First');
+
+        assert.equal(await vscode.commands.executeCommand('unityShaderAda.selectComputeKernel', {name: 'Second'}), true);
+        const beforeSecond = new Set(changes);
+        await replace(multiple, '13u', '14u');
+        await save(multiple.document);
+        const secondId = await expectRequest(beforeSecond, 'Assets/SaveMultiple.compute', 'Second');
+        const success = await until(() => responses.get(secondId), 'Unity did not finish compiling the good sibling Kernel');
+        assert.equal(success.ok, true, JSON.stringify(success));
+        await delay(300);
+        assert.deepEqual(problems(multiple.document), [], 'The selected good Kernel retained a sibling Kernel error');
+
+        const include = await open('SaveInclude.compute');
+        await replace(include, '// INCLUDE_HOOK', '#include "SaveComputeError.hlsl"');
+        await replace(include, '21u', 'ComputeSaveValue()');
+        await save(include.document);
+        const header = await vscode.workspace.openTextDocument(vscode.Uri.file(realpathSync(
+            vscode.Uri.joinPath(root, 'Assets', 'SaveComputeError.hlsl').fsPath)));
+        await verifyError(header, 'UNDEFINED_COMPUTE_HEADER');
+        assert.deepEqual(problems(include.document), [], 'The include error was published against the Compute root file');
         console.log('ADA_CHECK Saved Compute compilation reports Unity errors at the physical source line and requires a unique or selected Kernel.');
     } finally {
         observer.close();
+        observeResponses.close();
         await configuration.update(setting, previous, target);
     }
 };
