@@ -539,3 +539,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 原生覆盖限定在 Metal 的顶点和片元阶段。Metal 曲面细分、其他图形后端、Unity 2019 的原生编译和 Windows 原生 RenderDoc 调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-variant-stage-keywords/README.md) · [Unity 阶段限定关键字](https://docs.unity3d.com/cn/2022.3/Manual/SL-MultipleProgramVariants.html)
+
+## 0.60.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 工程级关键字重置 | 隔离 VS Code 从共享 include 重置所属工程的五个配置，包括已经关闭的 Shader Pass、两个 Compute Kernel、显式关闭和受抑制项。重复调用返回零。测试验证 Pass、Kernel、静态模式和图形目标保持，父目录下另一 Unity 工程的同名配置独立。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上验证两组 Shader Pass 像素，以及按默认和启用关键字 Dispatch 的 Compute 读回值 `17/117` 和 `29/129`。宿主导出的 Shader、include 和 Compute 文件字节与原始夹具一致。 |
+
+[VS Code 与 Unity 复现](../tests/unity-variant-project-reset/README.md) · [Rider 变体重置](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)

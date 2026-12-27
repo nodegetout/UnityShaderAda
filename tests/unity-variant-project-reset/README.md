@@ -5,6 +5,10 @@ Resetting project preview contexts in VS Code leaves the Shader and Compute sour
 Run the checked-in fixtures or the flat export of the same three files from the VS Code host.
 
 ```sh
+npm run compile
+mkdir -p /tmp/ada-project-reset-output
+ADA_PROJECT_RESET_OUTPUT=/tmp/ada-project-reset-output node tests/variant-project-reset-host/run.cjs
+ADA_PROJECT_RESET_FIXTURE=/tmp/ada-project-reset-output node tests/unity-variant-project-reset/run.cjs /path/to/Unity 6000.7.1f1
 node tests/unity-variant-project-reset/run.cjs /path/to/Unity 6000.7.1f1
 ADA_PROJECT_RESET_FIXTURE=/path/to/export node tests/unity-variant-project-reset/run.cjs /path/to/Unity 6000.7.1f1
 node tests/unity-variant-project-reset/run.cjs /path/to/Unity2022 2022.3.62f3 -noUpm

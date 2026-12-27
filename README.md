@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.60.0 重置 Unity 工程的变体关键字
+
+通过变体选择器或命令面板中的 **Reset Project Variant Keywords**，将当前 Unity 工程的 Shader Pass 和 Compute Kernel 恢复为声明的默认关键字。共享 include 按所选 Pass 找到所属工程。已选择的 Pass、Kernel、图形目标和静态模式会保留。命令在 VS Code 中更新预览状态。
+
+[VS Code 与 Unity 验证](tests/unity-variant-project-reset/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.59.0 按图形 API 和编译阶段预览限定关键字
 
 变体预览会按当前 API 和阶段处理 `multi_compile_local_vertex`、`shader_feature_fragment` 等声明。Metal 预览会区分顶点与片元关键字，OpenGL、GLES 和 Vulkan 按 Unity 的规则忽略阶段后缀。无法确定关键字可见性时，两侧条件分支保持可见。
