@@ -31,8 +31,9 @@ public static class KeywordConflictSmoke
                 Check(shader, name, "none", first, second, new Color32(0, 0, 255, 255));
                 Check(shader, name, "first", first, second, new Color32(255, 0, 0, 255), first);
                 Check(shader, name, "second", first, second, new Color32(0, 255, 0, 255), second);
-                Check(shader, name, "first-second", first, second, null, first, second);
-                Check(shader, name, "second-first", first, second, null, second, first);
+                var expectedConflict = name == "FirstOrder" ? new Color32(255, 0, 0, 255) : new Color32(0, 255, 0, 255);
+                Check(shader, name, "first-second", first, second, expectedConflict, first, second);
+                Check(shader, name, "second-first", first, second, expectedConflict, second, first);
             }
 
             Debug.Log("UNITY_KEYWORD_CONFLICT_PASS " + Application.unityVersion);
@@ -46,7 +47,7 @@ public static class KeywordConflictSmoke
     }
 
     private static void Check(Shader shader, string passName, string order, LocalKeyword first, LocalKeyword second,
-        Color32? expected, params LocalKeyword[] enabled)
+        Color32 expected, params LocalKeyword[] enabled)
     {
         var material = new Material(shader);
         var target = RenderTexture.GetTemporary(4, 4, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
@@ -67,44 +68,29 @@ public static class KeywordConflictSmoke
             bool secondEnabled = material.IsKeywordEnabled(second);
             string flags = " FIRST=" + (firstEnabled ? "1" : "0") + " SECOND=" + (secondEnabled ? "1" : "0");
             string marker = "UNITY_KEYWORD_CONFLICT_CASE " + passName + " " + order + flags;
-            if (expected.HasValue && (firstEnabled != (order == "first") || secondEnabled != (order == "second")))
+            bool expectedFirst = Array.IndexOf(enabled, first) >= 0;
+            bool expectedSecond = Array.IndexOf(enabled, second) >= 0;
+            if (firstEnabled != expectedFirst || secondEnabled != expectedSecond)
                 throw new InvalidOperationException("Unexpected Material keyword state: " + marker);
 
-            bool compiled = false;
-            bool compilerError = false;
-            string compileFailure = "";
-            try
-            {
-                ShaderUtil.CompilePass(material, pass, true);
-                compiled = ShaderUtil.IsPassCompiled(material, pass);
-                compilerError = ShaderUtil.ShaderHasError(shader);
-            }
-            catch (Exception error) when (!expected.HasValue)
-            {
-                compileFailure = " compileFailure=" + OneLine(error);
-            }
-            string compileState = " compiled=" + compiled + " shaderError=" + compilerError + compileFailure;
+            ShaderUtil.CompilePass(material, pass, true);
+            bool compiled = ShaderUtil.IsPassCompiled(material, pass);
+            bool compilerError = ShaderUtil.ShaderHasError(shader);
+            RenderTexture.active = target;
+            GL.Clear(true, true, Color.clear);
+            Graphics.Blit(Texture2D.blackTexture, target, material, pass);
+            RenderTexture.active = target;
+            pixel.ReadPixels(new Rect(2, 2, 1, 1), 0, 0);
+            Color32 actual = pixel.GetPixel(0, 0);
+            string rgba = actual.r + "," + actual.g + "," + actual.b + "," + actual.a;
+            bool firstAfter = material.IsKeywordEnabled(first);
+            bool secondAfter = material.IsKeywordEnabled(second);
+            Debug.Log(marker + " compiled=" + compiled + " shaderError=" + compilerError + " RGBA=" + rgba +
+                " FIRST_AFTER=" + (firstAfter ? "1" : "0") + " SECOND_AFTER=" + (secondAfter ? "1" : "0"));
 
-            try
-            {
-                RenderTexture.active = target;
-                GL.Clear(true, true, Color.clear);
-                Graphics.Blit(Texture2D.blackTexture, target, material, pass);
-                RenderTexture.active = target;
-                pixel.ReadPixels(new Rect(2, 2, 1, 1), 0, 0);
-                Color32 actual = pixel.GetPixel(0, 0);
-                string rgba = actual.r + "," + actual.g + "," + actual.b + "," + actual.a;
-                Debug.Log(marker + compileState + " RGBA=" + rgba +
-                    " FIRST_AFTER=" + (material.IsKeywordEnabled(first) ? "1" : "0") +
-                    " SECOND_AFTER=" + (material.IsKeywordEnabled(second) ? "1" : "0"));
-
-                if (expected.HasValue && (!compiled || compilerError || !actual.Equals(expected.Value)))
-                    throw new InvalidOperationException("Unexpected baseline compile or pixel for " + marker);
-            }
-            catch (Exception error) when (!expected.HasValue)
-            {
-                Debug.Log(marker + compileState + " renderFailure=" + OneLine(error));
-            }
+            if (!compiled || compilerError || !actual.Equals(expected) ||
+                firstAfter != expectedFirst || secondAfter != expectedSecond)
+                throw new InvalidOperationException("Unexpected compile, pixel or keyword state for " + marker);
         }
         finally
         {
@@ -113,9 +99,5 @@ public static class KeywordConflictSmoke
             UnityEngine.Object.DestroyImmediate(pixel);
             UnityEngine.Object.DestroyImmediate(material);
         }
-    }
-    private static string OneLine(Exception error)
-    {
-        return error.GetType().Name + ": " + error.Message.Replace('\r', ' ').Replace('\n', ' ');
     }
 }

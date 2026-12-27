@@ -1,5 +1,5 @@
 const {spawnSync} = require('node:child_process');
-const {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} = require('node:fs');
+const {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 
@@ -8,6 +8,18 @@ if (!executable || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version ?? '') ||
     (noUpm !== undefined && noUpm !== '-noUpm') || extra.length) {
     throw new Error('Usage: node tests/unity-variant-keyword-conflicts/run.cjs /path/to/Unity VERSION [-noUpm]');
 }
+
+const originalPath = join(__dirname, 'KeywordConflicts.shader');
+const selected = process.env.ADA_KEYWORD_CONFLICT_FIXTURE;
+const selectedPath = selected && resolve(selected);
+const fixturePath = selectedPath && statSync(selectedPath).isDirectory()
+    ? join(selectedPath, 'KeywordConflicts.shader')
+    : selectedPath || originalPath;
+const original = readFileSync(originalPath);
+const shader = readFileSync(fixturePath);
+if (!shader.equals(original))
+    throw new Error('The exported KeywordConflicts.shader must match the checked-in fixture byte-for-byte.');
+console.log((selected ? 'VS Code keyword conflict fixture: ' : 'Checked-in fixture: ') + fixturePath);
 
 const temp = mkdtempSync(join(tmpdir(), 'ada-unity-variant-keyword-conflicts-'));
 const project = join(temp, 'project');
@@ -20,7 +32,7 @@ try {
     mkdirSync(join(assets, 'Editor'), {recursive: true});
     writeFileSync(join(project, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
     writeFileSync(join(project, 'Packages', 'manifest.json'), '{"dependencies":{}}\n');
-    copyFileSync(join(__dirname, 'KeywordConflicts.shader'), join(assets, 'KeywordConflicts.shader'));
+    writeFileSync(join(assets, 'KeywordConflicts.shader'), shader);
     copyFileSync(join(__dirname, 'KeywordConflictSmoke.cs'), join(assets, 'Editor', 'KeywordConflictSmoke.cs'));
 
     const args = [
