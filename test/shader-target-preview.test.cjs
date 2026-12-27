@@ -95,7 +95,15 @@ test('matches measured graphics defaults, model encodings, feature floors, and C
     const noKeywords = selected();
     assert.equal(shaderTargetMacro([], noKeywords), '25');
     assert.equal(shaderTargetMacro([pragma('#pragma target 2.0')], noKeywords), '20');
+    assert.equal(shaderTargetMacro([pragma('#pragma target 4.0')], noKeywords), '35');
     assert.equal(shaderTargetMacro([pragma('#pragma target 4.6')], noKeywords), '45');
+    assert.equal(shaderTargetMacro([pragma('#pragma target 5.0')], noKeywords), '45');
+    const target45WithOptional50 = [
+        pragma('#pragma target 4.5'), pragma('#pragma target 5.0 QUALITY_HIGH')
+    ];
+    assert.equal(shaderTargetMacro(target45WithOptional50, noKeywords), '45');
+    assert.equal(shaderTargetMacro(target45WithOptional50, selected('QUALITY_HIGH')), '45');
+    assert.equal(shaderTargetMacro(target45WithOptional50, new Map([['QUALITY_HIGH', unknownMacro]])), '45');
     for (const declarations of [[baseline, pragma('#pragma target 4.5')], [pragma('#pragma target 4.5'), baseline]])
         assert.equal(shaderTargetMacro(declarations, noKeywords), '45');
     for (const feature of ['compute', 'msaatex']) {
