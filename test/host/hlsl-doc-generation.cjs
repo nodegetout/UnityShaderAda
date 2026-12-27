@@ -67,6 +67,15 @@ async function generate(editor, declaration, character, ready) {
     return inserted;
 }
 
+async function hoverIncludes(doc, name, foundAt, summary) {
+    const offset = doc.getText().indexOf(foundAt);
+    assert.ok(offset >= 0, name);
+    return until('Missing documented hover for ' + name, async () => {
+        const hovers = await vscode.commands.executeCommand('vscode.executeHoverProvider', doc.uri, doc.positionAt(offset + 1));
+        return hovers?.flatMap(hover => hover.contents.map(item => typeof item === 'string' ? item : item.value)).join('\n');
+    }, result => result?.replace(/\\([.()[\]{}*+_!\-])/g, '$1').includes(summary));
+}
+
 exports.run = async () => {
     const root = vscode.workspace.workspaceFolders[0].uri;
     const open = name => vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, 'Assets', name));
@@ -119,13 +128,22 @@ exports.run = async () => {
         assert.ok(signature.documentation.includes('Returns: ' + returns));
         assert.equal(signature.parameters[0].documentation, parameter);
 
-        const hoverPosition = shader.positionAt(offset + 1);
-        const hoverText = await until('Missing documented hover for ' + name, async () => {
-            const hovers = await vscode.commands.executeCommand('vscode.executeHoverProvider', shader.uri, hoverPosition);
-            return hovers?.flatMap(hover => hover.contents.map(item => typeof item === 'string' ? item : item.value)).join('\n');
-        }, result => result?.replace(/\\([.()[\]{}*+_!\-])/g, '$1').includes(summary));
+        const hoverText = await hoverIncludes(shader, name, name + '(0.5)', summary);
         assert.ok(hoverText.includes(signature.label));
     }
+    const auxiliary = await open('AuxiliaryDocs.shader');
+    const auxiliaryBytes = readFileSync(auxiliary.uri.fsPath);
+    const auxiliaryEditor = await vscode.window.showTextDocument(auxiliary);
+    const property = await generate(auxiliaryEditor, '        _GeneratedGain', '/', text => text.includes('</summary>'));
+    assert.equal(property, ['        /// <summary>', '        /// ', '        /// </summary>', ''].join('\n'));
+    const macro = await generate(auxiliaryEditor, '            #define GENERATED_SCALE', '*', text => text.includes('@param gain'));
+    assert.equal(macro, ['            /**', '             * @brief ', '             * @param value ',
+        '             * @param gain ', '             */', ''].join('\n'));
+    const macroHover = await hoverIncludes(auxiliary, 'DOCUMENTED_SCALE', 'DOCUMENTED_SCALE(0.5',
+        'Applies the gain to the selected channel.');
+    assert.ok(macroHover.includes('Channel intensity'));
+    await hoverIncludes(auxiliary, '_DocumentedGain', '_DocumentedGain (', 'Gain applied to the final color.');
+    assert.deepEqual(readFileSync(auxiliary.uri.fsPath), auxiliaryBytes);
     assert.deepEqual(readFileSync(header.uri.fsPath), headerBytes);
     assert.deepEqual(readFileSync(shader.uri.fsPath), shaderBytes);
     if (process.env.ADA_HLSL_DOC_OUTPUT) {
