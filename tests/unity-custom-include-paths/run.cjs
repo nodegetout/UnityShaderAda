@@ -38,6 +38,10 @@ try {
         mkdirSync(dirname(destination), {recursive: true});
         writeFileSync(destination, bytes);
     }
+    // Unity's import validation also resolves the short include. Stage a magenta decoy
+    // only in the disposable project, so the green Metal pixel still proves the direct path.
+    mkdirSync(join(assets, 'Shared'), {recursive: true});
+    copyFileSync(join(assets, 'FallbackSecondary', 'Shared', 'Feature.hlsl'), join(assets, 'Shared', 'Feature.hlsl'));
     copyFileSync(join(__dirname, 'CustomIncludeSmoke.cs'), join(assets, 'Editor', 'CustomIncludeSmoke.cs'));
 
     const args = [

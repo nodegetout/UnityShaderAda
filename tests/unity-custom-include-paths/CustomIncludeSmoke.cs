@@ -28,9 +28,11 @@ public static class CustomIncludeSmoke
         const string path = "Assets/CustomIncludePaths.shader";
         AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
         var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
-        if (shader == null || shader.name != "Hidden/UnityShaderAda/CustomIncludePaths" ||
+        if (shader == null)
+            throw new InvalidOperationException("Unity did not import the custom include paths Shader.");
+        if (shader.name != "Hidden/UnityShaderAda/CustomIncludePaths" ||
             !shader.isSupported || ShaderUtil.ShaderHasError(shader))
-            throw new InvalidOperationException("The custom include paths Shader failed to import.");
+            throw new InvalidOperationException("The custom include paths Shader is unavailable: " + DescribeShader(shader));
 
         var material = new Material(shader);
         var target = RenderTexture.GetTemporary(4, 4, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
@@ -43,7 +45,7 @@ public static class CustomIncludeSmoke
                 throw new InvalidOperationException("Expected CustomInclude to be the first pass.");
             ShaderUtil.CompilePass(material, pass, true);
             if (!ShaderUtil.IsPassCompiled(material, pass) || ShaderUtil.ShaderHasError(shader))
-                throw new InvalidOperationException("CustomInclude failed to compile.");
+                throw new InvalidOperationException("CustomInclude failed to compile: " + DescribeShader(shader));
 
             Graphics.Blit(Texture2D.blackTexture, target, material, pass);
             RenderTexture.active = target;
@@ -60,5 +62,15 @@ public static class CustomIncludeSmoke
             UnityEngine.Object.DestroyImmediate(pixel);
             UnityEngine.Object.DestroyImmediate(material);
         }
+    }
+    private static string DescribeShader(Shader shader)
+    {
+        var details = new System.Collections.Generic.List<string> {
+            "name=" + shader.name,
+            "supported=" + shader.isSupported
+        };
+        foreach (var message in ShaderUtil.GetShaderMessages(shader))
+            details.Add(message.severity + " " + message.platform + " " + message.file + ":" + message.line + ": " + message.message);
+        return string.Join("\n", details);
     }
 }

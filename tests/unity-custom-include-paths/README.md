@@ -2,7 +2,7 @@
 
 The Shader contains a Metal branch with the Unity project-relative include `Assets/FallbackPrimary/Shared/Feature.hlsl`. Its other branch uses `Shared/Feature.hlsl` for the VS Code custom include path test. The primary header returns green and the secondary header returns magenta.
 
-The native runner requires Built-in and Metal. It compiles `CustomInclude`, then verifies a green center pixel `[0, 255, 0, 255]` after blitting. This test exercises Unity's direct Assets include. The VS Code host tests fallback search configuration separately.
+The native runner requires Built-in and Metal. It compiles `CustomInclude`, then verifies a green center pixel `[0, 255, 0, 255]` after blitting. Unity also resolves the short include during import. The runner copies the magenta header to `Assets/Shared/Feature.hlsl` inside its disposable project so that validation can complete. The green pixel still identifies the direct Assets include at runtime. The VS Code host tests fallback search configuration separately, without the temporary decoy.
 
 ```sh
 node tests/unity-custom-include-paths/run.cjs /path/to/Unity 6000.7.1f1
