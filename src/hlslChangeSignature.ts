@@ -2,6 +2,7 @@ import {hlslIntrinsic} from './hlslBuiltinReference';
 import {indexHlslFunction, type FunctionOccurrence, type HlslFunctionIndexInputs,
     type HlslFunctionSelection} from './hlslFunctionIndex';
 import {hlslAddParameter, type HlslArgumentConfiguration} from './hlslAddParameter';
+import {hlslParameterTypeChanges} from './hlslParameterType';
 import {hlslSignatureArguments} from './hlslSignatureArgument';
 import {collectSignatureEdits, hasEditableSignature, sameSignatureBindings, signatureSlotRemoval,
     type EditableSignature, type HlslSignaturePlan, type SignatureReplacement} from './hlslSignaturePlan';
@@ -94,9 +95,14 @@ function removeParameter(occurrence: FunctionOccurrence, index: number): Signatu
     if (edit) return [edit];
 }
 
+interface HlslSignatureOptions {
+    configureArguments?: (configuration: HlslArgumentConfiguration) => void;
+    parameterTypeChanges?: boolean;
+}
+
 export async function hlslChangeSignature(sel: HlslFunctionSelection, index: number, file: string,
     inputs: HlslFunctionIndexInputs, fallback?: HlslFunctionIndexInputs,
-    configure?: (configuration: HlslArgumentConfiguration) => void): Promise<HlslSignaturePlan[]> {
+    options?: HlslSignatureOptions): Promise<HlslSignaturePlan[]> {
     if (sel.occurrence.kind === 'entry' || hlslIntrinsic(sel.name) || specialFunctions.test(sel.name)) return [];
     const primary = {...inputs, signature: true};
     let input = primary;
@@ -106,7 +112,7 @@ export async function hlslChangeSignature(sel: HlslFunctionSelection, index: num
         bound = await indexHlslFunction(sel, file, input);
     }
     if (!bound && sel.occurrence.kind === 'call' && !input.cancelled())
-        return hlslAddParameter(sel, index, file, primary, input === primary ? undefined : input, configure);
+        return hlslAddParameter(sel, index, file, primary, input === primary ? undefined : input, options?.configureArguments);
     if (!bound || bound.ambiguous || !bound.safe || bound.definition.kind !== 'declaration' || input.cancelled() ||
         bound.occurrences.some(occurrence => occurrence.kind === 'entry')) return [];
     const parameters = bound.definition.token.parameters;
@@ -128,5 +134,7 @@ export async function hlslChangeSignature(sel: HlslFunctionSelection, index: num
         if (changes && await sameSignatureBindings(sel, file, input, bound, changes))
             result.push({title: `Remove unused parameter '${name}'`, files: [...changes.values()]});
     }
+    if (options?.parameterTypeChanges)
+        result.push(...await hlslParameterTypeChanges(sel, index, file, input, bound));
     return result;
 }

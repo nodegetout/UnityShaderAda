@@ -27,7 +27,8 @@ function workspace(files) {
         const offset = text.indexOf(marker);
         assert.notEqual(offset, -1, marker);
         const selection = hlslSignatureSelection({offset: 0, text}, offset + markerOffset);
-        return selection ? hlslChangeSignature(selection.selection, selection.parameter, file, inputs, undefined, configure) : [];
+        return selection ? hlslChangeSignature(selection.selection, selection.parameter, file, inputs, undefined,
+            {configureArguments: configure}) : [];
     };
 }
 

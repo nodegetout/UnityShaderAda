@@ -813,7 +813,8 @@ async function functionShaderBinding(doc: TextDocument, offset: number, token: C
     return {...workspace, selection, index};
 }
 
-async function analyzeSignatureActions(doc: TextDocument, start: number, end: number, token: CancellationToken) {
+async function analyzeSignatureActions(doc: TextDocument, start: number, end: number, token: CancellationToken,
+    parameterTypeChanges = false) {
     const segment = refactorSegment(doc, start);
     const selected = segment && hlslSignatureSelection(segment, start);
     if (!segment || !selected) return;
@@ -824,7 +825,8 @@ async function analyzeSignatureActions(doc: TextDocument, start: number, end: nu
     const {file, inputs, standaloneInclude, activePrograms} = workspace;
     let configuration: HlslArgumentConfiguration | undefined;
     const plans = await hlslChangeSignature(selection, parameter, file, inputs,
-        standaloneInclude ? {...inputs, programs: activePrograms} : undefined, value => {configuration = value;});
+        standaloneInclude ? {...inputs, programs: activePrograms} : undefined,
+        {configureArguments: value => {configuration = value;}, parameterTypeChanges});
     if (token.isCancellationRequested) return;
     return {workspace, plans, configuration};
 }
@@ -854,7 +856,7 @@ function argumentChoices(workspace: SignatureWorkspace, configuration: HlslArgum
 }
 
 async function signatureActions(doc: TextDocument, start: number, end: number, token: CancellationToken): Promise<CodeAction[]> {
-    const analysis = await analyzeSignatureActions(doc, start, end, token);
+    const analysis = await analyzeSignatureActions(doc, start, end, token, true);
     if (!analysis) return [];
     const {workspace, plans, configuration} = analysis;
     if (!plans.length && !configuration) return [];
