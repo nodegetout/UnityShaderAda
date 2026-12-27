@@ -43,7 +43,7 @@ import type { HlslArgumentConfiguration } from './hlslAddParameter';
 import type { HlslSignaturePlan } from './hlslSignaturePlan';
 import { configureHlslArgumentsCommand, hlslArgumentRequests, type HlslArgumentChoices, type HlslArgumentOrigin,
     type HlslArgumentRequest, type HlslArgumentResult } from './hlslArgumentProtocol';
-import { analyzeVariant, inactiveVariantDirectives } from './variantAnalysis';
+import { analyzeVariant, inactiveVariantDirectives, type VariantAnalysis } from './variantAnalysis';
 import { liveCommentMacros } from './liveCommentMacros';
 import {applyKernelMacros, computeProgramContext, findPassContexts, includeOwnerPrograms, shaderPasses, ShaderPassContext} from './passContexts';
 import {findComputedPassContexts} from './computedPassOwners';
@@ -858,7 +858,7 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
     if (qualified && !/^\s*\(/.test(source.slice(end))) return;
     const scoped = qualified || hlslNamespaceAt(hlslNamespaceScopes(segments[0]), offset).path;
     if (!view || scoped) {
-        const semantic = await functionShaderBinding(doc, offset, token, false);
+        const semantic = await functionShaderBinding(doc, offset, token, false, undefined, undefined, evaluated?.analysis);
         if (semantic) {
             if (semantic.index.ambiguous) return [];
             if (semantic.index.occurrences.some(item => item.source.file === semantic.file && item.token.start === semantic.selection.offset)) {
@@ -1252,7 +1252,7 @@ async function projectHlslSymbolBinding(doc: TextDocument, offset: number, token
 }
 
 async function functionShaderBinding(doc: TextDocument, offset: number, token: CancellationToken, wholeProject: boolean,
-    newName?: string, signatureCursor?: number) {
+    newName?: string, signatureCursor?: number, projection?: VariantAnalysis) {
     const segment = refactorSegment(doc, offset);
     const selection = segment && (hlslFunctionSelection(segment, offset) ??
         (signatureCursor === undefined ? undefined : partialHlslFunctionSelection(segment, signatureCursor)));
@@ -1260,9 +1260,9 @@ async function functionShaderBinding(doc: TextDocument, offset: number, token: C
     const workspace = await hlslRefactorWorkspace(doc, segment, offset, token, wholeProject);
     if (!workspace) return;
     const {file, inputs, standaloneInclude, activePrograms} = workspace;
-    const ranked = {...inputs, rankOverloads: true, includeCandidates: signatureCursor !== undefined};
+    const ranked = {...inputs, rankOverloads: true, includeCandidates: signatureCursor !== undefined, projection};
     let index = await indexHlslFunction(selection, file, ranked, newName);
-    if (!index && !inputs.cancelled() && standaloneInclude)
+    if (!index && !projection && !inputs.cancelled() && standaloneInclude)
         index = await indexHlslFunction(selection, file, {...ranked, programs: activePrograms}, newName);
     if (!index || inputs.cancelled()) return;
     return {...workspace, selection, index};
@@ -2162,9 +2162,9 @@ connection.onSignatureHelp(async (request, token) => {
     const name = scope.offset + call.start;
     const qualified = call.qualified && hlslNamespaceCompletion(source, name + call.name.length, scope);
     const scoped = qualified || !call.qualified && hlslNamespaceAt(hlslNamespaceScopes(scope), name).path;
-    const callable = scoped && await functionShaderBinding(doc, name, token, false, undefined, offset);
+    const callable = scoped && await functionShaderBinding(doc, name, token, false, undefined, offset, evaluated?.analysis);
     if (scoped && !callable) return;
-    const candidates = await hlslCandidates(doc, segments, evaluated, token, {documentation: true});
+    const candidates = callable ? [] : await hlslCandidates(doc, segments, evaluated, token, {documentation: true});
     if (token.isCancellationRequested) return;
     const scopedSignatures = callable ? (callable.index.visible ?? []).flatMap(item => item.segment ?
         hlslSignatures([{...item.segment, originalText: item.source.text}], call.name, item.token.start).map(value => ({item, value})) : []) : undefined;

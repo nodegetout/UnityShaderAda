@@ -8,6 +8,7 @@ import {hlslNamespaceAt, hlslNamespaceCompletion, hlslNamespacePaths, hlslNamesp
 import {bestHlslOverloads} from './hlslOverloadResolution';
 import {Segment, withoutComments} from './shader';
 import {SourceSnapshot} from './shaderRefactorIndex';
+import type {VariantAnalysis, VariantSource} from './variantAnalysis';
 
 type FunctionSyntax = {kind: 'declaration'; token: HlslFunctionDeclaration} |
     {kind: 'call'; token: HlslFunctionCall} | {kind: 'entry'; token: HlslEntryReference};
@@ -57,6 +58,7 @@ export interface HlslFunctionIndexInputs {
     signature?: boolean;
     rankOverloads?: boolean;
     includeCandidates?: boolean;
+    projection?: VariantAnalysis;
 }
 
 const codeFile = /\.(?:compute|raytrace|hlsl|cginc|hlsli|hlslinc)$/i;
@@ -180,19 +182,31 @@ function candidates(item: FunctionOccurrence, declarations: FunctionDeclaration[
 
 export async function indexHlslFunction(selection: HlslFunctionSelection, file: string, input: HlslFunctionIndexInputs, newName?: string) {
     if (selection.prefix && !input.includeCandidates) return;
+    const projection = input.projection;
+    if (projection && (!projection.complete || !projection.active || newName !== undefined)) return;
     const parsedUnits = new Map<string, ParsedUnit>();
     const resolutions = new Map<string, Resolution>();
     const namePattern = new RegExp('\\b' + selection.name + '\\b');
     const replacement = newName && /^[A-Za-z_]\w*$/.test(newName) && newName !== selection.name
         ? new RegExp('\\b' + newName + '\\b') : undefined;
 
-    function parse(source: SourceSnapshot, segment: Segment) {
-        const id = source.file + '\0' + segment.offset;
+    const projectionIds = new Map(projection?.sources.map((view, index) => [view, index]));
+    const projectionChildren = new Map<VariantSource, VariantSource[]>();
+    for (const view of projection?.sources ?? []) {
+        const parent = view.includedFrom?.source;
+        if (!parent) continue;
+        const children = projectionChildren.get(parent) ?? [];
+        children.push(view);
+        projectionChildren.set(parent, children);
+    }
+
+    function parse(source: SourceSnapshot, segment: Segment, view?: VariantSource, isPrefix = false) {
+        const id = source.file + '\0' + segment.offset + '\0' + (view ? projectionIds.get(view) : 'source');
         const saved = parsedUnits.get(id);
         if (saved) return saved;
         const parsed = scanHlslFunctionBindings(segment);
         const items = occurrences(parsed).filter(item => item.token.name === selection.name);
-        if (selection.prefix?.segment === segment && source.file === file) {
+        if (isPrefix) {
             const index = items.findIndex(item => item.token.start === selection.offset);
             if (index < 0) items.push(selection.occurrence);
             else items[index] = selection.occurrence;
@@ -230,14 +244,15 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
         return unit;
     }
 
-    for (const program of input.programs) {
+    for (const program of projection ? [undefined] : input.programs) {
         if (input.cancelled()) return;
-        const root = await input.read(program.file);
-        if (!root) continue;
+        const root = program && await input.read(program.file);
+        if (program && !root) continue;
         const seen = new Set<string>();
         const stack = new Set<string>();
         const ordered: (FunctionOccurrence | {namespace: string})[] = [];
         const macros = new Set(['__LINE__', '__FILE__', 'UNITY_VERSION', 'SHADER_TARGET']);
+        for (const name of projection?.active?.cursorMacros?.keys() ?? []) macros.add(name);
         const invocations = new Map<string, ParsedUnit['invocations'][]>();
         let uncertain = false;
         let conflict = false;
@@ -255,46 +270,73 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             await walk(included, {offset: 0, text: included.text}, inheritedConditional || directive.conditional, directive.pragmas, namespace);
             stack.delete(resolved);
         }
-        async function walk(source: SourceSnapshot, segment: Segment, conditional: boolean, pragmas: boolean, inherited = '') {
-            if (source.file === file && selection.prefix?.segment.offset === segment.offset) segment = selection.prefix.segment;
-            const parsed = parse(source, segment);
+        async function walk(source: SourceSnapshot, segment: Segment, conditional: boolean, pragmas: boolean, inherited = '', view?: VariantSource) {
+            const prefix = source.file === file && selection.prefix?.segment.offset === segment.offset ? selection.prefix : undefined;
+            if (prefix) {
+                const prefixLength = selection.occurrence.kind === 'call' ? selection.occurrence.token.close - segment.offset : 0;
+                segment = view ? {...segment, text: segment.text.slice(0, prefixLength) + prefix.segment.text.slice(prefixLength)} : prefix.segment;
+            }
+            const parsed = parse(source, segment, view, prefix !== undefined);
             uncertain ||= parsed.uncertain;
             conflict ||= parsed.conflict;
             lineSensitive ||= parsed.lineSensitive;
             for (const name of parsed.macros) macros.add(name);
             if (!invocations.has(source.file)) invocations.set(source.file, []);
             invocations.get(source.file)!.push(parsed.invocations);
+            const children = view ? (projectionChildren.get(view) ?? []).flatMap(child => {
+                const start = child.includedFrom?.offset;
+                return start !== undefined && segment.offset <= start && start < segment.offset + segment.text.length
+                    ? [{start, child}] : [];
+            }) : [];
             const tokens = [...parsed.occurrences.map(value => ({start: value.token.start, value})),
-                ...parsed.includes.map(directive => ({start: directive.start, directive})),
+                ...(view ? children : parsed.includes.map(directive => ({start: directive.start, directive}))),
                 ...parsed.namespaces.slice(1).map(scope => ({start: scope.segment.offset, namespace: joinHlslNamespace(inherited, scope.path)}))]
                 .sort((a, b) => a.start - b.start);
             for (const item of tokens) {
                 if (input.cancelled()) return;
                 if ('namespace' in item) {
                     ordered.push({namespace: item.namespace});
+                } else if ('child' in item) {
+                    const namespace = hlslNamespaceAt(parsed.namespaces, item.start).path;
+                    if (!await walkProjected(item.child, joinHlslNamespace(inherited, namespace))) uncertain = true;
                 } else if ('directive' in item) {
                     const namespace = hlslNamespaceAt(parsed.namespaces, item.start).path;
                     await include(source, item.directive, conditional, joinHlslNamespace(inherited, namespace));
                 } else if (pragmas || item.value.kind !== 'entry') {
                     const value = item.value;
                     const namespace = joinHlslNamespace(inherited, overloadNamespace(value));
-                    const token = {...value.token, ...(conditional ? {conditional: true} : {}), ...(namespace ? {namespace} : {})};
+                    const end = value.kind === 'entry' ? value.token.end : value.token.list.end + 1;
+                    const uncertainSpan = view?.uncertain.some(range => range.start < end && value.token.start < range.end);
+                    const token = {...value.token, ...(conditional || uncertainSpan ? {conditional: true} : {}), ...(namespace ? {namespace} : {})};
                     const lexical = hlslNamespaceAt(parsed.namespaces, item.start).segment;
                     ordered.push({...value, token, source, segment: lexical} as FunctionOccurrence);
                 }
             }
         }
-        const [active, ...shared] = program.segments;
-        if (!active) continue;
-        seen.add(root.file + '\0');
-        stack.add(root.file);
-        if (/^CGPROGRAM\b/.test(active.text) && input.editorIncludes) {
-            for (const specifier of ['HLSLSupport.cginc', 'UnityShaderVariables.cginc'])
-                await include(root, {start: active.offset, conditional: false, specifier, pragmas: false}, false);
+        async function walkProjected(view: VariantSource, namespace = '') {
+            const source = await input.read(view.file);
+            if (!source || source.text !== view.originalText || input.cancelled()) return false;
+            const [active, ...shared] = view.segments;
+            for (const segment of active ? [...shared, active] : []) await walk(source, segment, false, view.pragmas, namespace, view);
+            return true;
         }
-        for (const segment of [...shared, active]) {
-            const text = root.text.slice(segment.offset, segment.offset + segment.text.length);
-            await walk(root, {...segment, text}, false, true);
+        if (projection) {
+            for (const view of projection.sources) {
+                if (!view.includedFrom && !await walkProjected(view)) return;
+            }
+        } else if (program && root) {
+            const [active, ...shared] = program.segments;
+            if (!active) continue;
+            seen.add(root.file + '\0');
+            stack.add(root.file);
+            if (/^CGPROGRAM\b/.test(active.text) && input.editorIncludes) {
+                for (const specifier of ['HLSLSupport.cginc', 'UnityShaderVariables.cginc'])
+                    await include(root, {start: active.offset, conditional: false, specifier, pragmas: false}, false);
+            }
+            for (const segment of [...shared, active]) {
+                const text = root.text.slice(segment.offset, segment.offset + segment.text.length);
+                await walk(root, {...segment, text}, false, true);
+            }
         }
         const macroNamespace = (name: string) => name.split('::').some(component => macros.has(component));
         // A textual qualifier that expands during compilation could refer to any of the families in this program.
