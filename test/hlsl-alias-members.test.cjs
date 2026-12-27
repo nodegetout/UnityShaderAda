@@ -3,6 +3,9 @@ const path = require('node:path');
 const {test} = require('node:test');
 const {buildHlslSymbolGraph} = require('../out/hlslSymbolGraph');
 const {unknownMacro} = require('../out/preprocessor');
+const {bindHlslMember} = require('../out/hlslMemberBindings');
+const {hlslMemberAccess} = require('../out/hlslMembers');
+const {hlslNumericIssues} = require('../out/hlslNumericDiagnostics');
 
 const base = path.resolve('fixture', 'Assets');
 const main = path.join(base, 'Alias.compute');
@@ -79,4 +82,41 @@ test('does not infer a transparent alias from a macro, uncertain definition or l
     assert.equal(graph.resolveTypeAt(main, text.lastIndexOf('Shared::Future'), 'Shared::Future').type, 'float2');
     assert.equal(graph.resolveTypeAt(main, text.lastIndexOf('ViaMacro') + 'ViaMacro'.length, 'ViaMacro'), undefined);
     assert.equal(graph.resolveTypeAt(main, text.lastIndexOf('Conditional'), 'Conditional'), undefined);
+});
+
+test('feeds physical alias declarations to member lookup and canonical vector shapes to diagnostics', async () => {
+    const {graph, text, header} = await fixture([
+        '#include "Types.hlsl"',
+        'void Run(Shared::Alias item, Shared::Vector narrow, float4 wide) {',
+        '    wide = narrow;',
+        '    float weight = item.weight;',
+        '    float wrong = narrow.z;',
+        '}'
+    ], [
+        'namespace Shared {',
+        '    struct Payload { float weight; };',
+        '    typedef Payload Alias;',
+        '    typedef float2 Vector;',
+        '}'
+    ]);
+    const active = {uri: main, text, offset: 0};
+    const shared = {uri: common, text: header, offset: 0};
+    const resolve = (source, offset, type) => {
+        const result = graph.resolveTypeAt(source.uri, offset, type);
+        if (!result?.declaration) return result;
+        const {file: uri, name, start} = result.declaration;
+        return {...result, declaration: {uri, name, start}};
+    };
+    const cursor = text.indexOf('item.weight') + 'item.'.length;
+    const access = hlslMemberAccess(active, cursor);
+    assert.ok(access);
+    const binding = bindHlslMember([active], main, [active, shared], access, new Set(), false, resolve);
+    assert.equal(binding.uri, common);
+    const weight = header.indexOf('weight');
+    assert.deepEqual(binding.fields.map(({name, start, end}) => ({name, start, end})),
+        [{name: 'weight', start: weight, end: weight + 'weight'.length}]);
+
+    const issues = hlslNumericIssues([active], active, [active, shared], new Set(), resolve);
+    assert.deepEqual(issues.map(issue => [issue.code, text.slice(issue.start, issue.end)]).sort(),
+        [['hlsl-assignment-shape', 'narrow'], ['hlsl-invalid-swizzle', 'z']]);
 });
