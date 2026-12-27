@@ -58,6 +58,8 @@ import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdr
 import { shaderOutline } from './outline';
 import { formatShader, ShaderPreprocessorStyle } from './shaderFormat';
 import { shaderDelimiterIssues } from './shaderDelimiterDiagnostics';
+import { inactiveInAllSyntaxCopies, variantDelimiterIssues, variantSyntaxCopies,
+    type VariantSyntaxCopy } from './variantSyntaxDiagnostics';
 import { shaderTagsFormattingEdits } from './shaderTagsFormatting';
 import { macEditorIncludes, windowsEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
@@ -1996,18 +1998,30 @@ connection.languages.diagnostics.on(async (request, token) => {
         const version = doc.version;
         const original = doc.getText();
         const source = withoutComments(original);
-        for (const issue of shaderDelimiterIssues(original, isShaderLab(doc))) {
-            items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning,
-                source: 'UnityShaderAda', code: 'shader-delimiter', message: issue.message});
-        }
-        const programScopes = isShaderLab(doc) ? shaderProgramScopes(original) : [];
-        const spellingScopes = isShaderLab(doc) ? programScopes.map(scope => scope.segments) : [[{text: original, offset: 0}]];
-        items.push(...await spellingDiagnostics(doc, spellingScopes, token));
-        for (const scopes of spellingScopes) {
+        const file = path.normalize(fileURLToPath(doc.uri));
+        const shaderlab = isShaderLab(doc);
+        const programScopes = shaderlab ? shaderProgramScopes(original) : [];
+        const diagnosticScopes = shaderlab ? programScopes : [{block: undefined, segments: [{text: original, offset: 0}]}];
+        const syntax = new Map<number, VariantSyntaxCopy[] | null>();
+        items.push(...await spellingDiagnostics(doc, diagnosticScopes.map(scope => scope.segments), token));
+        for (const {block, segments: scopes} of diagnosticScopes) {
             if (token.isCancellationRequested || doc.version !== version) break;
             const selection = diagnosticPreview(doc, scopes, token);
             const analysis = await unusedLocalsInScope(doc, scopes, token, selection);
-            const expressions = await expressionDiagnosticsInScope(doc, scopes, token, await selection);
+            const preview = await selection;
+            const expressions = await expressionDiagnosticsInScope(doc, scopes, token, preview);
+            // Shared blocks inherit each consuming program's context. A static
+            // or incomplete consumer keeps the corresponding shared check static.
+            if (!block?.shared) {
+                for (const scope of scopes) {
+                    const previous = syntax.get(scope.offset);
+                    if (previous === null) continue;
+                    const copies = variantSyntaxCopies(preview?.analysis, file, original, scope);
+                    if (!copies) syntax.set(scope.offset, null);
+                    else if (previous) previous.push(...copies);
+                    else syntax.set(scope.offset, copies);
+                }
+            }
             if (doc.version !== version || token.isCancellationRequested) break;
             for (const issue of analysis?.locals ?? []) {
                 items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Hint, tags: [DiagnosticTag.Unnecessary],
@@ -2024,6 +2038,20 @@ connection.languages.diagnostics.on(async (request, token) => {
                 items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
                     code: issue.code, message: issue.message});
             }
+        }
+        const syntaxScopes = diagnosticScopes.map(scope => scope.segments[0]);
+        const projectedDelimiters = syntaxScopes.flatMap(scope => {
+            const issues = variantDelimiterIssues(syntax.get(scope.offset) ?? undefined);
+            return issues ? [{scope, issues}] : [];
+        });
+        const contains = (scope: Segment, offset: number) =>
+            scope.offset <= offset && offset < scope.offset + scope.text.length;
+        const delimiters = shaderDelimiterIssues(original, shaderlab).filter(issue =>
+            !projectedDelimiters.some(({scope}) => contains(scope, issue.start)));
+        delimiters.push(...projectedDelimiters.flatMap(({issues}) => issues));
+        for (const issue of delimiters) {
+            items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning,
+                source: 'UnityShaderAda', code: 'shader-delimiter', message: issue.message});
         }
         if (isShaderLab(doc)) {
             const resolve = (file: TextDocument, spec: string) =>
@@ -2079,8 +2107,11 @@ connection.languages.diagnostics.on(async (request, token) => {
         }
         for (const inc of source.matchAll(includes)) {
             const spec = inc[1];
-            if (!await resolveInclude(spec, fileURLToPath(doc.uri), env.root, env.editorIncludes, env.includePaths)) {
-                const offset = inc.index! + inc[0].lastIndexOf(spec);
+            const offset = inc.index! + inc[0].lastIndexOf(spec);
+            const scope = syntaxScopes.find(segment => contains(segment, offset));
+            if (scope && inactiveInAllSyntaxCopies(syntax.get(scope.offset) ?? undefined,
+                {start: offset, end: offset + spec.length})) continue;
+            if (!await resolveInclude(spec, file, env.root, env.editorIncludes, env.includePaths)) {
                 items.push({range: at(doc, offset, spec.length).range, severity: DiagnosticSeverity.Warning,
                     source: 'UnityShaderAda', message: 'Include could not be resolved in the configured search paths: ' + spec});
             }
