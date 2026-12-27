@@ -137,7 +137,7 @@
           "type": "boolean",
           "default": false,
           "scope": "resource",
-          "description": "Compile the selected ShaderLab Pass in the open Unity Editor after saving a .shader asset and show its compiler diagnostics."
+          "description": "Compile the selected ShaderLab Pass or Compute Kernel in the open Unity Editor after saving the asset and show its compiler diagnostics."
         }
       }
     },

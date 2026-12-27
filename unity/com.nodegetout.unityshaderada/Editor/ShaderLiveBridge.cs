@@ -27,6 +27,7 @@ namespace Nodegetout.UnityShaderAda
         private static readonly Regex IdPattern = new Regex(@"\A[0-9a-f]{32}\z");
         private static readonly Regex HashPattern = new Regex(@"\A[0-9a-f]{64}\z");
         private static readonly Regex KeywordPattern = new Regex(@"\A[A-Za-z_][A-Za-z0-9_]{0,127}\z");
+        private static readonly Regex KernelMessage = new Regex(@"\bat kernel ([A-Za-z_][A-Za-z0-9_]*)\s*\z", RegexOptions.CultureInvariant);
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
         private static double nextPoll;
         private static double nextHeartbeat;
@@ -49,6 +50,7 @@ namespace Nodegetout.UnityShaderAda
             public string assetPath;
             public string operation;
             public int passIndex;
+            public string kernel;
             public string[] keywords;
             public string sourceSha256;
             public string materialAssetPath;
@@ -70,6 +72,7 @@ namespace Nodegetout.UnityShaderAda
             public string sourceSha256;
             public Pass[] passes;
             public bool compiled;
+            public string kernel;
             public string[] keywords;
             public Diagnostic[] diagnostics;
             public SelectedMaterial[] materials;
@@ -190,7 +193,7 @@ namespace Nodegetout.UnityShaderAda
                         request.mesh.subMeshIndex = 0;
                 }
                 if (request.operation != "render" && request.operation != "renderMesh" && request.operation != "meshes" &&
-                    !IsSceneOperation(request.operation) &&
+                    request.operation != "compileCompute" && !IsSceneOperation(request.operation) &&
                     request.passIndex == int.MinValue)
                     request.passIndex = 0;
             }
@@ -226,6 +229,11 @@ namespace Nodegetout.UnityShaderAda
 
         private static void Execute(Request request, Response response)
         {
+            if (request.operation == "compileCompute")
+            {
+                ExecuteCompute(request, response);
+                return;
+            }
             if (IsSceneOperation(request.operation))
             {
                 ExecuteScene(request, response);
@@ -383,6 +391,54 @@ namespace Nodegetout.UnityShaderAda
         }
 
         private static bool IsSceneOperation(string operation) => operation == "sceneCameras" || operation == "renderScene";
+
+        private static void ExecuteCompute(Request request, Response response)
+        {
+            if (!IsProjectAssetPath(request.assetPath, ".compute") || !KeywordPattern.IsMatch(request.kernel ?? "") ||
+                !HashPattern.IsMatch(request.sourceSha256 ?? "") || request.passIndex != int.MinValue || request.keywords != null ||
+                request.materialAssetPath != null || request.materialSha256 != null ||
+                request.mesh != null || request.camera != null || request.cameraId != null)
+            {
+                response.error = "Invalid Compute Kernel, SHA-256, or project-local Compute Shader path.";
+                return;
+            }
+
+            var source = Path.Combine(Project, request.assetPath);
+            if (!IsSafePath(source) || !File.Exists(source))
+            {
+                response.error = "The Compute Shader asset is unavailable.";
+                return;
+            }
+            response.sourceSha256 = Hash(source);
+            if (request.sourceSha256 != response.sourceSha256)
+            {
+                response.error = "The Compute Shader file changed after the request was created.";
+                return;
+            }
+
+            AssetDatabase.ImportAsset(request.assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>(request.assetPath);
+            if (shader == null)
+            {
+                response.error = "Unity could not load the Compute Shader asset.";
+                return;
+            }
+            // Querying support compiles this kernel on the Editor's graphics device
+            // without dispatching it.
+            var supported = shader.HasKernel(request.kernel) && shader.IsSupported(shader.FindKernel(request.kernel));
+            var diagnostics = Messages(ShaderUtil.GetComputeShaderMessages(shader), request.assetPath, request.kernel);
+            if (!MatchesSource(source, response.sourceSha256))
+            {
+                response.error = "The Compute Shader file changed during compilation.";
+                return;
+            }
+            response.kernel = request.kernel;
+            response.diagnostics = diagnostics;
+            response.compiled = supported && !Array.Exists(diagnostics, item => item.severity == "error");
+            if (!response.compiled && diagnostics.Length == 0)
+                response.error = "The selected Compute Kernel is unavailable on the Editor's graphics device.";
+            response.ok = true;
+        }
 
         private static void ExecuteScene(Request request, Response response)
         {
@@ -640,7 +696,7 @@ namespace Nodegetout.UnityShaderAda
             if ((request.operation != "inspect" && request.operation != "compile" &&
                  request.operation != "materials" && request.operation != "render" && !meshOperation) ||
                 (meshOperation ? request.passIndex != int.MinValue : request.passIndex < 0 || request.passIndex >= MaxPasses) ||
-                !IsProjectAssetPath(asset, ".shader") || request.cameraId != null)
+                !IsProjectAssetPath(asset, ".shader") || request.cameraId != null || request.kernel != null)
                 return false;
 
             if (request.materialAssetPath != null || request.materialSha256 != null)
@@ -701,11 +757,22 @@ namespace Nodegetout.UnityShaderAda
 
         private static Diagnostic[] Messages(Shader shader, string asset)
         {
+            return Messages(ShaderUtil.GetShaderMessages(shader), asset);
+        }
+
+        private static Diagnostic[] Messages(ShaderMessage[] messages, string asset, string kernel = null)
+        {
             var items = new List<Diagnostic>();
-            foreach (var item in ShaderUtil.GetShaderMessages(shader))
+            foreach (var item in messages)
             {
                 if (items.Count >= 100)
                     break;
+                if (kernel != null)
+                {
+                    var match = KernelMessage.Match(item.message ?? "");
+                    if (match.Success && !string.Equals(match.Groups[1].Value, kernel, StringComparison.Ordinal))
+                        continue;
+                }
                 items.Add(new Diagnostic {
                     file = string.IsNullOrEmpty(item.file) ? asset : item.file,
                     line = Math.Max(1, item.line),

@@ -7,8 +7,9 @@ import { isPreviewPng } from './previewPng';
 
 export interface UnityLiveRequest {
     assetPath: string;
-    operation: 'inspect' | 'compile' | 'materials' | 'render' | 'meshes' | 'renderMesh' | 'sceneCameras' | 'renderScene';
+    operation: 'inspect' | 'compile' | 'compileCompute' | 'materials' | 'render' | 'meshes' | 'renderMesh' | 'sceneCameras' | 'renderScene';
     passIndex?: number;
+    kernel?: string;
     keywords?: string[];
     sourceSha256?: string;
     materialAssetPath?: string;
@@ -68,6 +69,7 @@ export interface UnityLiveResponse {
     sourceSha256: string;
     passes?: {index: number; name: string}[];
     compiled?: boolean;
+    kernel?: string;
     keywords?: string[];
     materials?: UnityLiveMaterial[];
     preview?: UnityLivePreview;
@@ -406,6 +408,9 @@ function response(data: unknown, id: string, session: string, request: UnityLive
         typeof item.message === 'string' && (item.severity === 'warning' || item.severity === 'error')))) {
         throw new Error('Invalid Unity bridge diagnostic list.');
     }
+    if (request.operation === 'compileCompute' && data.ok &&
+        (typeof data.compiled !== 'boolean' || data.kernel !== request.kernel || !Array.isArray(diagnostics)))
+        throw new Error('Invalid Unity Compute compiler result. Update the UnityShaderAda Live Testing package.');
     const isRender = request.operation === 'render' || request.operation === 'renderMesh';
     if (isRender && data.ok && data.compiled !== true) throw new Error('Invalid Unity bridge render result.');
     if (data.ok && request.materialAssetPath !== undefined &&
@@ -422,6 +427,7 @@ function response(data: unknown, id: string, session: string, request: UnityLive
         sourceSha256: data.sourceSha256,
         passes: (passes as UnityLiveResponse['passes'])?.map(({index, name}) => ({index, name})),
         compiled: data.compiled as boolean | undefined,
+        ...(request.operation === 'compileCompute' && data.kernel === request.kernel ? {kernel: request.kernel} : {}),
         keywords: data.keywords as string[] | undefined,
         materials: (materials as UnityLiveMaterial[] | undefined)?.map(({name, assetPath, keywords}) =>
             ({name, assetPath, keywords})),
@@ -440,12 +446,13 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
     signal?.throwIfAborted();
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('Invalid Unity bridge timeout.');
     const isScene = sceneOperation(request.operation);
+    const isCompute = request.operation === 'compileCompute';
     const sceneCamera = request.cameraId;
     const assets = typeof request.assetPath === 'string' ? request.assetPath.split('/') : [];
     const hasMaterial = request.materialAssetPath !== undefined || request.materialSha256 !== undefined;
     if ((isScene ? !isUnityLiveScenePath(request.assetPath) :
-        assets[0] !== 'Assets' || !assetParts(assets) || !/\.shader$/i.test(request.assetPath)) ||
-        !['inspect', 'compile', 'materials', 'render', 'meshes', 'renderMesh', 'sceneCameras', 'renderScene'].includes(request.operation) ||
+        assets[0] !== 'Assets' || !assetParts(assets) || !(isCompute ? /\.compute$/i : /\.shader$/i).test(request.assetPath)) ||
+        !['inspect', 'compile', 'compileCompute', 'materials', 'render', 'meshes', 'renderMesh', 'sceneCameras', 'renderScene'].includes(request.operation) ||
         (request.operation === 'render' && (request.passIndex === undefined || request.sourceSha256 === undefined)) ||
         (hasMaterial && ((request.operation !== 'render' && request.operation !== 'renderMesh') || !isUnityLiveMaterialPath(request.materialAssetPath) ||
             typeof request.materialSha256 !== 'string' || !hashPattern.test(request.materialSha256))) ||
@@ -454,6 +461,10 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
         (request.sourceSha256 !== undefined && !hashPattern.test(request.sourceSha256))) {
         throw new Error('Invalid Unity bridge request.');
     }
+    if (isCompute ? typeof request.kernel !== 'string' || !identifier.test(request.kernel) || request.kernel.length > 128 ||
+        request.sourceSha256 === undefined || request.passIndex !== undefined || request.keywords !== undefined ||
+        hasMaterial || request.mesh !== undefined || request.camera !== undefined : request.kernel !== undefined)
+        throw new Error('Invalid Unity bridge Compute request.');
     if ((isScene && (request.sourceSha256 === undefined || request.passIndex !== undefined ||
         request.keywords !== undefined || hasMaterial || request.mesh !== undefined || request.camera !== undefined)) ||
         (request.operation === 'renderScene' ? !sceneCameraId(sceneCamera) : sceneCamera !== undefined))
@@ -481,9 +492,9 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
     const deadline = performance.now() + timeoutMs;
 
     try {
-        const {assetPath, operation, passIndex, keywords, sourceSha256, materialAssetPath, materialSha256} = request;
+        const {assetPath, operation, passIndex, kernel, keywords, sourceSha256, materialAssetPath, materialSha256} = request;
         await writeFile(staged, JSON.stringify({
-            protocol: 1, id, session, assetPath, operation, passIndex, keywords, sourceSha256, materialAssetPath, materialSha256,
+            protocol: 1, id, session, assetPath, operation, passIndex, kernel, keywords, sourceSha256, materialAssetPath, materialSha256,
             ...meshRequest, cameraId: sceneCamera
         }), {flag: 'wx', mode: 0o600});
         await childDirectory(root, ...parts, 'requests');
