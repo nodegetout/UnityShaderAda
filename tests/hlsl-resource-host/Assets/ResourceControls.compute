@@ -1,0 +1,20 @@
+#pragma kernel Probe
+
+struct SamplePayload { float tone; float2 lanes; };
+StructuredBuffer<SamplePayload> ReadData;
+RWStructuredBuffer<SamplePayload> WriteData;
+Texture2D<float2> TypedTexture;
+SamplerState Sampler;
+
+[numthreads(1, 1, 1)]
+void Probe(uint3 id : SV_DispatchThreadID)
+{
+    SamplePayload payload = ReadData[id.x];
+    payload.tone = TypedTexture.Load(int3(0, 0, 0)).y;
+    WriteData[id.x].tone = payload.tone;
+}
+
+float ProbeBufferMethods()
+{
+    return ReadData.ProbeMissing();
+}
