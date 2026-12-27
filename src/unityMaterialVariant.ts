@@ -12,7 +12,7 @@ export async function selectUnityMaterialVariant(document: vscode.TextDocument, 
     const controller = new AbortController();
     try {
         const state = await client.sendRequest<VariantState>(variantRequests.state, start);
-        if (!state.pass || !state.groups.length) {
+        if (!state.pass || state.pass.kernelName || !state.groups.length) {
             void vscode.window.showWarningMessage('Choose a shader Pass with explicit keyword groups.');
             return;
         }
