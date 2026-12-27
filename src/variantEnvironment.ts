@@ -100,7 +100,7 @@ function setMacroFamily<T extends string>(macros: Map<string, string>, family: R
 /** True for exclusive macros whose absence is meaningful with the selected environment. */
 export function resolvesVariantMacro(name: string, environment: VariantEnvironment): boolean {
     return (environment.stage === 'compute' && name === 'SHADER_TARGET') ||
-        Boolean(environment.graphicsApi && Object.values(apiMacros).includes(name)) ||
+        Boolean(environment.graphicsApi && (name === 'SHADER_API_GLES' || Object.values(apiMacros).includes(name))) ||
         Boolean(environment.stage && Object.values(stageMacros).includes(name)) ||
         Boolean(environment.platformClass && Object.values(platformMacros).includes(name));
 }

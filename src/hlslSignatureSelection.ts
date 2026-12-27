@@ -28,7 +28,7 @@ export function hlslActiveSignature(signatures: readonly HlslSignature[], segmen
     // Temporarily close the prefix so local lookup can still see the enclosing function while typing.
     const typedSegment = complete ? segment : {...segment, text: segment.text.slice(0, offset - segment.offset) + call.closing};
     const types = arguments_.map(hlslSignatureArguments(typedSegment, macros).exact);
-    if (!types.some(Boolean)) return fallback;
+    if (!types.some(Boolean) || complete && types.some(type => type === undefined)) return fallback;
     const exact = candidates.filter(({parameters}) => types.every((type, index) => {
         const parameter = parameters[index];
         return !type || parameter?.type === type && parameter.qualifier !== 'out' && parameter.qualifier !== 'inout';
