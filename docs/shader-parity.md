@@ -548,3 +548,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上验证两组 Shader Pass 像素，以及按默认和启用关键字 Dispatch 的 Compute 读回值 `17/117` 和 `29/129`。宿主导出的 Shader、include 和 Compute 文件字节与原始夹具一致。 |
 
 [VS Code 与 Unity 复现](../tests/unity-variant-project-reset/README.md) · [Rider 变体重置](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
+
+## 0.61.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 自定义 include 搜索路径 | 隔离 VS Code 双工程工作区验证路径和函数 F12、文件夹及文件补全、相对与绝对搜索目录、动态重排、缺失路径提示、源码相对路径优先，以及两工程的设置隔离。显式 Assets、Packages 和父目录引用遵循各自原有的解析规则。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上运行与 VSIX 宿主导出字节一致的 Shader。临时项目给 Unity 导入器提供品红色备用头文件，三个版本均从直接 Assets 路径读回绿色 `[0, 255, 0, 255]`。VS Code 自定义路径的另一分支通过编辑器的 Vulkan 预览上下文验证。 |
+
+[VS Code 与 Unity 复现](../tests/unity-custom-include-paths/README.md) · [ShaderLab Kit 自定义路径](https://marketplace.visualstudio.com/items?itemName=rgx-studio.shaderlab-kit)
