@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.65.0 跟随变体的入口诊断
+
+切换 Shader Pass、共享头文件的所属 Pass 或 Compute Kernel 时，入口检查会按当前预览上下文查找定义。共享入口只在所有适用上下文都能确认缺失时提示。Unity 2022.3 的项目 include 会参与入口 pragma 检查，6.7 和 7 使用 `#include_with_pragmas` 引入这些指令。
+
+[VS Code 与 Unity 复现](tests/unity-variant-pragma-entries/README.md) · [Rider 入口与变体检查](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
+
 ### 0.64.0 Shader pragma 入口
 
 `#pragma surface` 的主函数和 `vertex:`、`finalcolor:`、`finalgbuffer:`、`tessellate:` 回调提供函数补全、F12 和缺失入口提示。补全可以查找当前程序可见的 include。`#pragma geometry`、`hull`、`domain` 也会检查当前程序中的入口。在 Unity 7 工程里打开旧 Surface Shader 时，编辑器仍会报告版本不兼容。

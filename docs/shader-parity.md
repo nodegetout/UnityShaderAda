@@ -584,3 +584,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3 和 6.7.1f1 在 Built-in、Metal 中分别生成四个 Surface Pass，首个 Pass 编译通过，并逐一报告三个拼错的函数名。Unity 7.0.0b2 在正确源码的 pragma 行报告 Surface Shader 已移除。geometry、hull、domain 本轮覆盖编辑器行为。 |
 
 [VS Code 与 Unity 复现](../tests/unity-shader-pragma-entries/README.md) · [Unity 入口指令](https://docs.unity3d.com/cn/2022.3/Manual/SL-PragmaDirectives.html) · [Unity Surface Shader 回调](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-SurfaceShaders.html)
+
+## 0.65.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 变体入口诊断 | 隔离 VS Code 验证按移动或桌面预览切换嵌入式入口、跨 Pass 的共享入口投票、外部头文件的 pragma 来源和 Compute Kernel 宏。缺失提示指向入口名称。自动模式保留不确定分支，宏可能生成入口或依赖未解析时不新增诊断。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上通过 `#include_with_pragmas` 获得有效片元入口并渲染绿色，有效 Compute Kernel 读回 `17`。错误版本报告缺失的顶点、片元入口和 Kernel 名称。普通项目 include 在 2022.3.62f3 读取片元 pragma，在 6.7.1f1 和 7.0.0b2 忽略。 |
+
+[VS Code 与 Unity 复现](../tests/unity-variant-pragma-entries/README.md) · [Unity pragma 规则](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-PragmaDirectives.html)

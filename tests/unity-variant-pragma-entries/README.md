@@ -5,6 +5,9 @@ The runner derives four Shader assets from one fixture by changing a fixed local
 The Compute fixture uses a per-kernel pragma definition to write `17`. Its negative copy replaces the kernel name at the pragma and requests that kernel before checking the compiler messages. In the tested Editors, importing the negative Compute Shader alone did not emit the missing-kernel compiler diagnostic in the 6.7 probe.
 
 ```sh
+npm run compile
+node tests/variant-pragma-entries-host/run.cjs
+ADA_PRAGMA_ENTRY_UNITY_VERSION=2022.3.62f3 node tests/variant-pragma-entries-host/run.cjs
 node tests/unity-variant-pragma-entries/run.cjs /path/to/Unity 6000.7.1f1
 node tests/unity-variant-pragma-entries/run.cjs /path/to/Unity2022 2022.3.62f3 -noUpm
 node tests/unity-variant-pragma-entries/run.cjs /path/to/Unity7 7000.0.0b2
