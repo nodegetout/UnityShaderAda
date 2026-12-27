@@ -800,3 +800,13 @@ C# 常量标识符、插值表达式和完整符号绑定仍待验收。
 未完成的限定调用、编译器宏决定的参数类型和更多转换组合继续专项验证。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-qualified-overloads/README.md)
+
+## 0.86.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 未完成限定调用 | 隔离 VS Code 在 Shader 和 Compute 中分别删除第二个实参及右括号，验证高亮第二个参数、只列当前命名空间候选、识别 `float2` 和 `float` 局部实参。恢复完整调用后核对 F12，恢复后的文件逐字节对照。 |
+| 保护性反例 | 单测覆盖未知实参、宏限定名、失活分支以及合成调用只用于签名帮助。 |
+| Unity 实机 | 2022.3.62f3、6.7.1f1、7.0.0b2 的 Metal Editor 用 VS Code 恢复后导出的源码复测。Shader 读回 `RGBA(17,29,43,255)`，Compute 读回 `17,29,43`。同轮验证了 18 项 `in`、`out`、`inout` 参数方向用例。 |
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-qualified-prefix/README.md)

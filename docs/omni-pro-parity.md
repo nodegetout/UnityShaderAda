@@ -25,16 +25,16 @@
 | 重命名 | 部分覆盖 | 已验证 HLSL 局部符号、部分跨文件函数和字段，以及 Shader/Pass 名称与 C# 字面调用。遇到歧义会拒绝编辑。宏、全局变量、用户类型、复杂重载和部分预处理分支仍存在覆盖缺口。C# 常量与符号绑定在独立分支开发中。见 [字段重命名实测](shader-parity.md#0360-验收进展)及 [跨语言重命名实测](../tests/unity-csharp-concat-shader-find/README.md)。 |
 | Live Testing | 部分覆盖 | 已有关键词、图形 API、着色阶段、Pass 和 Compute Kernel 驱动的分支灰显、导航与补全。Omni 还可从 `//!` 注释读取临时宏名和值。0.77.0 缺少等效的任意宏临时输入。可选 Unity Editor 桥支持真实编译及材质、网格、场景预览。见 [分支预览测试](../tests/variant-branch-lens-host/run.cjs)、[Unity 编译联测](../tests/unity-live-bridge/README.md)及 [Omni Live Testing 定义](https://github.com/OmniShader/ISSUES/blob/main/CHANGELOG_VSCODE_UNITY.md#112)。 |
 
-## 0.78.0 至 0.85.0 更新
+## 0.78.0 至 0.86.0 更新
 
 | Pro 功能 | 新增验收 | 仍待完成 |
 | --- | --- | --- |
 | 完整代码补全、F12、引用、重命名 | 全局变量、结构体、`typedef`、普通宏与可解析的宏替换列表使用同一绑定，覆盖 include、Pass 和 Compute Kernel。0.81.0 增加命名空间限定变量和类型，0.85.0 覆盖限定函数重载。 | 命名空间名称本身的重构、枚举、表达式类型推导及由拼接生成的标记。 |
 | 错误诊断 | 同一符号绑定识别可判定的未声明操作数。0.83.0 增加向量赋值、部分矩阵加法和 `if`、`while` 条件的类型诊断，VS Code 与三版 Unity 使用同源夹具。 | 其他隐式转换、通用运算符及重载类型检查。 |
-| 文档注释、悬停、签名帮助 | VS Code 宿主验证 XML 和 Doxygen 生成、函数悬停和签名、ShaderLab 属性和源码宏。0.84.0 增加精确类型和默认尾参选择，0.85.0 增加限定函数和已校验的隐式转换排序。 | 未完成的限定函数调用、复杂隐式转换和无法确定实参类型的对照。 |
+| 文档注释、悬停、签名帮助 | VS Code 宿主验证 XML 和 Doxygen 生成、函数悬停和签名、ShaderLab 属性和源码宏。0.84.0 增加精确类型和默认尾参选择，0.85.0 增加限定函数和已校验的隐式转换排序，0.86.0 支持未完成的限定调用。 | 复杂隐式转换、可写实参与输出参数，以及无法确定实参类型的对照。 |
 | Live Testing | `//!` 临时宏赋值覆盖独立头文件、Shader Pass 和 Compute Kernel。灰显、补全与 F12 随未保存的宏值和所选上下文更新，三版 Unity 验证原始与等效宏输入的编译分支。 | Omni Pro 同一夹具的对照结果尚待采集。 |
 
-[0.78.0](shader-parity.md#0780-验收进展) · [0.79.0](shader-parity.md#0790-验收进展) · [0.80.0](shader-parity.md#0800-验收进展) · [0.81.0](shader-parity.md#0810-验收进展) · [0.82.0](shader-parity.md#0820-验收进展) · [0.83.0](shader-parity.md#0830-验收进展) · [0.84.0](shader-parity.md#0840-验收进展) · [0.85.0](shader-parity.md#0850-验收进展)
+[0.78.0](shader-parity.md#0780-验收进展) · [0.79.0](shader-parity.md#0790-验收进展) · [0.80.0](shader-parity.md#0800-验收进展) · [0.81.0](shader-parity.md#0810-验收进展) · [0.82.0](shader-parity.md#0820-验收进展) · [0.83.0](shader-parity.md#0830-验收进展) · [0.84.0](shader-parity.md#0840-验收进展) · [0.85.0](shader-parity.md#0850-验收进展) · [0.86.0](shader-parity.md#0860-验收进展)
 
 ## 后续验收顺序
 

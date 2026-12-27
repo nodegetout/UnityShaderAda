@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.86.0 未完成的 HLSL 限定调用
+
+输入 `Namespace::Function(value, ` 时，签名帮助会沿用限定名绑定，从当前命名空间列出候选，并使用已输入的局部变量或字面量选择可确定的重载。实参类型未知时保留候选。补齐调用后，F12 和签名提示仍指向相同重载。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-qualified-prefix/README.md)
+
 ### 0.85.0 限定函数的重载绑定
 
 命名空间中的函数声明和调用共用一套重载绑定，覆盖签名提示、F12、引用和重命名。能够确定的数值转换参与排序，已知有歧义的调用保留候选，并阻止影响这些调用的重命名。
