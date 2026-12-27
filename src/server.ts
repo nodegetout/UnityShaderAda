@@ -37,7 +37,7 @@ import { shaderReferences, shaderReferenceCompletion } from './shaderReferences'
 import { computeKernelContexts, computeKernels, isKernelCompletion } from './computeKernels';
 import { findLocalBinding, isHlslIdentifierForRename, renameLocalBinding, visibleSourceSymbols } from './sourceSymbols';
 import { hlslRefactorContext, HlslSource } from './hlslRefactorMacros';
-import { hlslFunctionSelection, hlslPrograms, hlslReturnTypeSelection, hlslSignatureSelection, indexHlslFunction } from './hlslFunctionIndex';
+import { hlslFunctionSelection, hlslPrograms, hlslReturnTypeSelection, hlslSignatureSelection, indexHlslFunction, partialHlslFunctionSelection } from './hlslFunctionIndex';
 import { hlslChangeSignature } from './hlslChangeSignature';
 import type { HlslArgumentConfiguration } from './hlslAddParameter';
 import type { HlslSignaturePlan } from './hlslSignaturePlan';
@@ -1252,14 +1252,15 @@ async function projectHlslSymbolBinding(doc: TextDocument, offset: number, token
 }
 
 async function functionShaderBinding(doc: TextDocument, offset: number, token: CancellationToken, wholeProject: boolean,
-    newName?: string, includeCandidates = false) {
+    newName?: string, signatureCursor?: number) {
     const segment = refactorSegment(doc, offset);
-    const selection = segment && hlslFunctionSelection(segment, offset);
+    const selection = segment && (hlslFunctionSelection(segment, offset) ??
+        (signatureCursor === undefined ? undefined : partialHlslFunctionSelection(segment, signatureCursor)));
     if (!segment || !selection) return;
     const workspace = await hlslRefactorWorkspace(doc, segment, offset, token, wholeProject);
     if (!workspace) return;
     const {file, inputs, standaloneInclude, activePrograms} = workspace;
-    const ranked = {...inputs, rankOverloads: true, includeCandidates};
+    const ranked = {...inputs, rankOverloads: true, includeCandidates: signatureCursor !== undefined};
     let index = await indexHlslFunction(selection, file, ranked, newName);
     if (!index && !inputs.cancelled() && standaloneInclude)
         index = await indexHlslFunction(selection, file, {...ranked, programs: activePrograms}, newName);
@@ -2161,7 +2162,7 @@ connection.onSignatureHelp(async (request, token) => {
     const name = scope.offset + call.start;
     const qualified = call.qualified && hlslNamespaceCompletion(source, name + call.name.length, scope);
     const scoped = qualified || !call.qualified && hlslNamespaceAt(hlslNamespaceScopes(scope), name).path;
-    const callable = scoped && await functionShaderBinding(doc, name, token, false, undefined, true);
+    const callable = scoped && await functionShaderBinding(doc, name, token, false, undefined, offset);
     if (scoped && !callable) return;
     const candidates = await hlslCandidates(doc, segments, evaluated, token, {documentation: true});
     if (token.isCancellationRequested) return;

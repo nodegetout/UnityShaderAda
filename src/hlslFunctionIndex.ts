@@ -1,10 +1,10 @@
 import {ShaderPassContext, shaderPasses} from './passContexts';
-import {cleanHlsl} from './hlslSignatures';
+import {activeHlslCallSite, cleanHlsl} from './hlslSignatures';
 import {scanHlslFunctionBindings, hlslCallArityMatches, hlslExactCallTypes, HlslFunctionCall, HlslFunctionDeclaration,
     HlslEntryReference, HlslInclude} from './hlslFunctionBindings';
 import {hlslPragmaMacroNames} from './hlslRefactorMacros';
 import {hlslSignatureArguments, hlslStableSignatureType} from './hlslSignatureArgument';
-import {enclosingHlslNamespaces, hlslNamespaceAt, hlslNamespaceScopes, joinHlslNamespace, resolveHlslNamespace} from './hlslNamespaces';
+import {enclosingHlslNamespaces, hlslNamespaceAt, hlslNamespaceCompletion, hlslNamespaceScopes, joinHlslNamespace, resolveHlslNamespace} from './hlslNamespaces';
 import {bestHlslOverloads} from './hlslOverloadResolution';
 import {Segment, withoutComments} from './shader';
 import {SourceSnapshot} from './shaderRefactorIndex';
@@ -23,6 +23,7 @@ export interface HlslFunctionSelection {
     name: string;
     offset: number;
     occurrence: FunctionSyntax;
+    prefix?: {segment: Segment; requestedParameters: number};
 }
 
 interface ParsedUnit {
@@ -85,6 +86,28 @@ export function hlslFunctionSelection(segment: Segment, offset: number): HlslFun
         return {name: occurrence.token.name, offset: occurrence.token.start, occurrence};
 }
 
+export function partialHlslFunctionSelection(segment: Segment, offset: number): HlslFunctionSelection | undefined {
+    const caret = offset - segment.offset;
+    const call = activeHlslCallSite(segment.text, caret);
+    if (!call) return;
+    const complete = hlslFunctionSelection(segment, segment.offset + call.start);
+    if (complete) return complete;
+    const start = segment.offset + call.start;
+    const namespace = hlslNamespaceAt(hlslNamespaceScopes(segment), start).path;
+    const qualifier = call.qualified ? hlslNamespaceCompletion(segment.text, call.start + call.name.length,
+        {offset: 0, text: segment.text})?.qualifier : undefined;
+    if (call.qualified ? qualifier === undefined : !namespace) return;
+    const typed = call.arguments.map(({start, end}) => ({start: segment.offset + start, end: segment.offset + end}));
+    const pending = typed.length === call.argument;
+    const text = segment.text.slice(0, caret) + (pending ? '0' : '') + call.closing;
+    const token: HlslFunctionCall = {name: call.name, start, end: start + call.name.length, close: offset,
+        qualified: true, conditional: scanHlslDirectives(segment).ranges.some(range => range.start <= start && start < range.end),
+        ...(namespace ? {namespace} : {}), ...(qualifier === undefined ? {} : {namespaceQualifier: qualifier}),
+        arguments: typed, list: {start: typed[0]?.start ?? offset, end: offset, slots: typed}};
+    return {name: token.name, offset: start, occurrence: {kind: 'call', token},
+        prefix: {segment: {...segment, text}, requestedParameters: typed.length ? Math.max(typed.length, call.argument + 1) : 0}};
+}
+
 export function hlslSignatureSelection(segment: Segment, offset: number) {
     const scanned = occurrences(scanHlslFunctionBindings(segment));
     const local = scanned.filter(item => item.kind !== 'entry' && !item.token.qualified && item.token.list.slots.length &&
@@ -128,7 +151,7 @@ interface VisibleDeclaration {
 }
 
 function candidates(item: FunctionOccurrence, declarations: FunctionDeclaration[], available: ReadonlyMap<string, VisibleDeclaration>,
-    strict: boolean, exact?: readonly (string | undefined)[], ranked = false) {
+    strict: boolean, exact?: readonly (string | undefined)[], ranked = false, requestedParameters?: number) {
     if (item.kind === 'declaration') {
         const ownSignature = signature(item.token);
         return declarations.filter(declaration => signature(declaration.token) === ownSignature);
@@ -139,6 +162,7 @@ function candidates(item: FunctionOccurrence, declarations: FunctionDeclaration[
     const visible = declarations.filter(({token}) => {
         const found = available.get(signature(token));
         if (!found) return false;
+        if (requestedParameters !== undefined) return token.parameters.length >= requestedParameters;
         if (!strict && !ranked) return hlslCallArityMatches(token, types.length);
         return token.parameters.length >= types.length &&
             token.parameters.slice(types.length).every((_, index) => found.defaults.has(types.length + index));
@@ -147,13 +171,14 @@ function candidates(item: FunctionOccurrence, declarations: FunctionDeclaration[
         const declared = available.get(signature(declaration.token))!;
         return {declaration, parameters: declaration.token.parameters.map((parameter, index) =>
             ({...parameter, hasDefault: declared.defaults.has(index)}))};
-    }), types).map(item => item.declaration);
+    }), types, requestedParameters !== undefined).map(item => item.declaration);
     if (!types.every(type => type !== undefined)) return visible;
     const matches = visible.filter(declaration => hlslExactCallTypes(declaration.token, types));
     return matches.length ? matches : visible;
 }
 
 export async function indexHlslFunction(selection: HlslFunctionSelection, file: string, input: HlslFunctionIndexInputs, newName?: string) {
+    if (selection.prefix && !input.includeCandidates) return;
     const parsedUnits = new Map<string, ParsedUnit>();
     const resolutions = new Map<string, Resolution>();
     const namePattern = new RegExp('\\b' + selection.name + '\\b');
@@ -166,6 +191,11 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
         if (saved) return saved;
         const parsed = scanHlslFunctionBindings(segment);
         const items = occurrences(parsed).filter(item => item.token.name === selection.name);
+        if (selection.prefix?.segment === segment && source.file === file) {
+            const index = items.findIndex(item => item.token.start === selection.offset);
+            if (index < 0) items.push(selection.occurrence);
+            else items[index] = selection.occurrence;
+        }
         const code = namePattern.test(segment.text) || replacement?.test(segment.text) ? cleanHlsl(segment.text) : '';
         const known = new Set(items.map(item => item.token.start - segment.offset));
         const names = new RegExp(namePattern.source, 'g');
@@ -225,6 +255,7 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             stack.delete(resolved);
         }
         async function walk(source: SourceSnapshot, segment: Segment, conditional: boolean, pragmas: boolean, inherited = '') {
+            if (source.file === file && selection.prefix?.segment.offset === segment.offset) segment = selection.prefix.segment;
             const parsed = parse(source, segment);
             uncertain ||= parsed.uncertain;
             conflict ||= parsed.conflict;
@@ -286,15 +317,19 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
                 : enclosingHlslNamespaces(lexical).find(name => availableByNamespace.has(name));
             if (namespace === undefined) continue;
             const ranked = !!(input.rankOverloads || namespace || qualifier !== undefined);
+            const prefix = item.source.file === file && item.token.start === selection.offset ? selection.prefix : undefined;
+            const available = availableByNamespace.get(namespace) ?? new Map<string, VisibleDeclaration>();
+            const visible = visibleDeclarations.get(namespace) ?? [];
             const group = definitions.filter(candidate => overloadNamespace(candidate) === namespace);
+            if (prefix) for (const prototype of visible) {
+                if (!group.some(candidate => signature(candidate.token) === signature(prototype.token))) group.push(prototype);
+            }
             const groupDeclarations = declarations.filter(candidate => overloadNamespace(candidate) === namespace);
             const overloads = new Set(group.map(candidate => signature(candidate.token)));
             const unstableSignature = (input.signature || ranked) && (macros.has(selection.name) ||
                 groupDeclarations.some(candidate => !overloads.has(signature(candidate.token))) ||
                 overloads.size > 1 && groupDeclarations.some(candidate => candidate.token.parameters.some(parameter =>
                     !hlslStableSignatureType(parameter.type, macros))));
-            const available = availableByNamespace.get(namespace) ?? new Map<string, VisibleDeclaration>();
-            const visible = visibleDeclarations.get(namespace) ?? [];
             if (item.kind === 'declaration') {
                 const id = signature(item.token);
                 const seen = available.get(id) ?? {definite: false, defaults: new Set<number>(), definiteDefaults: new Set<number>()};
@@ -313,14 +348,14 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
                 ? hlslSignatureArguments(item.segment, macros) : undefined;
             const exact = argumentReader && item.kind === 'call' ? item.token.arguments.map(argument =>
                 argumentReader.exact(argument) ?? (ranked ? argumentReader.suggestedParameter(argument)?.type : undefined)) : undefined;
-            const possible = candidates(item, group, available, Boolean(input.signature), exact, ranked);
+            const possible = candidates(item, group, available, Boolean(input.signature), exact, ranked, prefix?.requestedParameters);
             const macroCall = (input.signature || ranked) && invocations.get(item.source.file)?.some(group => group.some(invocation =>
                 macros.has(invocation.name) && invocation.start <= item.token.start && item.token.end < invocation.close));
             const unstable = uncertain || Boolean(unstableSignature || macroCall) || item.token.conditional || possible.some(candidate => {
                 if (candidate.token.conditional) return true;
                 if (item.kind !== 'call') return false;
                 const visibility = available.get(signature(candidate.token));
-                return !visibility?.definite || Boolean((input.signature || ranked) && candidate.token.parameters.slice(item.token.arguments.length)
+                return !visibility?.definite || Boolean(!prefix && (input.signature || ranked) && candidate.token.parameters.slice(item.token.arguments.length)
                     .some((_, index) => !visibility.definiteDefaults.has(item.token.arguments.length + index))) ||
                     ranked && candidate.token.parameters.some(parameter => parameter.qualifier === 'out' || parameter.qualifier === 'inout');
             });
