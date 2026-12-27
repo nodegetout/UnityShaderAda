@@ -766,3 +766,13 @@ C# 常量标识符、插值表达式和完整符号绑定仍待验收。
 | Unity 实机 | 在 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 中原样编译，两个 Pass 的红色通道分别为 `7`、`11`，两个 Kernel 分别读回 `37`、`47`，即实际编译仍按注释处理。对临时副本插入等效 `#define` 后，依次读回 `23`、`17`、`53`、`63`，与 VS Code 预览所选分支一致。 |
 
 [VS Code 与 Unity 复现](../tests/unity-live-comment-macros/README.md) · [Omni Live Testing 公开语法](https://github.com/OmniShader/ISSUES/blob/main/CHANGELOG_VSCODE_UNITY.md#112)
+
+## 0.83.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 静态诊断 | 隔离 VS Code 使用 Unity 同源夹具，验证了 `float2` 初始化或赋值给 `float4`、`float2x3 + float3x2`、向量或矩阵直接作为 `if`、`while` 条件的精确诊断范围。端到端验证未保存的 Live Testing 宏改动能更新诊断，未知条件保留不确定性。 |
+| 合法对照 | 三版 Unity Metal 和 VS Code 宿主覆盖标量广播、向量截断、不同长度向量加法、行列尺寸可截断的矩阵加法、`any`/`all` 后的标量条件以及兼容形状的逐分量三元表达式。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 对 20 份独立 Shader 得出一致结果，13 份成功渲染绿色像素，7 份给出对应编译错误。Unity 2019.4.41f2 在当前 Mac 启动时报告 CPU 架构错误，尚无该版编译证据。 |
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-expression-types/README.md)

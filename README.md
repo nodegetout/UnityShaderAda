@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.83.0 HLSL 表达式类型诊断
+
+在可确定局部类型的表达式中，编辑器会报告向量隐式扩宽、行列大小交错的矩阵加法，以及 `if`、`while` 中的非标量条件。诊断定位到赋值右侧、加号或条件表达式，并随 Live Testing 的活动分支更新。标量广播、向量截断和已验证的逐分量三元表达式保持可用。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-expression-types/README.md)
+
 ### 0.82.0 `//!` 宏值 Live Testing
 
 在 Shader Pass、`HLSLINCLUDE`/`CGINCLUDE`、Compute 或独立 HLSL 文件中添加单独的 `//! DEBUG;STEP:2` 行，可临时设宏并即时更新失活分支、补全和 F12。裸宏名等同于赋值 `1`。共享头按所选 Pass 或 Kernel 预览。真实 Unity 编译仍将标记作为注释处理。
