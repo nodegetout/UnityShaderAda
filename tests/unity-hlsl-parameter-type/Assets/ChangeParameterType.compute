@@ -1,0 +1,10 @@
+#pragma kernel CSMain
+#include "ParameterDefinition.hlsl"
+
+RWStructuredBuffer<float> Output;
+
+[numthreads(1, 1, 1)]
+void CSMain(uint3 index : SV_DispatchThreadID)
+{
+    Output[index.x] = MigrateEnergy(int(7)) + MigrateEnergy(float2(0.125f, 0.125f));
+}
