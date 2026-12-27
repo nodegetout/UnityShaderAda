@@ -691,3 +691,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 反查沿用当前 Pass 的编译目标，每个 Pass 最多尝试 64 组选择。Compute Kernel 的共享头文件反查待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-computed-pass-owner/README.md)
+
+## 0.76.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| Compute Kernel 的共享 include 上下文 | 隔离 VS Code 验证同一头文件可选择 ShaderLab Pass 和两个 Compute Kernel，解析受 Kernel 条件控制的字面和宏路径，排除使用备用头文件的内核。切换后 F12 指向活动定义，头文件和 `.compute` 编辑器各自保有选择。单元测试覆盖多个 Kernel 的宏、互斥路径、条件声明和重复内核名。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Dispatch 均读回 `17`、`29`、`5`。前两个 Kernel 用不同宏写法引入同一头文件并使用各自的局部宏，第三个 Kernel 使用备用头文件。 |
+
+[VS Code 与 Unity 复现](../tests/unity-compute-include-owner/README.md)

@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.76.0 从共享 HLSL 选择 Compute Kernel
+
+在共享头文件打开 **Select Include Context**，可以选择 ShaderLab Pass 或确实引用这个文件的 Compute Kernel。插件按 Kernel 宏解析字面和宏生成的 include 路径，并在选择后刷新条件分支和 F12。共享头文件与 `.compute` 编辑器可分别选择 Kernel。
+
+[VS Code 与 Unity 复现](tests/unity-compute-include-owner/README.md)
+
 ### 0.75.0 从宏引入的 HLSL 反查所属 Pass
 
 打开共享头文件后，使用现有 Pass 上下文选择器可以发现通过对象式宏或字符串化 include 引用它的 ShaderLab Pass。发现过程会尝试当前和默认关键字，再检查命名关键字组合。选择 Pass 后，跳转和灰显继续使用该 Pass 当前配置的变体。
