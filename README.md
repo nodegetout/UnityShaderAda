@@ -11,26 +11,25 @@
 
 ## 当前功能清单
 
-实现基线为 **UnityShaderAda 0.99.0**。表中列出的能力已有实现，实机验收范围见对应记录。
+实现基线为 **UnityShaderAda 1.0.0**。表中列出的能力已有实现，实机验收范围见对应记录。
 
 | 功能 | 当前支持范围 |
 | --- | --- |
-| Shader 编辑 | ShaderLab、HLSL/CG、共享头文件和 Compute 的高亮、折叠、分层大纲、工作区符号搜索、全文与选区格式化。提供模板、代码片段、文档注释和 ShaderLab 颜色选择。 |
-| HLSL 代码辅助 | 按作用域及编译上下文补全源码符号、字段、宏和关键字。签名提示、悬停、定义跳转、引用和重命名共用重载绑定，已验收算术、三元、索引和嵌套用户函数实参。支持表达式成员补全及静态诊断，覆盖可确定的类型别名和部分 `out`／`inout` 转换。 [表达式验收](docs/rider-expression-acceptance.md#0990-嵌套调用验收) |
+| Shader 编辑 | ShaderLab、HLSL/CG、共享头文件和 Compute 的高亮、折叠、分层大纲、工作区符号搜索。大纲覆盖嵌套命名空间与 `typedef`。全文及选区格式化支持 `.editorconfig`、花括号和赋值空格规则。另有模板、代码片段、文档注释和 ShaderLab 颜色选择。 [格式配置](docs/shader-formatting.md) |
+| HLSL 代码辅助 | 按作用域及编译上下文补全源码符号、字段、宏和关键字。签名提示、悬停、定义跳转、引用和重命名共用重载绑定，已验收复合实参、嵌套用户函数和随宏与图形 API 变化的返回类型。支持表达式成员补全及静态诊断。 [嵌套调用验收](docs/rider-expression-acceptance.md#0990-嵌套调用验收) · [平台返回类型验收](tests/unity-hlsl-platform-returns/README.md) |
 | Unity 工程与变体 | 识别 Unity 版本与管线，解析工程、包和 Editor 内置 include。支持 Shader Pass／Compute Kernel 选择、共享 include 上下文切换、关键字组合、图形 API、失活分支灰显和 `//!` 临时宏预览。 |
-| 跨文件及跨语言导航 | 支持 Shader、Pass、`Fallback`、`UsePass` 和 C# `Shader.Find` 字面量的名称补全、F12、引用与可确定的重命名。支持 `Shader.Find` 的字面量拼接。 |
-| 纹理与缓冲区 | `Texture2D` 和 `Texture2DArray` 的 `Sample`、`SampleLevel`、`SampleGrad`、`Load` 提供补全、签名和错误定位。`StructuredBuffer<T>` 和 `RWStructuredBuffer<T>` 提供下标提示及元素字段补全。B 阶段已结项。 [资源验收](docs/rider-resource-acceptance.md) |
-| Unity 实时编译与预览 | Shader Pass 可手动或保存后编译，Compute Kernel 可保存后编译。编译消息回传到 VS Code Problems。支持保存的材质、网格和场景相机预览。实时功能需要 Unity 6.7 或更新版本及 VSIX 附带的桥接包。 [实时编译联测](tests/unity-live-bridge/README.md) |
+| 跨文件及跨语言导航 | 支持 Shader、Pass、`Fallback`、`UsePass` 和 C# `Shader.Find` 的导航。Roslyn 按 Unity 生成的 C# 编辑器编译上下文绑定 `Shader.Find`，支持跨文件、跨程序集常量及 C# 10 以上的常量插值。可对内联字面量执行安全重命名。 [C# 验收和依赖](tests/unity-csharp-shader-symbols/README.md) |
+| 纹理与缓冲区 | `Texture2D`、数组、Cube、3D、可写纹理及类型化、结构化、字节、Append／Consume 缓冲区提供所支持资源方法的补全、签名和实参诊断。两类结构化缓冲区分别显示只读和可写的元素引用。 [覆盖矩阵](tests/unity-hlsl-resource-api/README.md) |
+| Unity 实时编译与预览 | Shader Pass 与 Compute Kernel 支持手动和保存后编译。保存共享 include 时，可触发唯一或明确选择的拥有者编译。错误回传到 VS Code Problems。支持保存的材质、网格和场景相机预览。实时功能需要 Unity 6.7 或更新版本及 VSIX 附带的 Live Testing 0.8.0。 [实时编译联测](tests/unity-live-bridge/README.md) |
 | Frame Viewer | 支持读取本地 `.rdc` 的事件树、筛选、绑定资源、纹理和像素。顶点输出及调试依赖回放后端。**macOS（Apple Silicon）为试验性功能，后续开发暂缓。** Windows 原生 Unity 捕获验收继续暂缓。 [macOS 可行性评估](docs/frame-viewer-macos.md) |
 
 ### 已知缺口与待验收项
 
-- **表达式语义。** 更广的宏变体与平台相关返回类型仍需验证。 [表达式同场景实测](docs/rider-expression-acceptance.md)
-- **扩展覆盖面。** `Shader.Find` 的 C# 常量及插值、更多纹理方法及资源类型、命名空间与 `typedef` 的大纲层级、细粒度格式规则和 `.editorconfig` 联动仍有缺口。
-- **Unity 编译入口。** 保存共享 include 后自动编译所属 Pass／Kernel，以及独立的手动 Compute 编译命令尚未提供。
+- **Rider 对照。** 在原 ShaderLab、Compute 与 C# 正对照中复测了 Quick Documentation，本机仍未捕获可读的 Rider 文档弹窗。UnityShaderAda 的悬停已通过隔离宿主。 [平台返回类型验收](tests/unity-hlsl-platform-returns/README.md)
+- **C# 与资源支持范围。** C# 语义模式依赖 Unity 生成的 Bee Editor 输入和 .NET SDK。涉及计算所得 Shader 名称时保护共享常量，停止整项重命名。资源 API 和编译规则按图形后端有差异。 [C# 验收和依赖](tests/unity-csharp-shader-symbols/README.md) · [资源覆盖矩阵](tests/unity-hlsl-resource-api/README.md)
 - **帧调试。** 当前 macOS Metal 实测已覆盖基础帧检查。Metal 着色器反射、顶点与片元调试、原始 Unity Shader 的源码映射及 Unity Player 原生抓帧仍需验证或补齐。 [Rider 验收清单](docs/rider-acceptance-scope.md#frame-viewer-tool)
 
-[剩余功能的实现难度与建议优先级](docs/rider-acceptance-scope.md#剩余功能评估)
+[1.0.0 验收清单](docs/rider-acceptance-scope.md#100-验收)
 
 ## 开发与验证
 
@@ -46,6 +45,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 `npm test` 编译 TypeScript 并运行独立单元测试。`test:host` 使用临时用户配置和临时项目启动 VS Code，验证 F12、跨文件跳转和未保存文档。它默认使用 macOS 的 VS Code，可通过 `VSCODE_EXECUTABLE` 指定其他安装的可执行文件。
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
+
+### 1.0.0 Unity 编译、跨语言绑定、资源 API 与格式化
+
+新增手动 Compute Kernel 编译命令与共享 include 保存后编译、按 Unity 编辑器编译配置解析的 `Shader.Find` 常量、纹理与缓冲区方法诊断、命名空间和类型别名大纲及 `.editorconfig`。平台返回类型回归覆盖 ShaderLab 关键字、Compute Kernel pragma 宏和图形 API 投影。
+
+[五项验收](docs/rider-acceptance-scope.md#100-验收)
 
 ### 0.99.0 HLSL 嵌套调用重载绑定
 

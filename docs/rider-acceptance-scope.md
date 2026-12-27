@@ -1,6 +1,6 @@
 # Rider Unity Shader Development 与 Frame Viewer 验收清单
 
-当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v0.99.0`。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
+当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v1.0.0`。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
 
 [JetBrains Unity shader development](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [JetBrains Frame Viewer Tool](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [历次实现与实测](shader-parity.md)
 
@@ -55,21 +55,15 @@ Unity 保存后编译回传、材质和实时预览已有单独的实测记录�
 
 [JetBrains 快照兼容说明](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [UnityShaderAda 回放适配器](../tools/renderdoc/README.md)
 
-## 剩余功能评估
+## 1.0.0 验收
 
-难度按现有代码的复用程度、改动影响和验收成本评估。优先级按对日常 Unity Shader 编辑的影响排序。同批的独立功能可以分支推进。
-
-| 建议优先级 | 功能 | 难度 | 实现边界与验收依据 |
-| --- | --- | --- | --- |
-| 下一批 | 手动编译 Compute Kernel | 低 | 复用现有 Kernel 选择、Unity 编译桥接和 Problems 回传。手动命令应在关闭保存后编译时照常工作，并能明确处理多 Kernel 及过期编译结果。 [现有保存后编译入口](../src/unityLiveEditor.ts) |
-| 下一批 | 命名空间与 `typedef` 大纲 | 中低 | 在现有大纲上补声明层级和跳转范围。覆盖 Shader 内嵌 HLSL、共享 include 与 Compute 中的嵌套命名空间及类型别名。 [现有大纲](../src/outline.ts) |
-| 第二批 | 保存共享 include 后编译所属 Pass／Kernel | 中高 | 复用已有拥有者解析和保存后编译。首批只自动编译能唯一确定或已明确选择的拥有者。验证嵌套 include、多个拥有者、连续保存、旧诊断清理，以及错误定位回实际 include 文件。 [拥有者解析](../src/computedPassOwners.ts) · [Compute 上下文夹具](../tests/unity-compute-include-owner/README.md) |
-| 第二批 | C# `Shader.Find` 同文件常量 | 中 | 在既有字面量绑定上支持能静态确定的同文件 `const string` 与常量拼接。先验收 F12 和查找引用。安全重命名需要确认常量还在哪些位置被使用。 [现有 C# 解析](../src/csharpShaderNames.ts) |
-| 第二批分组扩大 | 更多纹理与缓冲区语义 | 中至高 | 可先补 `Texture2D`／`Texture2DArray` 的 `SampleBias` 和 `SampleCmp`，再按 `Gather`、`GetDimensions` 和资源类型分组。比较采样器、返回分量、多组参数和 `out` 写入、Cube／3D 坐标与可写资源约束。每组先用 Unity 确认编译行为，再验证补全、签名与诊断范围。原 B 范围已结项。 [B 验收记录](rider-resource-acceptance.md) · [资源签名表](../src/hlslResources.ts) |
-| 后续 | `Shader.Find` 跨文件常量、插值及完整 C# 绑定 | 高 | 涉及标识符解析、命名空间、程序集边界、条件编译和项目实际支持的常量表达式。确认要覆盖的工程范围后再选择语义解析方案。跨项目引用与改名需独立验证。 [现有 C# 解析](../src/csharpShaderNames.ts) |
-| 后续 | 细粒度格式规则与 `.editorconfig` | 中高 | 先选定缩进、行尾等规则并明确配置优先级，再扩展其他格式规则。验证选区与全文格式化结果一致，重复运行稳定，并保留预处理续行及注释。 [现有格式化器](../src/shaderFormat.ts) |
-| 暂缓 | Windows 原生 Frame Viewer 验收 | 中至高 | 已有模拟回放和宿主测试。原生帧检查依赖 Windows Unity 与 RenderDoc 环境。源码映射、两个阶段的断点及单步依赖实帧调试符号，所需修复量要等首次原生复现后确定。 [Windows 验收条件](#frame-viewer-tool) |
-| 暂缓 | macOS Frame Viewer 扩展 | 高，依赖后端 | 保留已验证的试验性帧检查。恢复开发后，先验证 `renderdoc_mac` 能捕获 Unity 自身 Metal 路径，再评估着色器反射、源码映射与调试。 [macOS 实测与边界](frame-viewer-macos.md) |
+| 项目 | 验收范围与结果 |
+| --- | --- |
+| Unity 编译入口 | 手动 Compute Kernel 编译在保存后编译关闭时仍可用。保存共享 include 可编译唯一或明确选择的 Pass／Kernel。Unity 6.7 与 Unity 7 Beta 回传物理头文件的错误并验证修正后清理。 [联测记录](../tests/unity-live-bridge/README.md) |
+| C# `Shader.Find` | Unity Editor 编译上下文下，Roslyn 校验命名空间、程序集和条件编译符号，求值同文件和跨文件常量、字面量拼接及 C# 10 常量插值。真实 Unity 和隔离 VS Code 验证定义、引用、补全及重命名保护。 [C# 夹具](../tests/unity-csharp-shader-symbols/README.md) |
+| 资源 API | 新增方法及资源类型的补全、签名与诊断，结构化缓冲区下标签名显示读写差异。Unity 6.7 与 7 Beta 的 Metal 后端各通过 90 个预期编译结果。 [资源矩阵](../tests/unity-hlsl-resource-api/README.md) |
+| 大纲与格式化 | 命名空间、重新打开的命名空间及 `typedef` 具有实际声明范围与层级。验收全文、选区、缩进、花括号、赋值空格和 `.editorconfig`，Unity 编译及运行格式化后的 Shader 与 Compute。 [配置规则](shader-formatting.md) |
+| HLSL 语义覆盖 | 宏拼接、平台条件、Shader 关键字和 Compute Kernel 宏改变的嵌套返回类型已通过隔离 VS Code。Unity 2022.3、6.7 和 7 Beta 的 Metal 实测读回一致。Rider 同场景已复测，本机缺少可读悬停弹窗证据。 [平台返回类型夹具](../tests/unity-hlsl-platform-returns/README.md) |
 
 ## 执行顺序与完成条件
 
