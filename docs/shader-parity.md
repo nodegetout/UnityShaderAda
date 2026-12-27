@@ -756,3 +756,13 @@ C# 常量标识符、插值表达式和完整符号绑定仍待验收。
 命名空间名称本身的重构、限定函数重载和枚举仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-namespace-binding/README.md)
+
+## 0.82.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| Live Testing 注释 | 独立行使用 `//! DEBUG;STEP:2`，裸名字作为值 `1`。同一程序内后写入的值优先，Pass 内设置覆盖共享程序块。独立头文件使用本文件标记，选择拥有者后按该 Pass 或 Kernel 预览。支持标识符别名、整数表达式及用于 include 的字符串。编译器宏和 Kernel 参数继续由各自的上下文控制。 |
+| VS Code 宿主 | 不经手动关键字设置即可预览，覆盖两个不同的 Pass、两个 Compute Kernel 与共享头文件。验证失活标记、补全、F12 和未保存的注释编辑。普通 Doxygen 注释和未知的 Unity 编译器条件有反例测试。 |
+| Unity 实机 | 在 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 中原样编译，两个 Pass 的红色通道分别为 `7`、`11`，两个 Kernel 分别读回 `37`、`47`，即实际编译仍按注释处理。对临时副本插入等效 `#define` 后，依次读回 `23`、`17`、`53`、`63`，与 VS Code 预览所选分支一致。 |
+
+[VS Code 与 Unity 复现](../tests/unity-live-comment-macros/README.md) · [Omni Live Testing 公开语法](https://github.com/OmniShader/ISSUES/blob/main/CHANGELOG_VSCODE_UNITY.md#112)

@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.82.0 `//!` 宏值 Live Testing
+
+在 Shader Pass、`HLSLINCLUDE`/`CGINCLUDE`、Compute 或独立 HLSL 文件中添加单独的 `//! DEBUG;STEP:2` 行，可临时设宏并即时更新失活分支、补全和 F12。裸宏名等同于赋值 `1`。共享头按所选 Pass 或 Kernel 预览。真实 Unity 编译仍将标记作为注释处理。
+
+[VS Code 与 Unity 复现](tests/unity-live-comment-macros/README.md)
+
 ### 0.81.0 HLSL 命名空间中的全局变量和类型
 
 HLSL 支持按命名空间补全、跳转、查找引用和重命名全局变量、结构体及 `typedef`。绑定覆盖嵌套及重开的命名空间和跨 include 引用，并区分同名的其他命名空间与局部变量。当前作用域的未解析操作数继续使用同一符号图诊断。
