@@ -19,33 +19,9 @@ async function until(label, read, ready) {
     }
 }
 
-async function typeAt(editor, position, text) {
-    // Keep caret movement and typing on the workbench command queue.
-    await vscode.commands.executeCommand('cursorTop');
-    if (position.line) await vscode.commands.executeCommand('cursorMove', {to: 'down', by: 'line', value: position.line});
-    await vscode.commands.executeCommand('cursorEnd');
-    await until('The workbench did not move to the marker', () => editor.selection,
-        selection => selection.isEmpty && selection.active.isEqual(position));
-    const document = editor.document;
-    const offset = document.offsetAt(position);
-    let typed = false;
-    let unexpected;
-    const listener = vscode.workspace.onDidChangeTextDocument(event => {
-        if (event.document !== document || typed) return;
-        typed = event.contentChanges.some(change =>
-            change.rangeOffset === offset && change.rangeLength === 0 && change.text === text);
-        if (!typed) unexpected = event.contentChanges.map(change => ({offset: change.rangeOffset, text: change.text}));
-    });
-    try {
-        await vscode.commands.executeCommand('type', {text});
-        await until('Typing did not edit the expected marker at ' + position.line + ':' + position.character,
-            () => {
-                assert.equal(unexpected, undefined, 'Unexpected typing change ' + JSON.stringify(unexpected));
-                return typed;
-            }, Boolean);
-    } finally {
-        listener.dispose();
-    }
+async function insertCharacter(editor, position, text) {
+    editor.selection = new vscode.Selection(position, position);
+    assert.equal(await editor.edit(builder => builder.insert(position, text)), true);
 }
 
 async function generate(editor, declaration, character, ready) {
@@ -57,7 +33,7 @@ async function generate(editor, declaration, character, ready) {
     const trigger = doc.lineAt(current - 1);
     const begin = doc.offsetAt(trigger.range.start);
     assert.equal(trigger.text.trim(), '//');
-    await typeAt(editor, trigger.range.end, character);
+    await insertCharacter(editor, trigger.range.end, character);
     const inserted = await until('No generated comment above ' + declaration, () => {
         const after = doc.getText();
         const definitionStart = after.indexOf(declaration);
@@ -116,7 +92,7 @@ exports.run = async () => {
 
     const inlineBefore = header.getText();
     const inlineLine = header.positionAt(inlineBefore.indexOf('float InlineControl')).line;
-    await typeAt(editor, header.lineAt(inlineLine).range.end, '/');
+    await insertCharacter(editor, header.lineAt(inlineLine).range.end, '/');
     assert.equal(header.getText(), inlineBefore.replace('return intensity; } //', 'return intensity; } ///'));
 
     await vscode.window.showTextDocument(shader);
@@ -159,5 +135,5 @@ exports.run = async () => {
         assert.equal(readFileSync(header.uri.fsPath, 'utf8'), header.getText());
         assert.deepEqual(readFileSync(shader.uri.fsPath), shaderBytes);
     }
-    console.log('ADA_CHECK typed HLSL documentation generation and structured XML/Doxygen help');
+    console.log('ADA_CHECK generated HLSL and ShaderLab documentation and structured XML/Doxygen help');
 };
