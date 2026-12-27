@@ -3,6 +3,7 @@ const path = require('node:path');
 const {test} = require('node:test');
 const {hlslFunctionSelection, hlslPrograms, indexHlslFunction} = require('../out/hlslFunctionIndex');
 const {hlslSignatures} = require('../out/hlslSignatures');
+const {bestHlslOverloads} = require('../out/hlslOverloadResolution');
 
 function fixture(definitions, body, prefix = []) {
     const base = path.resolve('fixture', 'Assets');
@@ -92,4 +93,29 @@ test('does not assume an alias declared too late or obscured by preprocessor sta
         const indexed = await work.lookup('Shade(input)', 'Shade');
         assert.ok(!indexed || indexed.ambiguous || !indexed.active || !indexed.safe, reason);
     }
+});
+
+function candidate(name, type, qualifier = 'in') {
+    return {name, parameters: [{type, qualifier, hasDefault: false}]};
+}
+
+test('ranks same-shape writable numeric conversions without permitting shape-changing writeback', () => {
+    for (const qualifier of ['out', 'inout']) {
+        const integer = candidate('integer', 'uint', qualifier);
+        const floating = candidate('floating', 'float', qualifier);
+        for (const candidates of [[integer, floating], [floating, integer]])
+            assert.deepEqual(bestHlslOverloads(candidates, ['int'], false, ['int']), [integer]);
+        const exact = candidate('exact', 'int', qualifier);
+        assert.deepEqual(bestHlslOverloads([floating, integer, exact], ['int'], false, ['int']), [exact]);
+        const vector = candidate('vector', 'uint2', qualifier);
+        assert.deepEqual(bestHlslOverloads([vector], ['int2'], false, ['int2']), [vector]);
+        assert.deepEqual(bestHlslOverloads([vector], ['int4'], false, ['int4']), []);
+    }
+    const exactInput = candidate('input', 'uint');
+    const convertedOutput = candidate('output', 'float', 'out');
+    assert.deepEqual(bestHlslOverloads([convertedOutput, exactInput], ['uint'], false, ['uint']), [exactInput]);
+    const output = candidate('output', 'uint', 'out');
+    const input = candidate('input', 'float');
+    assert.deepEqual(bestHlslOverloads([input, output], ['int'], false, ['int']), [output]);
+    assert.deepEqual(bestHlslOverloads([input, output], ['int'], false, [undefined]), [input, output]);
 });
