@@ -1,0 +1,6 @@
+#ifndef ADA_CONFIGURE_ARGUMENTS_PROTOTYPE_INCLUDED
+#define ADA_CONFIGURE_ARGUMENTS_PROTOTYPE_INCLUDED
+
+float BlendEnergy(float value);
+
+#endif
