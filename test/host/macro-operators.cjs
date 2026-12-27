@@ -90,23 +90,23 @@ exports.run = async () => {
     const rawCall = 'KeywordNumber(), RawDifference()';
     await focus(shader, keywordCall, 'KeywordNumber');
     assert.equal(await command('selectVariant', {mode: 'default'}), true);
-    await expectInactive(shader, ['KEYWORD_ON', 'RAW_WRONG']);
+    await expectInactive(shader, ['OPTION_INIT_ON', 'KEYWORD_ON', 'RAW_WRONG']);
     await expectDefinition(shader, keywordCall, 'KeywordNumber', 'KEYWORD_OFF');
     await expectDefinition(shader, rawCall, 'RawDifference', 'RAW_OK');
 
     assert.equal(await command('selectVariant', {groupId, keyword: 'OPTION'}), true);
-    await expectInactive(shader, ['KEYWORD_OFF', 'RAW_WRONG']);
+    await expectInactive(shader, ['OPTION_INIT_OFF', 'KEYWORD_OFF', 'RAW_WRONG']);
     await expectDefinition(shader, keywordCall, 'KeywordNumber', 'KEYWORD_ON');
     await expectDefinition(shader, rawCall, 'RawDifference', 'RAW_OK');
     assert.equal(await command('selectVariant', {groupId, keyword: ''}), true);
-    await expectInactive(shader, ['KEYWORD_ON', 'RAW_WRONG']);
+    await expectInactive(shader, ['OPTION_INIT_ON', 'KEYWORD_ON', 'RAW_WRONG']);
     await expectDefinition(shader, keywordCall, 'KeywordNumber', 'KEYWORD_OFF');
 
     assert.equal(await command('selectVariantTarget', {graphicsApi: 'metal'}), true);
-    await expectInactive(shader, ['KEYWORD_ON', 'RAW_WRONG', 'API_OFF']);
+    await expectInactive(shader, ['OPTION_INIT_ON', 'KEYWORD_ON', 'RAW_WRONG', 'API_OFF']);
     await expectDefinition(shader, 'InvalidPaste(), ApiNumber()', 'ApiNumber', 'API_ON');
     assert.equal(await command('selectVariantTarget', {graphicsApi: null}), true);
-    await expectInactive(shader, ['KEYWORD_ON', 'RAW_WRONG']);
+    await expectInactive(shader, ['OPTION_INIT_ON', 'KEYWORD_ON', 'RAW_WRONG']);
 
     const passes = new Map(shaderPasses(shader.uri.fsPath, shader.getText()).map(pass => [pass.passName, pass.id]));
     assert.ok(passes.has('Low') && passes.has('High'));

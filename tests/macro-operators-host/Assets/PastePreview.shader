@@ -11,9 +11,9 @@ Shader "Hidden/UnityShaderAda/PastePreview"
             #pragma multi_compile_local _ OPTION
             #include "PasteMacros.hlsl"
             #if defined(OPTION)
-            #define OPTION_VALUE 1
+            #define OPTION_VALUE 1 // OPTION_INIT_ON
             #else
-            #define OPTION_VALUE 0
+            #define OPTION_VALUE 0 // OPTION_INIT_OFF
             #endif
             #define RAW_SUFFIX 1
 
