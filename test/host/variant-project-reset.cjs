@@ -9,6 +9,23 @@ const group = (...names) => JSON.stringify(['multi_compile_local', [...names].so
 const branchCommand = 'unityShaderAda.configureInactiveBranch';
 const actionCommand = 'unityShaderAda.setVariantKeyword';
 
+async function provider(name, doc, context, ...args) {
+    const deadline = Date.now() + 8000;
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await vscode.commands.executeCommand(name, doc.uri, ...args);
+        } catch (error) {
+            const cancelled = error instanceof vscode.CancellationError ||
+                (error?.name === 'Canceled' && error?.message === 'Canceled') ||
+                error?.message === 'Canceled: Canceled';
+            if (!cancelled) throw error;
+            if (attempt >= 4 || Date.now() >= deadline)
+                throw new Error(name + ' repeatedly canceled for ' + doc.fileName + ' [' + context + ']', {cause: error});
+            await delay(125 * attempt);
+        }
+    }
+}
+
 function marker(doc, tag) {
     const offset = doc.getText().indexOf('// ' + tag);
     assert.ok(offset >= 0, tag);
@@ -37,7 +54,8 @@ async function expectBranches(doc, passId, tags) {
     const deadline = Date.now() + 10000;
     let actual;
     do {
-        const items = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', doc.uri, 100) ?? [];
+        const items = await provider('vscode.executeCodeLensProvider', doc,
+            passId + ' → ' + (tags.join(', ') || '(no branch lenses)'), 100) ?? [];
         actual = items.filter(item => item.command?.command === branchCommand && item.command.arguments[0].passId === passId)
             .map(item => item.range.start.line).sort((a, b) => a - b);
         if (JSON.stringify(actual) === JSON.stringify(expected)) return;
@@ -51,8 +69,8 @@ async function definition(doc, symbol, expectedTag) {
     const deadline = Date.now() + 8000;
     let actual;
     do {
-        const occurrences = await vscode.commands.executeCommand(
-            'vscode.executeDefinitionProvider', doc.uri, doc.positionAt(offset + 1)) ?? [];
+        const occurrences = await provider('vscode.executeDefinitionProvider', doc,
+            symbol + ' → ' + expectedTag, doc.positionAt(offset + 1)) ?? [];
         actual = occurrences.filter(item => realpathSync(item.uri.fsPath) === realpathSync(doc.uri.fsPath))
             .map(item => doc.lineAt(item.range.start.line).text);
         if (actual.length === 1 && actual[0].includes(expectedTag)) return;
@@ -62,7 +80,8 @@ async function definition(doc, symbol, expectedTag) {
 }
 async function expectTarget(doc, tag) {
     const position = marker(doc, tag);
-    const completion = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', doc.uri, position);
+    const completion = await provider('vscode.executeCompletionItemProvider', doc,
+        'target macros at ' + tag, position);
     const macros = (completion?.items ?? []).filter(item => item.detail === 'HLSL macro')
         .map(item => typeof item.label === 'string' ? item.label : item.label.label);
     for (const name of ['SHADER_API_METAL', 'SHADER_API_DESKTOP', 'SHADER_STAGE_FRAGMENT'])
@@ -74,8 +93,8 @@ async function enableScratch(doc, keyword) {
     const match = expression.exec(doc.getText());
     const position = doc.positionAt(match.index + match[0].indexOf(keyword) + 1);
     const range = new vscode.Range(position, position);
-    const actions = await vscode.commands.executeCommand(
-        'vscode.executeCodeActionProvider', doc.uri, range, vscode.CodeActionKind.QuickFix.value) ?? [];
+    const actions = await provider('vscode.executeCodeActionProvider', doc,
+        'enable ' + keyword, range, vscode.CodeActionKind.QuickFix.value) ?? [];
     const action = actions.find(item => item.title === "Enable shader keyword '" + keyword + "'" &&
         item.command?.command === actionCommand);
     assert.ok(action, keyword);
