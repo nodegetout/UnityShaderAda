@@ -1,7 +1,8 @@
 import type {HlslExpression} from './hlslExpression';
 import type {HlslMemberType} from './hlslMemberBindings';
 import {hlslNumericShape, hlslSwizzle, type HlslNumericShape} from './hlslNumericTypes';
-import {hlslResourceArgumentMismatch, hlslResourceMethod, hlslResourceType, hlslStructuredBuffer} from './hlslResources';
+import {hlslResourceArgumentMismatch, hlslResourceIndex, hlslResourceIndexMismatch, hlslResourceMethod,
+    hlslResourceMethodNames, hlslResourceType} from './hlslResources';
 
 export interface HlslExpressionIssue {
     start: number;
@@ -63,10 +64,6 @@ function literalIndex(node: HlslExpression): number | undefined {
     if (Number.isFinite(number) && Math.abs(number) <= Number.MAX_SAFE_INTEGER) return number;
 }
 
-function isLiteral(node: HlslExpression): boolean {
-    return node.kind === 'literal' || node.kind === 'group' && isLiteral(node.children[0]);
-}
-
 function commonShape(left: HlslNumericShape, right: HlslNumericShape) {
     if (left.kind === 'scalar') return right;
     if (right.kind === 'scalar') return left;
@@ -92,6 +89,18 @@ export function hlslExpressionValue(environment: Environment) {
         return inferred;
     }
 
+    function nonWritable(node: HlslExpression): boolean {
+        if (cache.get(node)?.readOnly) return true;
+        if (node.kind === 'name') return false;
+        if (node.kind === 'group' || node.kind === 'index') return nonWritable(node.children[0]);
+        if (node.kind === 'member') {
+            const shape = hlslNumericShape(cache.get(node.children[0])?.type ?? '');
+            const lanes = shape && hlslSwizzle(shape, node.text);
+            return nonWritable(node.children[0]) || Array.isArray(lanes) && new Set(lanes).size !== lanes.length;
+        }
+        return true;
+    }
+
     function infer(node: HlslExpression): HlslMemberType | undefined {
         if (node.kind === 'name') return environment.value(node.text, node.start);
         if (node.kind === 'literal') {
@@ -104,21 +113,37 @@ export function hlslExpressionValue(environment: Environment) {
             if (callee.kind === 'name') return environment.call(callee.text, callee.nameStart ?? callee.start) ?? undefined;
             if (callee.kind !== 'member') return;
             const receiver = evaluate(callee.children[0]);
-            const method = receiver && hlslResourceMethod(receiver, callee.text);
-            if (!method) return;
-            if (args.length < method.required || args.length > method.parameters.length) {
+            const resource = receiver && hlslResourceType(receiver.type);
+            if (!receiver || !resource) return;
+            const method = hlslResourceMethod(receiver, callee.text);
+            if (!method) {
+                if (callee.operator && hlslResourceMethodNames.includes(callee.text))
+                    report(callee.operator, 'hlsl-unknown-member', `${resource.kind} has no method '${callee.text}'.`);
+                return;
+            }
+            let candidates = method.overloads.filter(parameters => parameters.length === args.length);
+            if (!candidates.length) {
+                const counts = [...new Set(method.overloads.map(parameters => parameters.length))];
+                const min = counts[0];
+                const max = counts.at(-1)!;
+                const arity = counts.length === 1 ? String(min) : counts.length === max - min + 1 ?
+                    `${min}–${max}` : counts.join(' or ');
                 report(node, 'hlsl-resource-arguments',
-                    `${method.kind}.${callee.text} requires ${method.required}–${method.parameters.length} arguments.`);
+                    `${method.kind}.${callee.text} requires ${arity} ${max === 1 ? 'argument' : 'arguments'}.`);
                 return;
             }
             for (const [index, arg] of args.entries()) {
-                const problem = hlslResourceArgumentMismatch(method.parameters[index], types[index], isLiteral(arg));
-                if (problem) {
-                    report(arg, 'hlsl-resource-arguments', problem);
+                const readOnly = candidates.some(parameters => parameters[index].output) && nonWritable(arg);
+                const checks = candidates.map(parameters =>
+                    hlslResourceArgumentMismatch(parameters[index], types[index], readOnly));
+                const compatible = candidates.filter((_, candidate) => checks[candidate] === undefined);
+                if (!compatible.length) {
+                    report(arg, 'hlsl-resource-arguments', checks[0]!);
                     return;
                 }
+                candidates = compatible;
             }
-            return method.element;
+            return method.returns;
         }
         const [left, right, last] = node.children.map(evaluate);
         if (node.kind === 'group') return left;
@@ -135,17 +160,27 @@ export function hlslExpressionValue(environment: Environment) {
         if (!left) return;
         const leftShape = hlslNumericShape(left.type);
         if (node.kind === 'index') {
-            if (!right) return;
             const selector = node.children[1];
             const extent = arraySuffix.exec(left.type);
-            const indexShape = hlslNumericShape(right.type);
-            const buffer = !extent && hlslStructuredBuffer(left.type);
-            if (buffer) {
-                if (indexShape?.kind === 'scalar') return {...left.resourceElement ?? {type: buffer.element}, bufferElement: true};
-                if (indexShape || right.declaration || arraySuffix.test(right.type) || hlslResourceType(right.type))
-                    report(selector, 'hlsl-invalid-index', 'A structured buffer index must be a scalar expression.');
-                return;
+            const resource = !extent && hlslResourceType(left.type);
+            if (resource) {
+                const index = hlslResourceIndex(left.type);
+                if (!index) {
+                    report(selector, 'hlsl-invalid-index', `${resource.kind} does not support bracket indexing.`);
+                    return;
+                }
+                if (!right) return;
+                const problem = hlslResourceIndexMismatch(index, right);
+                if (problem) {
+                    report(selector, 'hlsl-invalid-index', problem);
+                    return;
+                }
+                if (!hlslNumericShape(right.type)) return;
+                return {...left.resourceElement ?? {type: resource.element}, resourceResult: true,
+                    ...(!index.writable ? {readOnly: true} : {})};
             }
+            if (!right) return;
+            const indexShape = hlslNumericShape(right.type);
             if (!extent && !leftShape) return;
             if (!indexShape && !arraySuffix.test(right.type)) return;
             if (indexShape?.kind !== 'scalar' || !extent && leftShape?.kind === 'scalar') {
@@ -164,14 +199,18 @@ export function hlslExpressionValue(environment: Environment) {
             }
             if (extent && outer) return {...left, type: left.type.slice(0, extent.index) + extent[0].slice(outer[0].length)};
             const base = baseType(left.type);
-            return {type: leftShape?.kind === 'matrix' ? base + leftShape.columns : base};
+            return {type: leftShape?.kind === 'matrix' ? base + leftShape.columns : base,
+                ...(left.readOnly ? {readOnly: true} : {})};
         }
         if (node.kind === 'member') {
             if (!leftShape) {
                 const member = environment.member(left, node.text);
-                if (member) return left.bufferElement ? {...member, bufferElement: true} : member;
-                const structure = left.bufferElement && environment.structure?.(left);
-                if (structure && structure.complete && node.operator)
+                if (member) return {...member, ...(left.resourceResult ? {resourceResult: true} : {}),
+                    ...(left.readOnly ? {readOnly: true} : {})};
+                const structure = left.resourceResult && environment.structure?.(left);
+                if (left.type === 'void' && node.operator)
+                    report(node.operator, 'hlsl-unknown-member', 'This resource method does not return a value.');
+                else if (structure && structure.complete && node.operator)
                     report(node.operator, 'hlsl-unknown-member', `${structure.type} has no member '${node.text}'.`);
                 return;
             }
@@ -180,7 +219,8 @@ export function hlslExpressionValue(environment: Environment) {
                 if (node.operator) report(node.operator, 'hlsl-invalid-swizzle', `Invalid swizzle '.${node.text}'. ${lanes}`);
                 return;
             }
-            return {type: baseType(left.type) + (lanes.length === 1 ? '' : lanes.length)};
+            return {type: baseType(left.type) + (lanes.length === 1 ? '' : lanes.length),
+                ...(left.readOnly ? {readOnly: true} : {})};
         }
         if (!leftShape) return;
         if (node.kind === 'unary') {

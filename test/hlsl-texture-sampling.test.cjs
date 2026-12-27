@@ -32,30 +32,32 @@ function fixture(expressions) {
     };
 }
 
-test('recognizes texture array element typing and keeps texture methods separate from buffer indexing', () => {
+test('recognizes texture array element typing, resource-specific methods, and texture index width', () => {
     assert.deepEqual(hlslResourceType('Texture2DArray'), {kind: 'Texture2DArray', element: 'float4'});
     assert.deepEqual(hlslResourceType('Texture2DArray<float2>'), {kind: 'Texture2DArray', element: 'float2'});
     assert.deepEqual(new Set(hlslResourceMethods('Texture2DArray<float2>')),
-        new Set(['Load', 'Sample', 'SampleLevel', 'SampleGrad']));
+        new Set(['Load', 'Sample', 'SampleLevel', 'SampleGrad', 'SampleBias', 'SampleCmp', 'SampleCmpLevelZero', 'Gather', 'GetDimensions']));
     assert.equal(hlslResourceMethod({type: 'StructuredBuffer<float2>'}, 'SampleGrad'), undefined);
-    assert.equal(hlslResourceMethod({type: 'Texture2DArray<float2>'}, 'Load').parameters[0].type, 'int4');
-    assert.deepEqual(hlslResourceMethod({type: 'Texture2DArray<float2>'}, 'SampleGrad').parameters.slice(0, 4)
+    assert.equal(hlslResourceMethod({type: 'Texture2DArray<float2>'}, 'Load').overloads[0][0].type, 'int4');
+    assert.deepEqual(hlslResourceMethod({type: 'Texture2DArray<float2>'}, 'SampleGrad').overloads[0]
         .map(parameter => parameter.type), ['SamplerState', 'float3', 'float2', 'float2']);
 
     for (const type of ['Texture2D<float2>', 'Texture2DArray<float2>']) {
         const level = hlslResourceMethod({type}, 'SampleLevel');
         const grad = hlslResourceMethod({type}, 'SampleGrad');
-        assert.deepEqual([level.required, level.parameters.length], [3, 5]);
-        assert.deepEqual(level.parameters.slice(2).map(parameter => [parameter.type, Boolean(parameter.output)]),
+        assert.deepEqual(level.overloads.map(parameters => parameters.length), [3, 4, 5]);
+        assert.deepEqual(level.overloads.at(-1).slice(2).map(parameter => [parameter.type, Boolean(parameter.output)]),
             [['float', false], ['int2', false], ['uint', true]]);
-        assert.deepEqual([grad.required, grad.parameters.length], [4, 7]);
-        assert.deepEqual(grad.parameters.slice(4).map(parameter => [parameter.type, Boolean(parameter.output)]),
+        assert.deepEqual(grad.overloads.map(parameters => parameters.length), [4, 5, 6, 7]);
+        assert.deepEqual(grad.overloads.at(-1).slice(4).map(parameter => [parameter.type, Boolean(parameter.output)]),
             [['int2', false], ['float', false], ['uint', true]]);
     }
-    const indexed = 'arrayImage[0]';
-    const input = fixture([indexed]);
-    assert.equal(input.read(indexed).result?.type, undefined);
-    assert.deepEqual(input.issues, []);
+    const indexed = 'arrayImage[uint3(0, 0, 0)]';
+    const scalarIndex = 'arrayImage[0]';
+    const input = fixture([indexed, scalarIndex]);
+    assert.equal(input.read(indexed).result?.type?.type, 'float2');
+    assert.equal(input.read(scalarIndex).result?.invalid, true);
+    assert.deepEqual(input.issues.map(issue => issue.code), ['hlsl-invalid-index']);
 });
 
 test('reads Texture2D LOD/gradient and Texture2DArray sampling and load results', () => {

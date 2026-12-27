@@ -105,7 +105,8 @@ exports.run = async () => {
     await replaceCompletion(controls, 'TypedTexture.Load(int3(0, 0, 0)).y', 'y', ['x', 'y', 'r', 'g'], ['z', 'w']);
     await expectSignature(controls, 'TypedTexture.Load(int3(0, 0, 0))', 'int3',
         0, /^float2\s+Load\(/, 1);
-    await complete(controls, tokenRange(controls, 'ReadData.ProbeMissing', 'ProbeMissing').start, [], ['Sample', 'Load']);
+    await complete(controls, tokenRange(controls, 'ReadData.ProbeMissing', 'ProbeMissing').start,
+        ['Load', 'GetDimensions'], ['Sample', 'IncrementCounter', 'DecrementCounter']);
 
     const sample = await open('SampleExact.shader');
     const sampleOffset = await open('SampleOffset.shader');
@@ -137,12 +138,12 @@ exports.run = async () => {
     await replaceCompletion(loadOffset, ').r * 255; // PROBE', 'r', ['x', 'y', 'z', 'w']);
 
     await vscode.window.showTextDocument(structured);
-    await expectSignature(structured, 'ProbeBuffer[1].tone', '1', 0, /^ProbePayload operator\[\]\(uint index\)$/, 1);
+    await expectSignature(structured, 'ProbeBuffer[1].tone', '1', 0, /^const ProbePayload& operator\[\]\(uint index\)$/, 1);
     await replaceCompletion(structured, 'ProbeBuffer[1].tone', 'tone', ['tone', 'lanes'], ['Sample', 'Load'], 2);
     await vscode.window.showTextDocument(structuredSwizzle);
     await replaceCompletion(structuredSwizzle, 'lanes.y; // PROBE', 'y', ['x', 'y', 'z'], ['w']);
     await vscode.window.showTextDocument(writable);
-    await expectSignature(writable, '(uint)ProbeWrite[0].tone', '0', 0, /^ProbePayload operator\[\]\(uint index\)$/, 1);
+    await expectSignature(writable, '(uint)ProbeWrite[0].tone', '0', 0, /^ProbePayload& operator\[\]\(uint index\)$/, 1);
     await replaceCompletion(writable, '(uint)ProbeWrite[0].tone', 'tone', ['tone', 'lanes'], ['Sample', 'Load'], 2);
 
     const positiveNames = [
@@ -188,4 +189,90 @@ exports.run = async () => {
         assert.deepEqual(readFileSync(doc.uri.fsPath), bytes);
     }
     console.log('ADA_CHECK HLSL Texture2D signatures and typed results, buffer members, and resource diagnostics');
+    await resourceApi(open);
 };
+
+async function resourceApi(open) {
+    const clean = [];
+    const openClean = async name => {
+        const doc = await open(name);
+        clean.push(doc);
+        await vscode.window.showTextDocument(doc);
+        return doc;
+    };
+    const bias = await openClean('Bias.shader');
+    const sample = 'ProbeResource.SampleBias(ProbePointClampSampler, float2(0, 0), 0.5)';
+    await replaceCompletion(bias, sample, 'SampleBias', ['SampleBias', 'SampleCmp', 'Gather', 'GetDimensions'], ['Consume'], 7);
+    await expectSignature(bias, sample, '0.5', 2, /^float2 SampleBias\(SamplerState sampler, float2 location, float bias\)$/, 3);
+    await replaceCompletion(bias, sample + '.y', 'y', ['x', 'y', 'r', 'g'], ['z', 'w']);
+
+    const comparison = await openClean('Cmp.shader');
+    const cmp = 'ProbeResource.SampleCmp(ProbeLinearClampCompareSampler, float2(0, 0), 0.5)';
+    await expectSignature(comparison, cmp, 'ProbeLinearClampCompareSampler', 0,
+        /^float SampleCmp\(SamplerComparisonState sampler, float2 location, float compareValue\)$/, 3);
+
+    const gather = await openClean('CubeGatherStatus.shader');
+    const gatherCall = 'ProbeResource.Gather(ProbePointClampSampler, float3(1, 0, 0), status)';
+    await replaceCompletion(gather, gatherCall, 'Gather', ['Gather', 'SampleCmp', 'GetDimensions'], ['Load'], 2);
+    await replaceCompletion(gather, gatherCall + '.w', 'w', ['x', 'y', 'z', 'w'], []);
+    await expectSignature(gather, gatherCall, 'status', 2, /^float4 Gather\(SamplerState sampler, float3 location, out uint status\)$/, 3);
+
+    const volume = await openClean('VolumeLoad.shader');
+    const load = 'ProbeResource.Load(int4(0, 0, 0, 0), int3(0, 0, 0))';
+    await replaceCompletion(volume, load, 'Load', ['Load', 'SampleBias', 'GetDimensions'], ['SampleCmp', 'Gather'], 2);
+    await expectSignature(volume, load, 'int3(0, 0, 0)', 1, /^float2 Load\(int4 location, int3 offset\)$/, 2);
+
+    const dimensions = await openClean('DimsMip.shader');
+    const getDimensions = 'ProbeResource.GetDimensions(0, width, height, elements, levels)';
+    const mipSignature = /^void GetDimensions\(uint mipLevel, out float width, out float height, out float elements, out float levels\)$/;
+    await expectSignature(dimensions, getDimensions, '0', 0, mipSignature, 5);
+    await expectSignature(dimensions, getDimensions, 'levels', 4, mipSignature, 5);
+
+    const writable = await openClean('Write2D.compute');
+    await complete(writable, tokenRange(writable, 'RWTexture2D<float2> ProbeResource;', 'RWTexture2D').start,
+        ['RWTexture2D', 'TextureCube', 'ByteAddressBuffer', 'RWBuffer', 'AppendStructuredBuffer']);
+    await expectSignature(writable, 'ProbeResource[id.xy] =', 'id.xy', 0, /^float2 operator\[\]\(uint2 location\)$/, 1);
+    await replaceCompletion(writable, 'ProbeResource.Load(id.xy)', 'Load', ['Load', 'GetDimensions'], ['Sample', 'Gather']);
+    await replaceCompletion(writable, 'ProbeResource.Load(id.xy).y', 'y', ['x', 'y', 'r', 'g'], ['z', 'w']);
+
+    const typed = await openClean('BufferLoad.compute');
+    await expectSignature(typed, 'ProbeResource[0].y', '0', 0, /^float2 operator\[\]\(uint index\)$/, 1);
+    const bytes = await openClean('ByteLoad.compute');
+    await replaceCompletion(bytes, 'ProbeResource.Load4(0)', 'Load4', ['Load', 'Load2', 'Load3', 'Load4'], ['Store', 'Sample'], 4);
+    await expectSignature(bytes, 'ProbeResource.Load4(0)', '0', 0, /^uint4 Load4\(uint address\)$/, 1);
+    const consumed = await openClean('Consume.compute');
+    await replaceCompletion(consumed, 'ProbeResource.Consume().value', 'value', ['value'], ['x', 'Store'], 3);
+    const appended = await openClean('Append.compute');
+    await expectSignature(appended, 'ProbeResource.Append(payload)', 'payload', 0, /^void Append\(Payload value\)$/, 1);
+
+    const negatives = [
+        ['CmpSampler.shader', resource, 'SampleCmp(ProbePointClampSampler,', 'ProbePointClampSampler'],
+        ['CmpSwizzle.shader', 'hlsl-invalid-swizzle', '0.5).y;', 'y'],
+        ['GatherBadWidth.shader', resource, 'Gather(ProbePointClampSampler, float2(0, 0))', 'float2(0, 0)'],
+        ['DimsExpr.shader', resource, 'GetDimensions(width + 1, height)', 'width + 1'],
+        ['DimsReadOnly.shader', resource, 'GetDimensions(width, height)', 'width'],
+        ['DimsVector.shader', resource, 'GetDimensions(width, height)', 'width'],
+        ['DimsVoid.shader', member, 'GetDimensions(width, height).x', 'x'],
+        ['CubeLoad.shader', member, 'ProbeResource.Load(int4(0, 0, 0, 0))', 'Load'],
+        ['CubeGatherOffset.shader', resource, 'float3(1, 0, 0), int2(0, 0)', 'int2(0, 0)'],
+        ['Read2DIndexWide.shader', index, 'ProbeResource[uint3(0, 0, 0)]', 'uint3(0, 0, 0)'],
+        ['Write2DScalar.compute', index, 'ProbeResource[0].y', '0'],
+        ['ByteIndex.compute', index, 'ProbeResource[0]', '0'],
+        ['RWByteStoreWidth.compute', resource, 'Store4(0, uint2(1, 2))', 'uint2(1, 2)'],
+        ['AppendBad.compute', resource, 'Append(float2(1, 2))', 'float2(1, 2)']
+    ];
+    const bad = await Promise.all(negatives.map(async ([name, ...expected]) => [await open(name), expected]));
+    const originals = [...clean, ...bad.map(([doc]) => doc)]
+        .map(doc => [doc, doc.version, readFileSync(doc.uri.fsPath)]);
+    for (const [doc, expected] of bad) {
+        await vscode.window.showTextDocument(doc);
+        await expectDiagnostics(doc, [expected]);
+    }
+    for (const doc of clean) await expectDiagnostics(doc, []);
+    for (const [doc, version, bytes] of originals) {
+        assert.equal(doc.version, version);
+        assert.equal(doc.isDirty, false);
+        assert.deepEqual(readFileSync(doc.uri.fsPath), bytes);
+    }
+    console.log('ADA_CHECK HLSL expanded texture and buffer APIs, active overloads, return types, and diagnostic ranges');
+}
