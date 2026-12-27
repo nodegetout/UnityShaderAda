@@ -47,6 +47,24 @@ exports.run = async () => {
     const originals = [shader, compute, header, ambiguous].map(doc => [doc, readFileSync(doc.uri.fsPath)]);
     await vscode.extensions.getExtension('nodegetout.unity-shader-ada').activate();
 
+    await vscode.window.showTextDocument(shader);
+    const unsigned = 'SelectTone(1u)';
+    const unsignedAt = shader.positionAt(offsetOf(shader, unsigned) + unsigned.length - 1);
+    const automatic = await signature(shader, unsignedAt, 'Automatic API unsigned overload fallback',
+        result => result.signatures.length === 3);
+    assert.equal(automatic.activeSignature, 0);
+    assert.deepEqual(automatic.signatures.map(item => item.label).sort(), [
+        'float SelectTone(float scalarTone)', 'float SelectTone(float2 vectorTone)', 'float SelectTone(uint laneTone)'
+    ]);
+
+    // Both Passes include UnityCG, whose legacy API branches can redefine uint while the API is unknown.
+    for (const anchor of [unsigned, 'SelectWithDefault(1.0f)']) {
+        const position = shader.positionAt(offsetOf(shader, anchor));
+        assert.equal(await vscode.commands.executeCommand('unityShaderAda.selectVariantTarget', {graphicsApi: 'metal'}, {
+            uri: shader.uri.toString(), position, version: shader.version
+        }), true);
+    }
+
     for (const doc of [shader, compute]) {
         await vscode.window.showTextDocument(doc);
         for (const [call, parameter] of [
@@ -62,6 +80,8 @@ exports.run = async () => {
         }
         const chosen = await exact(doc, 'SelectWithDefault(1.0f)', 'float value', 2);
         assert.ok(chosen.label.includes('bias'));
+        const chosenVector = await exact(doc, 'SelectWithDefault(float2(1, 2))', 'float2 vectorValue', 2);
+        assert.ok(chosenVector.label.includes('bias'));
     }
 
     const editor = await vscode.window.showTextDocument(shader);
