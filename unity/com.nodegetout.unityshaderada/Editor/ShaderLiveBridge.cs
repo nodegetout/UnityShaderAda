@@ -462,9 +462,20 @@ namespace Nodegetout.UnityShaderAda
                 return;
             }
             // Querying support compiles this kernel on the Editor's graphics device
-            // without dispatching it.
-            var supported = shader.HasKernel(request.kernel) && shader.IsSupported(shader.FindKernel(request.kernel));
-            var diagnostics = Messages(ShaderUtil.GetComputeShaderMessages(shader), request.assetPath, request.kernel);
+            // without dispatching it. A fresh instance avoids reusing the imported
+            // object's kernel result when only a conditional include changed.
+            var probe = includeSource == null ? shader : UnityEngine.Object.Instantiate(shader);
+            bool supported;
+            Diagnostic[] diagnostics;
+            try
+            {
+                supported = probe.HasKernel(request.kernel) && probe.IsSupported(probe.FindKernel(request.kernel));
+                diagnostics = Messages(ShaderUtil.GetComputeShaderMessages(probe), request.assetPath, request.kernel);
+            }
+            finally
+            {
+                if (probe != shader) UnityEngine.Object.DestroyImmediate(probe);
+            }
             if (!MatchesSource(source, response.sourceSha256) || includeSource != null && !MatchesSource(includeSource, request.includeSha256))
             {
                 response.error = "The Compute Shader or shader include changed during compilation.";
