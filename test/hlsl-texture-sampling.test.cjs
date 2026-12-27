@@ -13,6 +13,7 @@ function fixture(expressions) {
         'SamplerComparisonState compareSample;',
         'struct Custom { float4 SampleGrad(float a) { return a; } };',
         'void Run(Custom custom) {',
+        '    uint status;',
         ...expressions.map(expression => '    ' + expression + ';'),
         '}'
     ].join('\r\n')};
@@ -51,10 +52,16 @@ test('reads Texture2D LOD/gradient and Texture2DArray sampling and load results'
     const cases = [
         ['image.SampleLevel(linearSample, float2(0.5f, 0.5f), 0)', 'float2'],
         ['image.SampleGrad(linearSample, float2(0.5f, 0.5f), float2(1, 0), float2(0, 1))', 'float2'],
+        ['image.SampleLevel(linearSample, 0.5f, float2(0, 1))', 'float2'],
+        ['image.SampleGrad(linearSample, float3(0, 0, 1), 1.0f, float3(0, 1, 2))', 'float2'],
         ['untypedArray.Sample(linearSample, float3(0, 0, 1))', 'float4'],
         ['arrayImage.SampleLevel(linearSample, float3(0, 0, 1), 0)', 'float2'],
         ['arrayImage.SampleGrad(linearSample, float3(0, 0, 1), float2(1, 0), float2(0, 1))', 'float2'],
-        ['arrayImage.Load(int4(0, 0, 1, 0))', 'float2']
+        ['arrayImage.Sample(linearSample, float4(0, 0, 1, 0))', 'float2'],
+        ['arrayImage.SampleLevel(linearSample, 0.0f, 0)', 'float2'],
+        ['arrayImage.SampleGrad(linearSample, float3(0, 0, 1), 1.0f, float3(0, 1, 2))', 'float2'],
+        ['arrayImage.Load(int4(0, 0, 1, 0))', 'float2'],
+        ['arrayImage.Load(int4(0, 0, 1, 0), int2(0, 0), status)', 'float2']
     ];
     const input = fixture(cases.map(([expression]) => expression));
     for (const [expression, type] of cases) {
@@ -71,7 +78,9 @@ test('reports only known-invalid resource arguments at their actual physical spa
         ['arrayImage.Sample(linearSample, float2(0, 0))', 'float2(0, 0)'],
         ['arrayImage.SampleLevel(linearSample, float2(0, 1), 0)', 'float2(0, 1)'],
         ['arrayImage.SampleGrad(linearSample, float2(0, 1), float2(1, 0), float2(0, 1))', 'float2(0, 1)'],
-        ['arrayImage.Load(int3(0, 0, 1))', 'int3(0, 0, 1)']
+        ['arrayImage.SampleGrad(linearSample, float3(0, 0, 1), float1(1), float2(0, 1))', 'float1(1)'],
+        ['arrayImage.Load(int3(0, 0, 1))', 'int3(0, 0, 1)'],
+        ['arrayImage.Load(int4(0, 0, 1, 0), int2(0, 0), 7u)', '7u']
     ];
     const quiet = ['missing.SampleGrad(compareSample, 0, 0, 0)', 'custom.SampleGrad(0)'];
     const input = fixture([...bad.map(([expression]) => expression), ...quiet]);
