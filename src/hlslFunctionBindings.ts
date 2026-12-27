@@ -2,6 +2,7 @@ import { cleanHlsl, hlslTokens } from './hlslSignatures';
 import { hlslNumericShape } from './hlslNumericTypes';
 import { hlslPragmaEntries, type HlslPragmaEntry } from './hlslPragmaEntries';
 import {parseHlslParameter, type HlslParameter} from './hlslParameterSyntax';
+import {hlslNamespaceAt, hlslNamespaceQualifier, hlslNamespaceScopes} from './hlslNamespaces';
 import { Segment, withoutComments } from './shader';
 
 interface OffsetRange { start: number; end: number }
@@ -25,6 +26,7 @@ export interface HlslFunctionDeclaration extends Occurrence {
     returnTypeRange?: OffsetRange;
     prototype: boolean;
     qualified: boolean;
+    namespace?: string;
     definition?: OffsetRange & {body: number};
 }
 
@@ -32,6 +34,8 @@ export interface HlslFunctionCall extends Occurrence {
     arguments: (OffsetRange & {type?: string})[];
     list: HlslParameterList;
     qualified: boolean;
+    namespace?: string;
+    namespaceQualifier?: string;
     close: number;
 }
 
@@ -193,14 +197,16 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
     const declarations: HlslFunctionDeclaration[] = [];
     const calls: HlslFunctionCall[] = [];
     const constructors: HlslConstructorCall[] = [];
-    const scopes: boolean[] = [];
+    const scopes: ('namespace' | 'type' | 'body')[] = [];
+    const namespaces = hlslNamespaceScopes(segment);
     let statement = 0;
     for (let i = 0; i < tokens.length; i++) {
         const name = word(i);
         if (/^[;{}]$/.test(name) || /^(?:CG|HLSL)(?:PROGRAM|INCLUDE)$|^(?:ENDCG|ENDHLSL)$/.test(name)) {
             if (name === '{') {
                 const prefix = source.slice(tokens[statement]?.index, tokens[i].index);
-                scopes.push(/^\s*(?:namespace|struct|class|interface)\b/.test(prefix));
+                const kind = /^\s*(namespace|struct|class|interface)\b/.exec(prefix)?.[1];
+                scopes.push(kind === 'namespace' ? 'namespace' : kind ? 'type' : 'body');
             }
             if (name === '}') scopes.pop();
             statement = i + 1;
@@ -226,9 +232,13 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
         }
 
         const start = segment.offset + tokens[i].index!;
+        const declaredNamespace = namespaces.length > 1 ? hlslNamespaceAt(namespaces, start).path : '';
+        const qualifier = hlslNamespaceQualifier(tokens, i);
+        const namespace = declaredNamespace && (!scopes.includes('type') || qualifier !== undefined) &&
+            !['.', '->'].includes(word(i - 1)) ? declaredNamespace : undefined;
         const occurrence = {name, start, end: start + name.length,
             conditional: parsed.ranges.some(range => range.start <= start && start < range.end),
-            qualified: scopes.some(Boolean) || qualifiedBy.includes(word(i - 1))};
+            qualified: scopes.some(scope => scope !== 'body') || qualifiedBy.includes(word(i - 1))};
         const numeric = generic === undefined ? name : tokens.slice(i, open).map(token => token[0]).join('');
         const closingOffset = segment.offset + tokens[end].index + 1;
         const argumentRanges = () => arguments_.map(([first, last]) => {
@@ -272,7 +282,8 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
                 const bodyEnd = word(after) === '{' ? close.get(after) : undefined;
                 const definition = bodyEnd === undefined ? undefined : {start: segment.offset + tokens[statement].index,
                     body: segment.offset + tokens[after].index, end: segment.offset + tokens[bodyEnd].index + 1};
-                declarations.push({...occurrence, qualified: occurrence.qualified || scopes.includes(false), parameters, list: list(),
+                declarations.push({...occurrence, qualified: occurrence.qualified || scopes.includes('body'), parameters, list: list(),
+                    ...(namespace && qualifier === undefined && !scopes.includes('body') ? {namespace} : {}),
                     ...(semantic ? {semantic: true} : {}), ...(prefix.includes('[') ? {attributed: true} : {}),
                     ...(/\b(?:extern|export)\b/.test(namePrefix) ? {external: true} : {}),
                     ...(identifier.test(type) ? {returnType: type} : {}),
@@ -284,7 +295,8 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
             continue;
         }
 
-        calls.push({...occurrence, close: closingOffset, arguments: argumentRanges(), list: list()});
+        calls.push({...occurrence, close: closingOffset, arguments: argumentRanges(), list: list(),
+            ...(namespace ? {namespace} : {}), ...(qualifier !== undefined ? {namespaceQualifier: qualifier} : {})});
     }
     return {declarations, calls, constructors, entries: parsed.entries, includes: parsed.includes, macroNames: [...parsed.macroNames],
         uncertainNames: [...parsed.uncertainNames], balanced};

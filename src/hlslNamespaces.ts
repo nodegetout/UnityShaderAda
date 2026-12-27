@@ -54,6 +54,23 @@ export function hlslNamespaceQualifier(tokens: readonly RegExpMatchArray[], inde
     }
 }
 
+export function enclosingHlslNamespaces(namespace: string) {
+    const parts = namespace ? namespace.split('::') : [];
+    return Array.from({length: parts.length + 1}, (_, depth) => parts.slice(0, parts.length - depth).join('::'));
+}
+
+export function joinHlslNamespace(outer: string, inner: string) {
+    return outer && inner ? outer + '::' + inner : outer || inner;
+}
+
+export function resolveHlslNamespace(qualifier: string, namespace: string, exists: (name: string) => boolean) {
+    if (qualifier.startsWith('::')) {
+        const absolute = qualifier.slice(2);
+        return !absolute || exists(absolute) ? absolute : undefined;
+    }
+    return enclosingHlslNamespaces(namespace).map(parent => joinHlslNamespace(parent, qualifier)).find(exists);
+}
+
 export function hlslNamespaceCompletion(source: string, offset: number, segment: Segment) {
     const line = Math.max(source.lastIndexOf('\n', offset - 1), source.lastIndexOf('\r', offset - 1));
     const prefix = source.slice(Math.max(segment.offset, line + 1), offset);

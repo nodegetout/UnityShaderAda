@@ -1,6 +1,7 @@
 import {scanHlslDirectives, scanHlslFunctionBindings} from './hlslFunctionBindings';
 import {parseHlslParameter} from './hlslParameterSyntax';
 import {hlslSignatureArguments} from './hlslSignatureArgument';
+import {bestHlslOverloads} from './hlslOverloadResolution';
 import {activeHlslCallSite, type HlslSignature} from './hlslSignatures';
 import type {Segment} from './shader';
 
@@ -29,9 +30,9 @@ export function hlslActiveSignature(signatures: readonly HlslSignature[], segmen
     const typedSegment = complete ? segment : {...segment, text: segment.text.slice(0, offset - segment.offset) + call.closing};
     const types = arguments_.map(hlslSignatureArguments(typedSegment, macros).exact);
     if (!types.some(Boolean) || complete && types.some(type => type === undefined)) return fallback;
-    const exact = candidates.filter(({parameters}) => types.every((type, index) => {
-        const parameter = parameters[index];
-        return !type || parameter?.type === type && parameter.qualifier !== 'out' && parameter.qualifier !== 'inout';
-    }));
-    return exact.length === 1 ? exact[0].index : fallback;
+    const parsed = candidates.flatMap(candidate => candidate.parameters.every(parameter => parameter !== undefined) ?
+        [{index: candidate.index, parameters: candidate.parameters}] : []);
+    if (parsed.length !== candidates.length) return fallback;
+    const winners = bestHlslOverloads(parsed, types, !complete);
+    return winners.length === 1 ? winners[0].index : fallback;
 }

@@ -1,0 +1,56 @@
+import {hlslNumericShape} from './hlslNumericTypes';
+
+interface Parameter {
+    type: string;
+    hasDefault: boolean;
+    qualifier?: 'in' | 'out' | 'inout';
+}
+
+interface Overload {parameters: readonly Parameter[]}
+
+const arithmeticType = /^(int|uint|float)(?:[1-4](?:x[1-4])?)?$/;
+type Rank = number | 'unknown' | 'incompatible';
+
+function conversion(type: string | undefined, target: Parameter): Rank {
+    if (type === undefined) return 'unknown';
+    if (type === target.type) return 0;
+    const fromBase = arithmeticType.exec(type)?.[1];
+    const toBase = arithmeticType.exec(target.type)?.[1];
+    const from = fromBase && hlslNumericShape(type);
+    const to = toBase && hlslNumericShape(target.type);
+    if (!from || !to) return 'unknown';
+    if (target.qualifier === 'out' || target.qualifier === 'inout') return 'unknown';
+    const fromScalar = from.rows === 1 && from.columns === 1;
+    const toScalar = to.rows === 1 && to.columns === 1;
+    const sameBase = fromBase === toBase;
+    if (from.rows === to.rows && from.columns === to.columns) {
+        if (sameBase) return 1;
+        return fromBase === 'float' || toBase === 'float' ? 2 : 1;
+    }
+    if (fromScalar) return sameBase ? 1 : 'unknown';
+    if (toScalar) return sameBase ? 3 : 'unknown';
+    if (from.kind !== to.kind) return 'unknown';
+    if (to.rows > from.rows || to.columns > from.columns) return 'incompatible';
+    return sameBase ? 3 : 'unknown';
+}
+
+/** Preserve incomparable overloads. A better conversion on one argument cannot outweigh a worse one on another. */
+export function bestHlslOverloads<T extends Overload>(candidates: readonly T[], types: readonly (string | undefined)[],
+    partial = false): T[] {
+    const viable = candidates.flatMap(candidate => {
+        if (candidate.parameters.length < types.length || !partial &&
+            candidate.parameters.slice(types.length).some(parameter => !parameter.hasDefault)) return [];
+        const ranks = types.map((type, index) => conversion(type, candidate.parameters[index]));
+        if (ranks.includes('incompatible')) return [];
+        return [{candidate, ranks}];
+    });
+    return viable.filter(({ranks}) => !viable.some(other => {
+        let better = false;
+        for (const [index, rank] of ranks.entries()) {
+            const alternative = other.ranks[index];
+            if (typeof rank !== 'number' || typeof alternative !== 'number' || alternative > rank) return false;
+            better ||= alternative < rank;
+        }
+        return better;
+    })).map(({candidate}) => candidate);
+}

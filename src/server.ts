@@ -856,7 +856,8 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
     if (/\.\s*$/.test(segments[0].text.slice(0, start - segments[0].offset))) return;
     const qualified = hlslNamespaceCompletion(source, end, segments[0]);
     if (qualified && !/^\s*\(/.test(source.slice(end))) return;
-    if (!view) {
+    const scoped = qualified || hlslNamespaceAt(hlslNamespaceScopes(segments[0]), offset).path;
+    if (!view || scoped) {
         const semantic = await functionShaderBinding(doc, offset, token, false);
         if (semantic) {
             if (semantic.index.ambiguous) return [];
@@ -865,6 +866,7 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
                 return Location.create(semantic.uri(snapshot), sourceRange(semantic.document(snapshot), span));
             }
         }
+        if (scoped) return [];
     }
     if (view && evaluated) {
         for (const file of [view, ...evaluated.analysis.sources.filter(source => source !== view)]) {
@@ -1250,16 +1252,17 @@ async function projectHlslSymbolBinding(doc: TextDocument, offset: number, token
 }
 
 async function functionShaderBinding(doc: TextDocument, offset: number, token: CancellationToken, wholeProject: boolean,
-    newName?: string) {
+    newName?: string, includeCandidates = false) {
     const segment = refactorSegment(doc, offset);
     const selection = segment && hlslFunctionSelection(segment, offset);
     if (!segment || !selection) return;
     const workspace = await hlslRefactorWorkspace(doc, segment, offset, token, wholeProject);
     if (!workspace) return;
     const {file, inputs, standaloneInclude, activePrograms} = workspace;
-    let index = await indexHlslFunction(selection, file, inputs, newName);
+    const ranked = {...inputs, rankOverloads: true, includeCandidates};
+    let index = await indexHlslFunction(selection, file, ranked, newName);
     if (!index && !inputs.cancelled() && standaloneInclude)
-        index = await indexHlslFunction(selection, file, {...inputs, programs: activePrograms}, newName);
+        index = await indexHlslFunction(selection, file, {...ranked, programs: activePrograms}, newName);
     if (!index || inputs.cancelled()) return;
     return {...workspace, selection, index};
 }
@@ -2155,9 +2158,17 @@ connection.onSignatureHelp(async (request, token) => {
     const relativeOffset = offset - scope.offset;
     const call = activeHlslCallSite(scope.text, relativeOffset);
     if (!call) return;
+    const name = scope.offset + call.start;
+    const qualified = call.qualified && hlslNamespaceCompletion(source, name + call.name.length, scope);
+    const scoped = qualified || !call.qualified && hlslNamespaceAt(hlslNamespaceScopes(scope), name).path;
+    const callable = scoped && await functionShaderBinding(doc, name, token, false, undefined, true);
+    if (scoped && !callable) return;
     const candidates = await hlslCandidates(doc, segments, evaluated, token, {documentation: true});
     if (token.isCancellationRequested) return;
-    const sourceSignatures = hlslSignatures(candidates, call.name);
+    const scopedSignatures = callable ? (callable.index.visible ?? []).flatMap(item => item.segment ?
+        hlslSignatures([{...item.segment, originalText: item.source.text}], call.name, item.token.start).map(value => ({item, value})) : []) : undefined;
+    const signatureItems = scopedSignatures ? [...new Map(scopedSignatures.map(item => [item.value.label, item])).values()] : undefined;
+    const sourceSignatures = signatureItems?.map(item => item.value) ?? hlslSignatures(candidates, call.name);
     const intrinsic = !sourceSignatures.length && !call.qualified &&
         !view?.cursorMacros?.has(call.name) && !macroDeclarations(candidates).has(call.name) ? hlslIntrinsic(call.name) : undefined;
     const signatures = intrinsic?.signatures ?? sourceSignatures;
@@ -2166,7 +2177,11 @@ connection.onSignatureHelp(async (request, token) => {
     const uncertain = view?.uncertain.some(range => range.start <= offset && offset < range.end);
     const macros = !intrinsic && !uncertain && signatures.length > 1 ? macroDeclarations(candidates) : undefined;
     if (macros) for (const name of view?.cursorMacros?.keys() ?? []) macros.add(name);
-    const activeSignature = macros ? hlslActiveSignature(signatures, scope, offset, macros, call) : fallback;
+    const preferred = callable && callable.index.active;
+    const scopedIndex = preferred && signatureItems?.findIndex(({item}) =>
+        item.source.file === preferred.source.file && item.token.start === preferred.token.start);
+    const activeSignature = typeof scopedIndex === 'number' && scopedIndex >= 0 ? scopedIndex
+        : !scoped && macros ? hlslActiveSignature(signatures, scope, offset, macros, call) : fallback;
     const count = signatures[activeSignature].parameters.length;
     return {
         signatures: signatures.map(signature => {
