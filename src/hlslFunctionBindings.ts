@@ -1,5 +1,6 @@
 import { cleanHlsl, hlslTokens } from './hlslSignatures';
 import { hlslNumericShape } from './hlslNumericTypes';
+import { hlslPragmaEntries, type HlslPragmaEntry } from './hlslPragmaEntries';
 import { Segment, withoutComments } from './shader';
 
 interface OffsetRange { start: number; end: number }
@@ -49,9 +50,7 @@ export interface HlslConstructorCall extends Occurrence {
     close: number;
 }
 
-export interface HlslEntryReference extends Occurrence {
-    stage: 'vertex' | 'fragment' | 'surface' | 'kernel';
-}
+export interface HlslEntryReference extends Occurrence, HlslPragmaEntry {}
 
 export interface HlslInclude {
     start: number;
@@ -131,11 +130,9 @@ export function scanHlslDirectives(segment: Segment) {
             complete = false;
         }
         if (command === 'pragma') {
-            const entry = /^[ \t]*#[ \t]*pragma[ \t]+(vertex|fragment|surface|kernel)[ \t]+([A-Za-z_]\w*)\b/.exec(raw);
-            if (entry) {
-                const offset = start + entry[0].length - entry[2].length;
-                entries.push({name: entry[2], start: offset, end: offset + entry[2].length,
-                    stage: entry[1] as HlslEntryReference['stage'], conditional: depth > 0});
+            const references = hlslPragmaEntries(raw, start);
+            if (references.length) {
+                entries.push(...references.map(reference => ({...reference, conditional: depth > 0})));
                 continue;
             }
         }
