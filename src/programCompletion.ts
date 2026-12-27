@@ -1,4 +1,4 @@
-import { isShaderEntryCompletion } from './hlslPragmaEntries';
+import { hlslLogicalLinePrefix, isShaderEntryCompletion } from './hlslPragmaEntries';
 import { unknownMacro } from './preprocessor';
 import { visibleMacros } from './macroCompletion';
 import { Segment } from './shader';
@@ -10,6 +10,7 @@ type ProgramItem = SourceSymbol | {name: string; kind: 'macro' | 'keyword'; deta
 export interface ProgramCompletion {
     items: ProgramItem[];
     useLanguageKeywords: boolean;
+    entryCompletion?: true;
 }
 
 export function programCompletion(source: string, segments: Segment[], offset: number,
@@ -19,10 +20,10 @@ export function programCompletion(source: string, segments: Segment[], offset: n
         text: source.slice(segment.offset, segment.offset + segment.text.length)
     }));
     if (!active) return {items: [], useLanguageKeywords: true};
-    const line = source.slice(source.lastIndexOf('\n', offset - 1) + 1, offset);
-    if (isShaderEntryCompletion(source, offset)) {
+    const line = hlslLogicalLinePrefix(source, offset);
+    if (isShaderEntryCompletion(line)) {
         const items = visibleSourceSymbols([active, ...shared], offset, true);
-        return {items, useLanguageKeywords: false};
+        return {items, useLanguageKeywords: false, entryCompletion: true};
     }
     const condition = /^[ \t]*#[ \t]*(?:if|elif|ifdef|ifndef)\b/.test(line);
     const undef = /^[ \t]*#[ \t]*undef\b/.test(line);

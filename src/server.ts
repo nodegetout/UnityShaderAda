@@ -1620,7 +1620,20 @@ connection.onCompletion(async (request, token) => {
                 .map(label => ({label, kind: CompletionItemKind.Keyword}));
         }
     }
-    const {items, useLanguageKeywords} = programCompletion(source, embedded, offset, variant);
+    const {items, useLanguageKeywords, entryCompletion} = programCompletion(source, embedded, offset, variant);
+    if (entryCompletion) {
+        const functions = new Map(items.map(item => [item.name, item]));
+        const sources = await hlslCandidates(doc, embedded, evaluated, token);
+        for (const segment of sources) {
+            if (segment.uri === doc.uri) continue;
+            for (const item of visibleSourceSymbols([segment], offset, true)) {
+                if (!functions.has(item.name)) functions.set(item.name, item);
+            }
+        }
+        if (token.isCancellationRequested) return [];
+        return [...functions.values()].map(item => ({label: item.name,
+            kind: CompletionItemKind.Function, detail: item.detail}));
+    }
     const method = active && hlslMethodAt(active, offset);
     const locals = method ? visibleSourceSymbols([method.segment], offset).filter(symbol => symbol.value) : [];
     const merged = new Map(items.map(item => [item.name, item]));

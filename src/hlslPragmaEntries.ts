@@ -42,14 +42,17 @@ export function hlslPragmaEntries(text: string, offset: number): HlslPragmaEntry
     return entries;
 }
 
-export function isShaderEntryCompletion(source: string, offset: number) {
+export function hlslLogicalLinePrefix(source: string, offset: number) {
     let start = source.lastIndexOf('\n', offset - 1) + 1;
     while (start > 0) {
         const previousEnd = source[start - 2] === '\r' ? start - 3 : start - 2;
         if (source[previousEnd] !== '\\') break;
         start = source.lastIndexOf('\n', previousEnd - 1) + 1;
     }
-    const line = logicalPragma(source.slice(start, offset));
+    return logicalPragma(source.slice(start, offset));
+}
+
+export function isShaderEntryCompletion(line: string) {
     const prefix = surfacePrefix.exec(line);
     return entryCompletion.test(line) || Boolean(prefix && surfaceCompletion.test(line.slice(prefix[0].length)));
 }
