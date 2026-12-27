@@ -17,7 +17,9 @@ The graphics rows below matched on Metal in Unity `2022.3.62f3`, `6000.7.1f1`, a
 | No explicit target or resource requirement | `25` |
 | `target 2.0` | `20` |
 | `target 3.0` | `30` |
-| `target 4.6` | `45` |
+| `target 3.5` or `target 4.0` | `35` |
+| `target 4.6` or `target 5.0` | `45` |
+| `target 4.5` and conditional `target 5.0 HIGHER` | `45` off and on |
 | `target 3.0` and `target 4.5`, either order | `45` |
 | `target 3.0` and conditional `target 4.5 HIGH` | `30` off, `45` on |
 | `target 4.5` and conditional `target 3.0 LOW` | `45` off and on |
