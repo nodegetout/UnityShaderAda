@@ -74,13 +74,15 @@ exports.run = async () => {
     const fixtures = new Map([a, b, header, compute].map(uri => [uri, readFileSync(uri.fsPath, 'utf8')]));
     const source = uri => fixtures.get(uri);
     const loc = (uri, anchor, token) => range(uri, source(uri), anchor, token);
-    await vscode.extensions.getExtension('nodegetout.unity-shader-ada').activate();
+    const extension = vscode.extensions.getExtension('nodegetout.unity-shader-ada');
+    assert.ok(extension);
 
     for (const uri of fixtures.keys()) {
         assert.ok(!vscode.workspace.textDocuments.some(doc => doc.uri.toString() === uri.toString()),
             'Fixture should initially be closed: ' + uri.fsPath);
     }
     await expectSymbols(shaderName, [loc(a, 'Shader "' + shaderName + '"', shaderName), loc(b, 'Shader "' + shaderName + '"', shaderName)]);
+    assert.equal(extension.isActive, true, 'Workspace search should work on cold startup before opening any shader');
     await expectSymbols(shaderName + '/NORTH', [loc(a, 'Name "North"', 'North'), loc(b, 'Name "North"', 'North')]);
     await expectSymbols('_IndexedTint', [loc(a, '_IndexedTint ("Tint"', '_IndexedTint'), loc(b, '_IndexedTint ("Tint"', '_IndexedTint')]);
     await expectSymbols('SharedCurve', [loc(a, 'float SharedCurve(float value)', 'SharedCurve'), loc(b, 'float SharedCurve(float value)', 'SharedCurve')]);
