@@ -16,7 +16,9 @@ export function setupHlslDocEditor(context: vscode.ExtensionContext) {
         if (!update) return;
         const range = new vscode.Range(document.positionAt(update.start), document.positionAt(update.end));
         const applied = await editor.edit(builder => builder.replace(range, update.text), {undoStopBefore: false, undoStopAfter: true});
-        if (!applied || document.version !== version + 1 || vscode.window.activeTextEditor !== editor) return;
+        if (!applied || document.version !== version + 1 || vscode.window.activeTextEditor !== editor || !editor.selection.isEmpty) return;
+        const current = document.offsetAt(editor.selection.active);
+        if (current < update.start || current > update.start + update.text.length) return;
         const cursor = document.positionAt(update.cursor);
         editor.selection = new vscode.Selection(cursor, cursor);
     }));

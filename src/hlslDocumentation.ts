@@ -27,7 +27,7 @@ function adjacentComment(source: string, start: number): string[] | undefined {
         const index = token.index;
         const eligible = !occupied;
         occupied = true;
-        const lineDoc = eligible && /^\/\/[!/](?![</])/.test(raw);
+        const lineDoc = eligible && (/^\/\/[!/](?![</])/.test(raw) || /^\/\/\/<(?:summary|param|returns)\b/.test(raw));
         const blockDoc = eligible && /^\/\*[!*](?!<)/.test(raw) && raw.length >= 5 && raw.endsWith('*/');
         if (!lineDoc && !blockDoc) {
             comment = undefined;
