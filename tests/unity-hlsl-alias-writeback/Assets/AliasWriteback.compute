@@ -1,0 +1,19 @@
+#pragma kernel ObserveAliasWriteback
+#include "AliasWriteback.hlsl"
+
+RWStructuredBuffer<uint> Output;
+
+[numthreads(1, 1, 1)]
+void ObserveAliasWriteback(uint3 id : SV_DispatchThreadID) {
+    Links::CrossAlias localTone = Links::CrossAlias(1, 2);
+    int outputValue = 3;
+    int updateValue = 3;
+    float vectorShade = Scope::Shade(localTone);
+    float scalarShade = Scope::Shade(1.0f);
+    Scope::Write(outputValue);
+    Scope::Update(updateValue);
+    Output[0] = (uint)vectorShade;
+    Output[1] = (uint)scalarShade;
+    Output[2] = (uint)outputValue;
+    Output[3] = (uint)updateValue;
+}
