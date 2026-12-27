@@ -111,3 +111,22 @@ test('requires an actual macro expansion to prove a binding in its replacement l
         assert.equal(indexHlslSymbol([graph], program, declaration, 'RENAMED').safe, false, use);
     }
 });
+
+test('allows rename when a replacement binding is proven in one Pass and dormant in another', async () => {
+    const lines = [
+        '#define SOURCE 1',
+        '#include "Aliases.hlsl"',
+        '#if INVOKE_ALIAS',
+        'float Read() { return ALIAS; }',
+        '#endif'
+    ];
+    const aliases = ['#define ALIAS SOURCE'];
+    const proven = await graphFor(lines, aliases, {macros: new Map([['INVOKE_ALIAS', '1']])});
+    const dormant = await graphFor(lines, aliases);
+    const definition = position(proven.source, '#define SOURCE 1', 'SOURCE');
+    const replacement = position(proven.shared, '#define ALIAS SOURCE', 'SOURCE');
+    assert.equal(hlslGraphOccurrence(dormant.graph, header, replacement), undefined);
+    const combined = indexHlslSymbol([proven.graph, dormant.graph], program, definition, 'RENAMED');
+    assert.equal(combined.safe, true);
+    assert.ok(combined.occurrences.some(site => site.file === header && site.start === replacement));
+});
