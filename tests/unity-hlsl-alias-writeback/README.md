@@ -7,6 +7,8 @@ The runner compiles separate HLSL Shader cases in a temporary Built-in project a
 | Chained namespace aliases for vector, matrix, and struct types | Select the matching underlying-type overload |
 | Alias local, formal parameter, constructor and cast | Preserve the expected vector overload selection |
 | Two definitions using an alias and its underlying vector, matrix, or struct type | Call is ambiguous |
+| Namespace-distinct structs with identical single-field layouts | A sole foreign-layout overload accepts the argument, and assignment between the structs succeeds. Competing overloads for both types are ambiguous with either struct argument. |
+| `typedef float2 Pair[2]` and plain `float2[2]` | Calls succeed in both directions. Competing alias/underlying overloads are ambiguous. Different extents select the matching extent in the tested pair. |
 | Function-local typedef shadowing an outer typedef | The nearer alias determines overload selection |
 | Same-shape scalar and vector numeric `out` and `inout` | Tested conversions write back to the caller with expected values |
 | Exact `in uint` versus converted `out float` for a uint variable | Selects `in uint` |

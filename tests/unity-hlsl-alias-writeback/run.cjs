@@ -70,6 +70,8 @@ try {
         AliasStructExact: 17, AliasShadow: 29, OutFloatToUint: 17, OutUintToFloat: 29, OutIntToUint: 17,
         InoutFloatToUint: 19, InoutUintToFloat: 31, OutVectorNumeric: 29, InoutVectorNumeric: 31,
         ExactInVsConvertedOut: 29, ConvertedOutVsConvertedIn: 29, ConvertedOutVsConvertedInReversed: 17,
+        NominalImplicitArgument: 29, NominalImplicitAssign: 29, ArrayAliasToPlainParameter: 29,
+        PlainArrayToAliasParameter: 29, ArrayExtentCompetition: 17,
         TwoConvertedOut: 29, TwoConvertedOutReordered: 29, TwoConvertedInout: 29, TwoConvertedInoutReordered: 29,
     };
     const expectedErrors = {
@@ -77,6 +79,9 @@ try {
         AliasDuplicateMatrix: 'ambiguous function call',
         AliasDuplicateStruct: 'ambiguous function call',
         CrossedDirections: 'ambiguous function call',
+        NominalExactBuilt: 'ambiguous function call',
+        NominalExactAlt: 'ambiguous function call',
+        ArrayAliasDuplicate: 'ambiguous function call',
         OutputOnlyConst: 'out parameters require l-value arguments',
         OutputOnlyTemporary: 'l-value specifies const object',
         InoutOutputShape: "cannot implicitly convert output parameter from 'float2' to 'uint4'",

@@ -31,6 +31,16 @@ const inoutNumeric = [
     'float Pick(inout float value) { value += 17.75; return 17; }',
     'float Pick(inout uint value) { value += 29; return 29; }',
 ];
+const nominal = [
+    'namespace Built { struct Payload { float x; }; }',
+    'namespace Alt { struct Payload { float x; }; }',
+];
+const nominalOverloads = [
+    ...nominal,
+    'float Pick(Built::Payload value) { return value.x + 16; }',
+    'float Pick(Alt::Payload value) { return value.x + 28; }',
+];
+const arrayAlias = 'typedef float2 Pair[2];';
 const cases = {
     AliasLocal: [aliasOverloads, 'Links::CrossAlias value = float2(1, 2); return Pick(value);'],
     AliasFormal: [[...aliasOverloads, 'float Helper(Links::CrossAlias value) { return Pick(value); }'], 'return Helper(float2(1, 2));'],
@@ -89,6 +99,19 @@ const cases = {
         'Pick(1u); return 0;'],
     InoutOutputShape: [['void Pick(inout float2 value) { value += float2(17, 29); }'],
         'uint4 value = uint4(0, 0, 0, 0); Pick(value); return (float)value.y;'],
+    NominalExactBuilt: [nominalOverloads, 'Built::Payload value; value.x = 1; return Pick(value);'],
+    NominalExactAlt: [nominalOverloads, 'Alt::Payload value; value.x = 1; return Pick(value);'],
+    NominalImplicitArgument: [[...nominal, 'float Pick(Alt::Payload value) { return value.x + 28; }'],
+        'Built::Payload value; value.x = 1; return Pick(value);'],
+    NominalImplicitAssign: [nominal, 'Built::Payload value; value.x = 1; Alt::Payload other = value; return other.x + 28;'],
+    ArrayAliasToPlainParameter: [[arrayAlias, 'float Pick(float2 values[2]) { return values[1].y; }'],
+        'Pair value; value[0] = 0; value[1] = float2(17, 29); return Pick(value);'],
+    PlainArrayToAliasParameter: [[arrayAlias, 'float Pick(Pair values) { return values[1].y; }'],
+        'float2 value[2]; value[0] = 0; value[1] = float2(17, 29); return Pick(value);'],
+    ArrayAliasDuplicate: [[arrayAlias, 'float Pick(Pair values) { return 17; }', 'float Pick(float2 values[2]) { return 29; }'],
+        'Pair value; value[0] = 0; value[1] = 0; return Pick(value);'],
+    ArrayExtentCompetition: [[arrayAlias, 'float Pick(Pair values) { return 17; }', 'float Pick(float2 values[3]) { return 29; }'],
+        'float2 value[2]; value[0] = 0; value[1] = 0; return Pick(value);'],
 };
 
 function shaderSource(name, [declarations, body]) {
