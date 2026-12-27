@@ -3,6 +3,7 @@ import {hlslMethodAt, hlslStructs, HlslMemberAccess, HlslStruct} from './hlslMem
 import {Segment} from './shader';
 import {hlslVisibleSymbolLookup, type SourceSymbol} from './sourceSymbols';
 import {hlslNamespaceAt, hlslNamespaceScopes} from './hlslNamespaces';
+import {hlslResourceType} from './hlslResources';
 
 interface Span { start: number; end: number }
 const identifier = /^[A-Za-z_]\w*$/;
@@ -18,6 +19,8 @@ export interface HlslMemberSource extends Segment {
 export interface HlslMemberType {
     type: string;
     declaration?: {uri: string; name: string; start: number};
+    resourceElement?: HlslMemberType;
+    bufferElement?: boolean;
 }
 
 export type HlslMemberTypeResolver = (source: HlslMemberSource, offset: number, type: string) => HlslMemberType | undefined;
@@ -151,7 +154,13 @@ export function hlslMemberLookup(program: readonly Segment[], uri: string, sourc
         const method = methodAt(offset);
         return method && visibleIn(method.method.start, method.segment, name, offset);
     };
-    const readType = (source: HlslMemberSource, offset: number, type: string) => resolveType?.(source, offset, type) ?? {type};
+    const readType = (source: HlslMemberSource, offset: number, type: string): HlslMemberType => {
+        const resolved = resolveType?.(source, offset, type) ?? {type};
+        const resource = hlslResourceType(resolved.type.replace(/(?:\[[^\[\]]*\])+$/, ''));
+        if (!resource) return resolved;
+        const resourceElement = resolveType?.(source, offset, resource.element) ?? {type: resource.element};
+        return {...resolved, resourceElement};
+    };
     function declaredValue(symbol: SourceSymbol | undefined, source: HlslMemberSource | undefined) {
         if (!symbol?.value || symbol.value.ambiguous || !source || isUncertain(source, symbol.value.declarationStart)) return;
         return {symbol, source};

@@ -21,9 +21,31 @@ export function hlslExpressionMemberAccess(segment: Segment, offset: number) {
     if (segment.text[--dot] !== '.') return;
     const clean = cleanHlsl(segment.text, true);
     if (clean[dot] !== '.') return;
-    const lower = Math.max(0, dot - 2048);
-    const tokens = hlslExpressionTokens(clean.slice(lower, dot), segment.offset + lower);
-    if (!tokens.length || !/^[ \t]*$/.test(segment.text.slice(tokens.at(-1)!.end - segment.offset, dot))) return;
+    const receiver = postfixReceiver(segment, clean, dot);
+    return receiver && {...receiver, prefix: segment.text.slice(start, cursor), start: segment.offset + start, end: segment.offset + end};
+}
+
+export function activeHlslIndexSite(segment: Segment, offset: number) {
+    const cursor = offset - segment.offset;
+    if (cursor < 0 || cursor > segment.text.length) return;
+    const clean = cleanHlsl(segment.text, true);
+    const lower = Math.max(0, cursor - 2048);
+    const stack: {text: string; start: number}[] = [];
+    for (const token of hlslExpressionTokens(clean.slice(lower, cursor), lower)) {
+        if (token.text === '(' || token.text === '[') stack.push(token);
+        else if (token.text === ')' || token.text === ']') stack.pop();
+        else if (token.text === ';' || token.text === '{' || token.text === '}') stack.length = 0;
+    }
+    const opening = stack.at(-1);
+    if (opening?.text !== '[') return;
+    const receiver = postfixReceiver(segment, clean, opening.start);
+    return receiver && {...receiver, opening: segment.offset + opening.start};
+}
+
+function postfixReceiver(segment: Segment, clean: string, end: number) {
+    const lower = Math.max(0, end - 2048);
+    const tokens = hlslExpressionTokens(clean.slice(lower, end), segment.offset + lower);
+    if (!tokens.length || !/^[ \t]*$/.test(segment.text.slice(tokens.at(-1)!.end - segment.offset, end))) return;
     const word = (index: number) => tokens[index]?.text ?? '';
     const openings = new Map<number, number>();
     const stack: number[] = [];
@@ -60,8 +82,7 @@ export function hlslExpressionMemberAccess(segment: Segment, offset: number) {
 
     const first = receiver(tokens.length - 1);
     if (first === undefined || tokens[first].start === segment.offset + lower && lower > 0) return;
-    return {receiverStart: tokens[first].start, receiverEnd: segment.offset + dot,
-        prefix: segment.text.slice(start, cursor), start: segment.offset + start, end: segment.offset + end};
+    return {receiverStart: tokens[first].start, receiverEnd: segment.offset + end};
 }
 
 export function hlslEditorExpressionReader(program: readonly Segment[], active: HlslMemberSource, sources: readonly HlslMemberSource[],
@@ -89,6 +110,7 @@ export function hlslEditorExpressionReader(program: readonly Segment[], active: 
             value: (name, offset) => safeType(lookup.value(name, offset)),
             call: (name, offset) => safeType(lookup.call(name, offset, false)),
             member: (type, name) => safeType(lookup.member(type, name)),
+            structure: lookup.structure,
             report(issue) {
                 invalid = true;
                 report?.(issue);

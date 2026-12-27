@@ -878,3 +878,11 @@ Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 对 35 个同源探针�
 保存自动编译覆盖已保存的 Compute Shader。单 Kernel 自动选中，多 Kernel 使用 VS Code 明确选中的 Kernel，Unity 使用源码声明的 Kernel 宏。实际 Unity 编译错误分别回传到 `.compute` 与 include 的物理行。修正后清理上一次错误，连续保存保留最新结果。
 
 Unity 2022.3.62f3、6.7.1f1、7.0.0b2 的原生探针验证 `ComputeShader.IsSupported` 查询会触发选中 Kernel 的编译。保存编译联测使用 6.7 和 7 Beta 的 Live Testing 桥。用例验证未选的兄弟 Kernel 在其专用宏内失败时，有效的选中 Kernel 仍可单独编译。 [原生探针](../tests/unity-compute-import-api/README.md) · [保存回传联测](../tests/unity-live-bridge/README.md)
+
+## 0.96.0 验收进展
+
+Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 对 35 个 Shader 和 6 个 Compute 同源探针给出一致的 GPU 读回与编译结论。纹理参数允许标量广播及较宽向量截断。显式单分量向量或 `Load(int2)` 无法扩展成所需坐标，字面量 status 会被拒绝。结构化缓冲区的浮点标量索引按整数截断，向量索引或未知字段会报错。可写缓冲区的字段和整元素写入均有读回验证。
+
+隔离 VS Code 核对 `Sample`、`Load` 及两类缓冲区的索引签名、活动参数、返回值和元素补全。诊断精确覆盖坏实参、错误参数数量的调用、非法索引和未知字段。资源覆盖目前集中在上述类型和操作。
+
+[Unity 实测与 VS Code 复现](../tests/unity-hlsl-resource/README.md) · [Omni Pro 验收清单](omni-pro-acceptance-scope.md)

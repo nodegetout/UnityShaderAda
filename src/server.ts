@@ -14,13 +14,14 @@ import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
 import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
 import {csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName, renameCsharpShaderParts} from './csharpShaderNames';
-import { activeHlslCallSite, cleanHlsl, hlslSignatures, hlslTokens, HlslSignatureSegment } from './hlslSignatures';
+import { activeHlslCallSite, cleanHlsl, hlslSignatures, hlslTokens, HlslSignatureSegment, makeHlslSignature } from './hlslSignatures';
 import { hlslActiveSignature } from './hlslSignatureSelection';
 import { hlslMemberAccess, hlslMethodAt, HlslMemberAccess } from './hlslMembers';
 import { hlslImplicitAccess } from './hlslMethodFields';
 import { bindHlslMember, HlslMemberSource, type HlslCallTypeResolver, type HlslMemberTypeResolver } from './hlslMemberBindings';
 import { hlslNumericShape, hlslSwizzleCompletions } from './hlslNumericTypes';
-import { hlslEditorExpressionReader, hlslExpressionMemberAccess } from './hlslEditorExpressions';
+import { activeHlslIndexSite, hlslEditorExpressionReader, hlslExpressionMemberAccess } from './hlslEditorExpressions';
+import { hlslResourceMethod, hlslResourceMethods, hlslResourceParameterLabel, hlslResourceType } from './hlslResources';
 import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import {hlslDocumentationAt} from './hlslDocumentation';
@@ -140,7 +141,7 @@ connection.onInitialize(params => {
             definitionProvider: true, documentSymbolProvider: true, workspaceSymbolProvider: true, foldingRangeProvider: true,
             referencesProvider: true, renameProvider: {prepareProvider: true}, codeLensProvider: {},
             documentFormattingProvider: true, documentRangeFormattingProvider: true,
-            signatureHelpProvider: {triggerCharacters: ['(', ','], retriggerCharacters: [',']},
+            signatureHelpProvider: {triggerCharacters: ['(', ',', '['], retriggerCharacters: [',']},
             completionProvider: { triggerCharacters: ['"', '/', '\\', '.', ':'] }, hoverProvider: true,
             semanticTokensProvider: {legend: semanticLegend, full: true},
             codeActionProvider: {
@@ -1958,12 +1959,15 @@ connection.onCompletion(async (request, token) => {
     const member = active && hlslMemberAccess(active, offset);
     const expressionMember = active && hlslExpressionMemberAccess(active, offset);
     if (member || expressionMember) {
-        const context = expressionMember && (!member || /\[|^\(/.test(
+        const context = expressionMember && (!member || /^$|^[SL]/.test(expressionMember.prefix) || /\[|^\(/.test(
             active!.text.slice(expressionMember.receiverStart - active!.offset, expressionMember.receiverEnd - active!.offset)));
         const expression = context && expressionMember && await hlslExpressionMemberBinding(doc, embedded, evaluated, expressionMember, token);
         const binding = expression || (member && await hlslMemberBinding(doc, embedded, evaluated, member, token, true));
         const selector = (expressionMember ?? member)!;
         const range = sourceRange(doc, selector);
+        if (binding && 'methods' in binding && binding.methods) return binding.methods.filter(name => name.startsWith(selector.prefix)).map(name => ({
+            label: name, kind: CompletionItemKind.Method, detail: binding.type, textEdit: TextEdit.replace(range, name)
+        }));
         if (binding?.uri === '') return hlslSwizzleCompletions(binding.type, selector.prefix).map(label => ({
             label, kind: CompletionItemKind.Field, detail: binding.type, textEdit: TextEdit.replace(range, label)
         }));
@@ -2144,7 +2148,7 @@ async function hlslCandidates(doc: TextDocument, segments: Segment[],
 
 async function hlslMemberTypeResolver(doc: TextDocument, offset: number, sources: HlslMemberSource[],
     token: CancellationToken, includeDeclaredTypes = false): Promise<HlslMemberTypeResolver | undefined> {
-    if (!includeDeclaredTypes && !sources.some(source => /\btypedef\b/.test(source.text))) return;
+    if (!includeDeclaredTypes && !sources.some(source => /\b(?:typedef|StructuredBuffer|RWStructuredBuffer)\b/.test(source.text))) return;
     const graphs = await currentHlslSymbolGraphs(doc, offset, token);
     if (!graphs.length || token.isCancellationRequested) return;
     return (source, position, spelling) => {
@@ -2190,8 +2194,8 @@ async function hlslMemberBinding(doc: TextDocument, program: Segment[], evaluate
     return bindHlslMember(program, doc.uri, candidates, access, macros, includeNumericReceiver, resolveType, () => returned);
 }
 
-async function hlslExpressionMemberBinding(doc: TextDocument, program: Segment[], evaluated: Awaited<ReturnType<typeof preview>>,
-    access: NonNullable<ReturnType<typeof hlslExpressionMemberAccess>>, token: CancellationToken) {
+async function expressionReaderForScope(doc: TextDocument, program: Segment[], evaluated: Awaited<ReturnType<typeof preview>>,
+    position: number, token: CancellationToken) {
     if (!doc.uri.startsWith('file:')) return;
     const version = doc.version;
     const active = program[0];
@@ -2199,16 +2203,58 @@ async function hlslExpressionMemberBinding(doc: TextDocument, program: Segment[]
         hlslCallsInScope(doc, active, token, evaluated?.analysis)]);
     const source = sources.find(segment => segment.uri === doc.uri && segment.offset === active.offset);
     if (!source || token.isCancellationRequested || doc.version !== version) return;
-    const resolveType = await hlslMemberTypeResolver(doc, access.receiverStart, sources, token, Boolean(calls?.returns.size));
+    const resolveType = await hlslMemberTypeResolver(doc, position, sources, token, Boolean(calls?.returns.size));
     if (token.isCancellationRequested || doc.version !== version) return;
     const macros = macroDeclarations(sources);
     for (const name of evaluated?.analysis.active?.cursorMacros?.keys() ?? []) macros.add(name);
-    const reader = hlslEditorExpressionReader(program, source, sources, macros, resolveType, hlslCallTypes(calls, sources, resolveType));
+    return hlslEditorExpressionReader(program, source, sources, macros, resolveType, hlslCallTypes(calls, sources, resolveType));
+}
+
+async function hlslExpressionMemberBinding(doc: TextDocument, program: Segment[], evaluated: Awaited<ReturnType<typeof preview>>,
+    access: NonNullable<ReturnType<typeof hlslExpressionMemberAccess>>, token: CancellationToken) {
+    const reader = await expressionReaderForScope(doc, program, evaluated, access.receiverStart, token);
+    if (!reader) return;
     const result = reader.read(access.receiverStart, access.receiverEnd);
     if (result?.invalid) return {type: '', uri: '', fields: []};
     if (!result?.type) return;
+    if (hlslResourceType(result.type.type)) return {type: result.type.type, methods: hlslResourceMethods(result.type.type)};
     if (hlslNumericShape(result.type.type)) return {type: result.type.type, uri: '', fields: []};
     return reader.structure(result.type);
+}
+
+async function resourceSignatureHelp(doc: TextDocument, segments: Segment[], evaluated: Awaited<ReturnType<typeof preview>>,
+    offset: number, call: ReturnType<typeof activeHlslCallSite>, token: CancellationToken) {
+    const scope = segments[0];
+    const index = activeHlslIndexSite(scope, offset);
+    const name = call && scope.offset + call.start;
+    const methodAccess = call?.qualified && (call.name === 'Sample' || call.name === 'Load') && name !== undefined
+        ? hlslExpressionMemberAccess(scope, name + call.name.length) : undefined;
+    const indexAccess = index && (name === undefined || index.opening > name) ? index : undefined;
+    if (!indexAccess && !methodAccess) return;
+    const reader = await expressionReaderForScope(doc, segments, evaluated, (indexAccess ?? methodAccess)!.receiverStart, token);
+    if (!reader) return;
+    if (indexAccess) {
+        const indexed = reader.read(indexAccess.receiverStart, indexAccess.receiverEnd);
+        const buffer = indexed?.type && !indexed.invalid && hlslResourceType(indexed.type.type);
+        if (buffer && buffer.kind !== 'Texture2D') {
+            const documentation = buffer.kind === 'StructuredBuffer' ? 'Read an element using a scalar index.' :
+                'Read or write an element using a scalar index.';
+            const signature = makeHlslSignature(buffer.element, 'operator[]', ['uint index']);
+            return {signatures: [{label: signature.label, parameters: signature.parameters.map(label => ({label})), documentation}],
+                activeSignature: 0, activeParameter: 0};
+        }
+    }
+    if (!call || !methodAccess) return;
+    const receiver = reader.read(methodAccess.receiverStart, methodAccess.receiverEnd);
+    const method = receiver?.type && !receiver.invalid && hlslResourceMethod(receiver.type, call.name);
+    if (!method) return;
+    const labels = method.parameters.map(hlslResourceParameterLabel);
+    const signatures = labels.slice(method.required - 1).map((_, index) => {
+        const signature = makeHlslSignature(method.elementLabel, call.name, labels.slice(0, method.required + index));
+        return {label: signature.label, parameters: signature.parameters.map(label => ({label}))};
+    });
+    const activeSignature = Math.min(signatures.length - 1, Math.max(0, call.argument + 1 - method.required));
+    return {signatures, activeSignature, activeParameter: Math.min(call.argument, labels.length - 1)};
 }
 
 connection.onSignatureHelp(async (request, token) => {
@@ -2225,6 +2271,8 @@ connection.onSignatureHelp(async (request, token) => {
     if (!scope) return;
     const relativeOffset = offset - scope.offset;
     const call = activeHlslCallSite(scope.text, relativeOffset);
+    const resource = await resourceSignatureHelp(doc, segments, evaluated, offset, call, token);
+    if (resource || token.isCancellationRequested) return resource;
     if (!call) return;
     const name = scope.offset + call.start;
     const qualified = call.qualified && hlslNamespaceCompletion(source, name + call.name.length, scope);
@@ -2579,8 +2627,9 @@ connection.languages.diagnostics.on(async (request, token) => {
                     data: {version, contextRevision}});
             }
             for (const issue of expressions) {
-                const overloadError = issue.code === 'hlsl-no-matching-overload' || issue.code === 'hlsl-ambiguous-overload';
-                items.push({range: sourceRange(doc, issue), severity: overloadError ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+                const error = issue.code === 'hlsl-no-matching-overload' || issue.code === 'hlsl-ambiguous-overload' ||
+                    issue.code === 'hlsl-resource-arguments';
+                items.push({range: sourceRange(doc, issue), severity: error ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
                     source: 'UnityShaderAda',
                     code: issue.code, message: issue.message});
             }

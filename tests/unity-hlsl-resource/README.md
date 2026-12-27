@@ -20,3 +20,10 @@ node tests/unity-hlsl-resource/run.cjs /path/to/Unity7 7000.0.0b2
 | `RWStructuredBuffer<ProbePayload>` | Compute reads back a field assignment and whole-struct copy. Vector index and unknown field are rejected. |
 
 The explicit `float1`/`int1` constructor probes differ from true scalar broadcast. Errors and warnings point to the generated asset and `// PROBE` line. Compute error messages include the kernel name. The 2022.3 Editor reports Compute asset basenames, while 6.7 and 7 Beta include the `Assets/` path. The fixture module exports both Shader and Compute generators and the shared include for VS Code host tests.
+
+Run the isolated VS Code checks from a compiled checkout or point `ADA_EXTENSION_ROOT` at an installed VSIX directory. Set `ADA_UNITY_EDITOR_INCLUDES` to the corresponding Editor's `CGIncludes` path.
+
+```sh
+npm run compile
+ADA_UNITY_EDITOR_INCLUDES="/path/to/CGIncludes" node tests/hlsl-resource-host/run.cjs
+```

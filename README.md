@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.96.0 HLSL 纹理和结构化缓冲区
+
+`Texture2D` 补全 `Sample` 和 `Load`，提供坐标、偏移、clamp 和 status 的签名提示，并按纹理元素类型补全调用结果的分量。`StructuredBuffer<T>` 和 `RWStructuredBuffer<T>` 在输入 `[` 时提示索引签名，并按 `T` 补全元素的成员。错误范围覆盖不匹配的纹理实参、非法的缓冲区索引及可确定的未知字段。
+
+[Unity 实测与 VS Code 复现](tests/unity-hlsl-resource/README.md)
+
 ### 0.95.0 保存后编译 Compute Kernel
 
 启用 `unityShaderAda.compileOnSave` 后，保存 Unity 工程 `Assets` 内的 `.compute` 文件会在 Unity 中编译相应 Kernel。单 Kernel 文件可直接保存。多 Kernel 文件先运行 **UnityShaderAda: Select Compute Kernel**。Unity 使用源码里的 `#pragma kernel` 宏，Problems 显示编译消息，include 错误定位到头文件的实际位置。快速连续保存时只发布与当前保存版本匹配的结果。
