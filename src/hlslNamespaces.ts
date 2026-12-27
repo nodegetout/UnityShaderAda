@@ -63,12 +63,9 @@ export function joinHlslNamespace(outer: string, inner: string) {
     return outer && inner ? outer + '::' + inner : outer || inner;
 }
 
-export function resolveHlslNamespace(qualifier: string, namespace: string, exists: (name: string) => boolean) {
-    if (qualifier.startsWith('::')) {
-        const absolute = qualifier.slice(2);
-        return !absolute || exists(absolute) ? absolute : undefined;
-    }
-    return enclosingHlslNamespaces(namespace).map(parent => joinHlslNamespace(parent, qualifier)).find(exists);
+export function hlslNamespacePaths(namespace: string, qualifier?: string) {
+    if (qualifier?.startsWith('::')) return [qualifier.slice(2)];
+    return enclosingHlslNamespaces(namespace).map(parent => joinHlslNamespace(parent, qualifier ?? ''));
 }
 
 export function hlslNamespaceCompletion(source: string, offset: number, segment: Segment) {

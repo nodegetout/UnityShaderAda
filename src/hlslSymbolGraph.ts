@@ -3,7 +3,7 @@ import {scanHlslFunctionBindings} from './hlslFunctionBindings';
 import {hlslImplicitAccess} from './hlslMethodFields';
 import {hlslMacroReplacementBindings} from './hlslMacroReplacementBindings';
 import {hlslMethodAt, hlslStructs} from './hlslMembers';
-import {hlslNamespaceAt, hlslNamespaceQualifier, hlslNamespaceScopes} from './hlslNamespaces';
+import {hlslNamespaceAt, hlslNamespacePaths, hlslNamespaceQualifier, hlslNamespaceScopes} from './hlslNamespaces';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
 import {hlslGlobalDeclarations, hlslLocalProbe} from './sourceSymbols';
 import type {ShaderPassContext} from './passContexts';
@@ -267,21 +267,11 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
         const matches = (globals.get(name) ?? []).filter(binding => activeBefore(binding, line.order, offset));
         return new Map(matches.map(({symbol}) => [siteKey(symbol), symbol]));
     };
-    const enclosing = (scope: string) => {
-        const parts = scope ? scope.split('::') : [];
-        return Array.from({length: parts.length + 1}, (_, depth) => parts.slice(0, parts.length - depth).join('::'));
-    };
-    const namespaceAt = (qualifier: string, scope: string, line: Line) => {
-        if (qualifier.startsWith('::')) {
-            const absolute = qualifier.slice(2);
-            return !absolute || (namespaces.get(absolute) ?? Infinity) <= line.order ? absolute : undefined;
-        }
-        return enclosing(scope).map(parent => qualifiedName(parent, qualifier)).find(name =>
-            (namespaces.get(name) ?? Infinity) <= line.order);
-    };
     const definitionAt = (name: string, line: Line, offset: number, scope: string, qualifier?: string) => {
-        const namespace = qualifier === undefined ? undefined : namespaceAt(qualifier, scope, line);
-        const owners = qualifier === undefined ? enclosing(scope) : namespace === undefined ? [] : [namespace];
+        const paths = hlslNamespacePaths(scope, qualifier);
+        const namespace = qualifier === undefined ? undefined : paths.find(candidate =>
+            !candidate || (namespaces.get(candidate) ?? Infinity) <= line.order);
+        const owners = qualifier === undefined ? paths : namespace === undefined ? [] : [namespace];
         for (const owner of owners) {
             const unique = bindingsAt(qualifiedName(owner, name), line, offset);
             if (unique.size) return unique.size === 1 ? unique.values().next().value : undefined;
