@@ -8,6 +8,8 @@ interface FormatOptions {
     startLine?: number;
     endLine?: number;
     indentCbuffer?: boolean;
+    indentIncludeGuard?: boolean;
+    includeFile?: boolean;
     preprocessorStyle?: ShaderPreprocessorStyle;
     braceStyle?: ShaderBraceStyle;
 }
@@ -53,6 +55,7 @@ function codeOnLine(line: string, state: LexicalState, keepQuoteToken: boolean):
 const shaderLabTokens = /[{}]|\b(?:CGPROGRAM|CGINCLUDE|HLSLPROGRAM|HLSLINCLUDE|ENDCG|ENDHLSL)\b/g;
 const programStart = /^(?:CG|HLSL)(?:PROGRAM|INCLUDE)$/;
 const directiveName = /^#[ \t]*([A-Za-z_]\w*)/;
+const ifDirectives = new Set(['if', 'ifdef', 'ifndef']);
 const cbufferStart = /^CBUFFER_START[ \t]*\([ \t]*[A-Za-z_]\w*[ \t]*\)$/;
 
 function* shaderLines(lines: readonly string[], keepQuoteToken = false) {
@@ -70,6 +73,30 @@ function* shaderLines(lines: readonly string[], keepQuoteToken = false) {
     }
 }
 
+function includeGuardOpening(lines: readonly string[]) {
+    const rows = [...shaderLines(lines, true)].filter(({code, continued}) => code && !continued);
+    const [opening, definition] = rows;
+    if (!opening || !definition || opening.continuation || definition.continuation) return;
+    const initial = /^#[ \t]*ifndef[ \t]+([A-Za-z_]\w*)$/.exec(opening.code);
+    const defined = /^#[ \t]*define[ \t]+([A-Za-z_]\w*)(?:[ \t]+.*)?$/.exec(definition.code);
+    if (!initial || initial[1] !== defined?.[1]) return;
+
+    let depth = 1;
+    for (const row of rows.slice(2)) {
+        const directive = directiveName.exec(row.code)?.[1];
+        if (!directive) {
+            if (row.code.startsWith('#')) return;
+            continue;
+        }
+        if (ifDirectives.has(directive)) depth++;
+        if (depth === 1 && (directive === 'else' || directive === 'elif' ||
+            (directive === 'undef' && row.code.split(/[ \t]+/).at(-1) === initial[1]))) return;
+        if (directive === 'endif' && --depth === 0) {
+            return row === rows.at(-1) && !row.continuation && /^#[ \t]*endif$/.test(row.code) ? opening.index : undefined;
+        }
+    }
+}
+
 function cbufferIndentation(lines: readonly string[], shaderlab: boolean): Set<number> {
     const interiors = new Set<number>();
     const starts: {index: number; conditional: number; brace: number; invalid: boolean}[] = [];
@@ -80,7 +107,7 @@ function cbufferIndentation(lines: readonly string[], shaderlab: boolean): Set<n
         if (continued || continuation) continue;
         const directive = directiveName.exec(code)?.[1];
         if (directive) {
-            if (directive === 'if' || directive === 'ifdef' || directive === 'ifndef') conditional++;
+            if (ifDirectives.has(directive)) conditional++;
             else if (directive === 'elif' || directive === 'else' || directive === 'endif') {
                 while (starts.length && starts[starts.length - 1].conditional >= conditional) starts.pop();
                 if (directive === 'endif') conditional = Math.max(0, conditional - 1);
@@ -150,7 +177,9 @@ export function formatShader(source: string, options: FormatOptions): string {
     const lines = options.braceStyle === 'allman' ? splitAllmanBraces(originalLines, startLine, endLine) : originalLines;
     const addedLines = (lines.length - originalLines.length) / 2;
     const cbufferLines = options.indentCbuffer ? cbufferIndentation(lines, options.shaderlab) : undefined;
-    const conditions: {base: number; branches: number[]; hasElse: boolean}[] = [];
+    const guardOpening = preprocessorStyle === 'hierarchy' && options.includeFile && !options.shaderlab
+        && options.indentIncludeGuard === false ? includeGuardOpening(lines) : undefined;
+    const conditions: {base: number; branches: number[]; hasElse: boolean; includeGuard: boolean}[] = [];
     let depth = 0;
     let program: {end: string; base: number} | undefined;
     for (const {index, line, code, preserve, continued} of shaderLines(lines)) {
@@ -158,7 +187,7 @@ export function formatShader(source: string, options: FormatOptions): string {
         if (continued) continue;
 
         const directive = directiveName.exec(code)?.[1];
-        const nested = ['if', 'ifdef', 'ifndef'].includes(directive ?? '');
+        const nested = directive !== undefined && ifDirectives.has(directive);
         const sibling = directive === 'elif' || directive === 'else';
         const closesCondition = directive === 'endif';
         const condition = conditions.at(-1);
@@ -176,7 +205,7 @@ export function formatShader(source: string, options: FormatOptions): string {
         const closesProgram = program && new RegExp('^' + program.end + '\\b').test(code);
         const leadingClosers = /^(?:}\s*)+/.exec(code)?.[0].match(/}/g)?.length ?? 0;
         const ppDepth = preprocessorStyle === 'hierarchy'
-            ? conditions.length - Number(Boolean(condition && sibling))
+            ? conditions.length - Number(Boolean(condition && sibling)) - Number(conditions[0]?.includeGuard === true)
             : 0;
         const cbufferDepth = !directive && cbufferLines?.has(index) ? 1 : 0;
         const lineDepth = Math.max(0, (closesProgram && program ? program.base : depth - leadingClosers) + ppDepth + cbufferDepth);
@@ -187,7 +216,7 @@ export function formatShader(source: string, options: FormatOptions): string {
             lines[index] = indent.repeat(leftmostDirective ? 0 : lineDepth) + line.replace(/^[ \t]+/, '');
         }
 
-        if (nested) conditions.push({base: depth, branches: [], hasElse: false});
+        if (nested) conditions.push({base: depth, branches: [], hasElse: false, includeGuard: index === guardOpening});
         if (closesCondition && condition && condition.branches.every(value => value === condition.branches[0])) {
             depth = condition.branches[0];
         }
