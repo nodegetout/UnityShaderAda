@@ -1,0 +1,16 @@
+#pragma kernel ObserveNested
+#include "NestedOverloads.hlsl"
+
+RWStructuredBuffer<float> Output;
+
+[numthreads(1, 1, 1)]
+void ObserveNested(uint3 id : SV_DispatchThreadID)
+{
+    float scalar = Nested::Select(Nested::Make(2.0f)); // nested-scalar
+    float vectorResult = Nested::Select(Nested::Relay(Nested::Make(float3(1.0f, 2.0f, 3.0f)))); // nested-vector
+    float payload = Nested::Select(Nested::Wrap(Nested::Make(3.0f))); // nested-struct
+    payload += Nested::Wrap(Nested::Make(3.0f)).tone; // nested-field
+    Output[id.x * 3] = scalar;
+    Output[id.x * 3 + 1] = vectorResult;
+    Output[id.x * 3 + 2] = payload;
+}
