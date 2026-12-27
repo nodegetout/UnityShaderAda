@@ -147,12 +147,16 @@ function listFor(slot: Slot, version: string | undefined, keywords: readonly str
 
 function reference(slot: Slot, version?: string) {
     const generation = Number(version?.split('.')[0] ?? 0);
-    const stream = Number(version?.split('.')[1] ?? 0);
     const modern = generation === 6 || generation === 7 || generation >= 6000;
+    if (modern && slot === 'renderer') {
+        return 'https://docs.unity.com/en-us/engine/6000.0/manual/materials-and-shaders/shaders/writing-custom/shader-writing/writing-shader-tags/sl-shader-compilation-apis';
+    }
+    if (modern) {
+        const command = slot === 'feature' ? 'require' : 'target';
+        return `https://docs.unity.com/en-us/engine/6000.7/manual/materials-and-shaders/shaders/reference/sl-pragma-${command}`;
+    }
     const page = slot === 'renderer' ? 'SL-ShaderCompilationAPIs.html' : 'SL-ShaderCompileTargets.html';
-    return 'https://docs.unity3d.com/' +
-        (modern ? (generation < 10 ? (generation * 1000) : generation) + '.' + stream : generation === 2019 ? '2019.4' : '2022.3') +
-        '/Documentation/Manual/' + page;
+    return `https://docs.unity3d.com/${generation === 2019 ? '2019.4' : '2022.3'}/Documentation/Manual/${page}`;
 }
 
 function pragmaItem(label: string, detail: string, slot: Slot, version?: string): PragmaItem {
