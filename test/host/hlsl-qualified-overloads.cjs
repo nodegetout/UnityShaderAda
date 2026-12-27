@@ -117,6 +117,7 @@ exports.run = async () => {
     const vector = site(header, 'float Shade(float2 vectorTone)', 'Shade');
     const lane = site(header, 'float Shade(uint laneTone)', 'Shade');
     const defaulted = site(header, 'float Default(float value, float bias', 'Default');
+    const converted = site(header, 'float ConvertTone(float2 tone)', 'ConvertTone');
     const reopened = site(header, 'return Shade(value);', 'Shade');
     const scalarUses = [reopened];
     const vectorUses = [];
@@ -124,19 +125,23 @@ exports.run = async () => {
     const secondUses = [];
     const nestedUses = [];
     const defaultUses = [];
+    const convertedUses = [];
     await assertDefinition(reopened, scalar);
     for (const doc of [shader, compute]) {
         await vscode.window.showTextDocument(doc);
         if (doc === shader) {
-            const target = site(doc, 'First::Shade(1.0f)', 'Shade');
-            assert.equal(await vscode.commands.executeCommand('unityShaderAda.selectVariantTarget', {graphicsApi: 'metal'}, {
-                uri: doc.uri.toString(), position: target.range.start, version: doc.version
-            }), true);
+            for (const anchor of ['First::Shade(1.0f)', 'First::Default(1.0f)']) {
+                const target = site(doc, anchor, anchor);
+                assert.equal(await vscode.commands.executeCommand('unityShaderAda.selectVariantTarget', {graphicsApi: 'metal'}, {
+                    uri: doc.uri.toString(), position: target.range.start, version: doc.version
+                }), true);
+            }
         }
         for (const [expression, token, declaration, parameter, count, uses] of [
             ['First::Shade(float2(1, 2))', 'Shade', vector, 'float2 vectorTone', 3, vectorUses],
             ['First::Shade(1.0f)', 'Shade', scalar, 'float scalarTone', 3, scalarUses],
             ['First::Shade(1u)', 'Shade', lane, 'uint laneTone', 3, laneUses],
+            ['First::ConvertTone(int2(1, 2))', 'ConvertTone', converted, 'float2 tone', 2, convertedUses],
             ['Second::Shade(1.0f)', 'Shade', second, 'float scalarTone', 1, secondUses],
             ['First::Nested::Shade(1.0f)', 'Shade', nested, 'float scalarTone', 1, nestedUses],
             ['First::Default(1.0f)', 'Default', defaulted, 'float value', 1, defaultUses]
@@ -149,7 +154,7 @@ exports.run = async () => {
     }
     for (const [declaration, uses] of [
         [scalar, scalarUses], [vector, vectorUses], [lane, laneUses], [second, secondUses],
-        [nested, nestedUses], [defaulted, defaultUses]
+        [nested, nestedUses], [defaulted, defaultUses], [converted, convertedUses]
     ]) await assertReferences(declaration, uses);
 
     await vscode.window.showTextDocument(ambiguous);
