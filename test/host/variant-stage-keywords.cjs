@@ -13,8 +13,7 @@ function branchLines(doc, keyword) {
     return Array.from(doc.getText().matchAll(pattern), match => doc.positionAt(match.index).line);
 }
 
-async function expectInactive(doc, keywords, context) {
-    const expected = keywords.flatMap(keyword => branchLines(doc, keyword)).sort((a, b) => a - b);
+async function expectInactiveLines(doc, expected, context) {
     const deadline = Date.now() + 10000;
     let result;
     let actual;
@@ -53,7 +52,8 @@ exports.run = async () => {
     }), true);
     const target = async (graphicsApi, stage, inactive) => {
         assert.equal(await commands('selectVariantTarget', {graphicsApi, stage}), true);
-        await expectInactive(doc, inactive, (graphicsApi ?? 'unset API') + ' ' + stage);
+        const lines = inactive.flatMap(keyword => branchLines(doc, keyword)).sort((a, b) => a - b);
+        await expectInactiveLines(doc, lines, (graphicsApi ?? 'unset API') + ' ' + stage);
     };
 
     assert.equal(await commands('selectVariant', {mode: 'default'}), true);
@@ -62,7 +62,8 @@ exports.run = async () => {
     await target('metal', 'vertex', [fragment]);
     await target('metal', 'fragment', [vertex]);
     await selectKeyword('fragment', fragment, false);
-    await expectInactive(doc, [vertex, fragment], 'Metal fragment with only the vertex keyword selected');
+    const bothLines = [vertex, fragment].flatMap(keyword => branchLines(doc, keyword)).sort((a, b) => a - b);
+    await expectInactiveLines(doc, bothLines, 'Metal fragment with only the vertex keyword selected');
     await selectKeyword('fragment', fragment);
 
     for (const api of ['vulkan', 'glcore', 'gles3']) {
@@ -73,6 +74,23 @@ exports.run = async () => {
     await target('metal', 'vertex', [fragment]);
     await target(null, 'vertex', []);
     await target('metal', 'vertex', [fragment]);
+    const unknownDoc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, 'Assets', 'StageUnknown.shader'));
+    const unknownEditor = await vscode.window.showTextDocument(unknownDoc);
+    const unknownCaret = unknownDoc.positionAt(unknownDoc.getText().indexOf('#pragma multi_compile_local_fragment'));
+    unknownEditor.selection = new vscode.Selection(unknownCaret, unknownCaret);
+    assert.equal(await commands('selectVariant', {mode: 'default'}), true);
+    await selectKeyword('fragment', fragment);
+    const [ifLine] = branchLines(unknownDoc, fragment);
+    const elseLine = unknownDoc.positionAt(unknownDoc.getText().indexOf('#else')).line;
+    assert.ok(ifLine < elseLine);
+    assert.equal(await commands('selectVariantTarget', {graphicsApi: 'metal', stage: 'vertex'}), true);
+    await expectInactiveLines(unknownDoc, [ifLine], 'Metal vertex selects the else branch');
+    assert.equal(await commands('selectVariantTarget', {graphicsApi: 'metal', stage: 'fragment'}), true);
+    await expectInactiveLines(unknownDoc, [elseLine], 'Metal fragment selects the if branch');
+    assert.equal(await commands('selectVariantTarget', {graphicsApi: null, stage: 'vertex'}), true);
+    await expectInactiveLines(unknownDoc, [], 'Unset API leaves both branches unresolved');
+    assert.equal(unknownDoc.isDirty, false);
+
     assert.equal(doc.version, version);
     assert.equal(doc.isDirty, false);
     assert.equal(doc.getText(), original.toString());

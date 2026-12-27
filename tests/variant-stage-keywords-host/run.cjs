@@ -18,6 +18,25 @@ async function main() {
         writeFileSync(join(workspace, 'Packages', 'manifest.json'), '{"dependencies":{}}\n');
         // CodeLens only needs the preprocessor include graph. Unity's native test uses the real editor include.
         writeFileSync(join(workspace, 'Assets', 'UnityCG.cginc'), '// Isolated shader context host fixture.\n');
+        writeFileSync(join(workspace, 'Assets', 'StageUnknown.shader'), [
+            'Shader "Hidden/UnityShaderAda/StageUnknown" {',
+            '    SubShader { Pass {',
+            '        HLSLPROGRAM',
+            '        #pragma vertex vert',
+            '        #pragma fragment frag',
+            '        #pragma multi_compile_local_fragment _ FRAGMENT_FEATURE',
+            '        #if defined(FRAGMENT_FEATURE)',
+            '        float FeatureShade() { return 1.0; }',
+            '        #else',
+            '        float FeatureShade() { return 0.0; }',
+            '        #endif',
+            '        float4 vert(float4 position : POSITION) : SV_Position { return position; }',
+            '        float4 frag() : SV_Target { return float4(FeatureShade(), 0, 0, 1); }',
+            '        ENDHLSL',
+            '    } }',
+            '}',
+            '',
+        ].join('\n'));
         await runLiveHost(workspace, 'variant-stage-keywords.cjs', extension);
         if (output) {
             copyFileSync(join(workspace, 'Assets', fixture), join(output, fixture));
