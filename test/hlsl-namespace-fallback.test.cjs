@@ -67,3 +67,34 @@ test('chooses the complete relative scope and keeps absolute root references and
     assertBinding(await workspace.lookup(absolute), workspace.site(root), [workspace.site(absolute)]);
     assertBinding(await workspace.lookup(root), workspace.site(root), [workspace.site(absolute)]);
 });
+
+test('does not fall back after finding a same-name group, even if root has a better or only viable signature', async () => {
+    const local = 'Shade(uint value) { return value + 2;';
+    const conversion = fixture(['namespace A { namespace B { float ' + local + ' } } }']);
+    assertBinding(await conversion.lookup(relative), conversion.site(local), [conversion.site(relative)]);
+    assertBinding(await conversion.lookup(absolute), conversion.site(root), [conversion.site(absolute)]);
+
+    const wrongArity = fixture([
+        'namespace A { namespace B { float Shade(float x, float y) { return x + y; } } }'
+    ]);
+    const unresolved = await wrongArity.lookup(relative);
+    assert.ok(!unresolved || unresolved.ambiguous);
+    assertBinding(await wrongArity.lookup(absolute), wrongArity.site(root), [wrongArity.site(absolute)]);
+});
+
+test('does not produce safe rename edits if a conditional inner declaration can capture a relative call', async () => {
+    const workspace = fixture([
+        'namespace A { namespace B {',
+        '#if SHADER_API_METAL',
+        'float Shade(float value) { return value + 2; }',
+        '#endif',
+        '} }'
+    ]);
+    const indexed = await workspace.lookup(relative);
+    assert.ok(!indexed || indexed.ambiguous || !indexed.safe);
+    const fromDeclaration = await workspace.lookup(root);
+    assert.ok(fromDeclaration && !fromDeclaration.ambiguous);
+    assert.equal(fromDeclaration.safe, false);
+    assert.deepEqual(fromDeclaration.occurrences.filter(site => site.kind === 'call').map(site => site.token.start),
+        [workspace.site(absolute)]);
+});
