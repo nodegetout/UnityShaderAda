@@ -26,3 +26,5 @@ ADA_HLSL_SYMBOL_BINDING_FIXTURE=/tmp/ada-hlsl-symbol-export node tests/unity-hls
 ```
 
 The editor runner accepts `ADA_EXTENSION_ROOT`, `ADA_UNITY_VERSION`, and `ADA_UNITY_EDITOR_INCLUDES`.
+
+A separate negative Compute asset references `KnownBinding + MissingBinding` without includes. The test triggers the negative kernel's deferred compilation and requires an actual Unity compiler error naming `MissingBinding`. The valid Shader and Compute assets are verified separately.

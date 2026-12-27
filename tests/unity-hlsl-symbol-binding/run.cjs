@@ -10,7 +10,7 @@ if (!executable || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version ?? '') ||
 }
 
 const fixtures = ['SymbolBinding.shader', 'SymbolBinding.compute', 'SymbolBindings.hlsl',
-    'Editor/HlslSymbolBindingSmoke.cs'].map(file =>
+    'MissingSymbolBinding.compute', 'Editor/HlslSymbolBindingSmoke.cs'].map(file =>
     [file, readFileSync(join(__dirname, 'Assets', file))]);
 
 const hostExport = process.env.ADA_HLSL_SYMBOL_BINDING_FIXTURE;
@@ -79,6 +79,7 @@ try {
         'UNITY_HLSL_SYMBOL_BINDING_SHADER SharedBinding RGBA=17,255,0,255',
         'UNITY_HLSL_SYMBOL_BINDING_SHADER IndependentBinding RGBA=5,255,0,255',
         'UNITY_HLSL_SYMBOL_BINDING_COMPUTE ObserveBinding value=29',
+        'UNITY_HLSL_SYMBOL_BINDING_MISSING Error MissingBinding',
         'UNITY_HLSL_SYMBOL_BINDING_PASS ' + version,
     ];
     for (const marker of expected) {
