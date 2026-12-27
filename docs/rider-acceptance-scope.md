@@ -1,6 +1,6 @@
 # Rider Unity Shader Development 与 Frame Viewer 验收清单
 
-当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v0.98.0`。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
+当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v0.99.0`。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
 
 [JetBrains Unity shader development](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [JetBrains Frame Viewer Tool](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [历次实现与实测](shader-parity.md)
 
@@ -13,7 +13,7 @@
 | 文件编辑与结构 | 高亮、折叠、注释、括号配对、分层大纲、工作区符号和格式化已有代表性证据。 [符号导航夹具](../tests/unity-shader-symbol-navigation/README.md) · [Allman 格式化记录](shader-parity.md#0320-验收进展) | 同时打开 Shader、include 和 Compute，核对语言行为、面包屑、大纲定位、选区和全文格式化。检查命名空间与类型别名的层级。 |
 | 新建模板、片段与颜色 | 已有 Unlit、Surface、Image Effect 模板及导入或读回记录。颜色编辑有 ShaderLab 夹具。 [模板验证](../tests/unity-template-smoke/README.md) · [颜色验证](../tests/unity-color-smoke/README.md) · [Image Effect 记录](shader-parity.md#0560-验收进展) | 在管线和版本适用的工程中创建同类 Shader，验证能导入编译。核对常用片段的光标位置和颜色编辑的源范围。 |
 | ShaderLab 代码提示和文档 | 属性、渲染状态、标签、指令补全和悬停已有证据。 [ShaderLab 代码提示](../tests/unity-shaderlab-insight/README.md) | 在属性、Pass 和渲染状态中给出有效候选，并能从命令获取快速文档。 |
-| HLSL 语义编辑 | 0.98.0 已在 ShaderLab 与 Compute 验收五个复合实参的活动重载、调用及返回字段的悬停和 F12，以及两个重载各自的跨文件引用和重命名。 [表达式验收](rider-expression-acceptance.md#0980-修复验收) · [资源对照](#hlsl-资源对照) | Rider 在 Compute 中的声明跳转与 Unity 实测类型一致。Rider 悬停显示待复核。 [Rider 对照结果](rider-expression-acceptance.md) |
+| HLSL 语义编辑 | 0.98.0 已验收五个复合实参。0.99.0 在 ShaderLab 与 Compute 通过嵌套返回类型、活动签名、悬停、F12、按重载区分的跨文件引用和重命名，以及内外层歧义定位。 [表达式验收](rider-expression-acceptance.md#0990-嵌套调用验收) · [资源对照](#hlsl-资源对照) | Rider 在原复合表达式的 Compute 对照中，声明跳转与 Unity 实测类型一致。Rider 悬停显示待复核。 [Rider 对照结果](rider-expression-acceptance.md) |
 | 变体和关键字 | 图形 API、平台、关键字、互斥状态、上下文和工程重置已有实测。 [平台变体](../tests/unity-variant-platform/README.md) · [关键字冲突](../tests/unity-variant-keyword-conflicts/README.md) · [重置](../tests/unity-variant-project-reset/README.md) | 切换图形 API 与桌面／移动平台，启用或关闭关键字。验证活动分支、失活灰显、候选和诊断同步变化，复核重置与冲突关键字状态。 |
 | 共享 include 上下文 | 同一头文件在不同 Shader Pass 和 Compute Kernel 间切换已有宿主及 Unity 读回证据。 [Shader Pass](../tests/unity-computed-pass-owner/README.md) · [Compute Kernel](../tests/unity-compute-include-owner/README.md) | 同一 include 有两个不同宏定义的拥有者。核对自动上下文及点选拥有者后的活动声明、补全、F12 和诊断。 |
 | Shader 与 Pass 名称 | `Fallback`、`UsePass` 补全与导航已有宿主证据，引用与改名已有 Unity 复编译记录。 [名称导航](shader-parity.md#050-验收进展) · [引用与改名](shader-parity.md#060-验收进展) | 逐项核对 `Fallback` 和 `UsePass` 的补全、定义、引用和改名。Pass 改名后核查 `UsePass` 中的大小写格式及同名 Pass 隔离。 |

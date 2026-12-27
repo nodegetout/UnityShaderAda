@@ -29,4 +29,16 @@
 
 在 ShaderLab 和 Compute 中复用上表五个复合实参与普通变量对照。0.98.0 在实参起点和终点均选择正确的活动签名。调用和返回字段的悬停与 F12 对应实际重载和声明，实参内的 `lanes` 也保持可导航。标量与向量重载分别从复合调用发起查找引用和重命名，检查涉及的 ShaderLab、Compute 和共享 HLSL 中的完整位置与替换文本。重命名以 `WorkspaceEdit` 验证，夹具源码保持原样。
 
-Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在临时 Built-in 项目的 Metal 回归中，Compute 缓冲区和 ShaderLab 红色通道均读回 `143`。条件字段、宏和越界实参在单测中保持未判定。以嵌套用户函数返回值作为实参的类型推导仍待补充。Rider 的悬停证据沿用上方记录。 [夹具和复现方式](../tests/unity-hlsl-compound-overloads/README.md)
+Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在临时 Built-in 项目的 Metal 回归中，Compute 缓冲区和 ShaderLab 红色通道均读回 `143`。条件字段、宏和越界实参在单测中保持未判定。Rider 的悬停证据沿用上方记录。 [夹具和复现方式](../tests/unity-hlsl-compound-overloads/README.md)
+
+## 0.99.0 嵌套调用验收
+
+ShaderLab 与 Compute 使用同一份 HLSL 声明验证标量、向量和结构体返回值，包含多层调用和结构体字段。隔离 VS Code 核对内外层活动签名、悬停和 F12，并检查各重载在两类文件及共享头文件中的精确引用和重命名编辑。0.98.0 的普通与复合实参用例通过回归。
+
+| 场景 | 0.99.0 VS Code 验收 | Unity Metal 实测 |
+| --- | --- | --- |
+| 内层与外层均确定 | 内外层绑定目标及返回字段正确。外层闭括号尚未输入时也可使用已经闭合的内层返回类型。 | ShaderLab 像素为 RGBA `(13, 30, 64, 255)`，Compute 缓冲区为 `(13, 30, 64)`。 |
+| 内层 `Cross` 歧义 | 只在内层函数名报告重载歧义。外层 `Select` 不提供猜测的绑定或活动签名，引用和重命名保持保守。 | 两类文件均报 `Nested::Cross` 歧义。 |
+| 内层 `Make` 已绑定，外层 `Choose` 歧义 | 内层仍可导航，外层函数名报告歧义。 | 两类文件均报 `Nested::Choose` 歧义。 |
+
+原生结果在 Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的临时 Built-in 项目中一致。两种歧义均定位到 ShaderLab 第 17 行、Compute 第 9 行。 [夹具与复现方式](../tests/unity-hlsl-nested-overloads/README.md)
