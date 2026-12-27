@@ -30,6 +30,8 @@ const includeCases = {
     MacroInclude: '#define FILE "Relative.hlsl"\n#include FILE',
     StringifiedInclude: '#define STRINGIFY(value) #value\n#include STRINGIFY(Relative.hlsl)',
     RawStringifiedAlias: '#define AliasSource Other\n#define STRINGIFY(value) #value\n#include STRINGIFY(AliasSource.hlsl)',
+    QuotedSpaceInclude: '#include "Preview Folder/Spaced Header.hlsl"',
+    StringifiedSpaceInclude: '#define STRINGIFY(value) #value\n#include STRINGIFY(Preview Folder/Spaced Header.hlsl)',
     WrappedStringifiedAlias: '#define AliasSource Other\n#define STRINGIFY(value) #value\n#define WRAP(value) STRINGIFY(value)\n#include WRAP(AliasSource.hlsl)',
 };
 
@@ -79,7 +81,16 @@ try {
     writeFileSync(join(project, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
     writeFileSync(join(project, 'Packages', 'manifest.json'), '{"dependencies":{}}\n');
     const testCompute = group !== 'include';
-    writeFileSync(join(project, 'MacroOperatorCases.json'), JSON.stringify({names: Object.keys(cases), testCompute}));
+    const testComputedIncludes = group !== 'paste';
+    writeFileSync(join(project, 'MacroOperatorCases.json'),
+        JSON.stringify({names: Object.keys(cases), testCompute, testComputedIncludes}));
+    if (testComputedIncludes) {
+        copyFileSync(join(__dirname, 'Assets', 'ComputedIncludes.compute'), join(assets, 'ComputedIncludes.compute'));
+        writeFileSync(join(assets, 'QuotedKernel.hlsl'), '#define KERNEL_VALUE 17\n');
+        writeFileSync(join(assets, 'StringifiedKernel.hlsl'), '#define KERNEL_VALUE 29\n');
+        mkdirSync(join(assets, 'Preview Folder'));
+        writeFileSync(join(assets, 'Preview Folder', 'Spaced Header.hlsl'), '#define RESULT 1\n');
+    }
     if (testCompute) {
         writeFileSync(join(assets, 'PasteOperators.compute'), `#pragma kernel LiteralProfile BASE=literal
 #pragma kernel ExpandedProfile BASE=expanded
@@ -124,6 +135,8 @@ void ExpandedProfile(uint3 threadID : SV_DispatchThreadID) { Output[threadID.x] 
     const expected = ['UNITY_MACRO_OPERATORS_DEVICE ' + version + ' Metal', 'UNITY_MACRO_OPERATORS_PASS ' + version];
     if (testCompute) expected.push('UNITY_MACRO_OPERATORS_COMPUTE LiteralProfile value=11',
         'UNITY_MACRO_OPERATORS_COMPUTE ExpandedProfile value=22');
+    if (testComputedIncludes) expected.push('UNITY_MACRO_OPERATORS_COMPUTE QuotedProfile value=17',
+        'UNITY_MACRO_OPERATORS_COMPUTE StringifiedProfile value=29');
     for (const marker of expected) {
         if (!lines.includes(marker)) throw new Error('Missing expected Unity result: ' + marker);
     }
