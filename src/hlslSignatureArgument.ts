@@ -140,7 +140,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         if (/^(?:(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|\d+[eE][+-]?\d+)$/.test(node.text)) return 'float';
     }
 
-    function overloadType(argument: Argument, storage: string | undefined) {
+    function overloadType(argument: Argument, storage: string | undefined, callReturn: (offset: number) => string | undefined) {
         const node = expression(argument);
         if (!node) return;
         const simple = exact(node) ?? storage ?? suggest(node);
@@ -151,7 +151,10 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
                 const type = numericLocal(name, position)?.detail;
                 return type ? {type} : undefined;
             },
-            call: () => undefined,
+            call(_name, position) {
+                const type = callReturn(position);
+                return type ? {type} : undefined;
+            },
             member(receiver, name) {
                 const type = context.member(receiver.type, name);
                 return type ? {type} : undefined;

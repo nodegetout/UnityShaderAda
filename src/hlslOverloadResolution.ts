@@ -1,4 +1,5 @@
 import {hlslNumericShape} from './hlslNumericTypes';
+import {isHlslStructIdentity} from './hlslTypeBindings';
 
 interface Parameter {
     type: string;
@@ -48,6 +49,14 @@ function conversion(type: string | undefined, target: Parameter, storage?: strin
     return sameBase ? 3 : 'unknown';
 }
 
+function exactPrecedesUnknown(actual: string | undefined, target: string) {
+    if (actual === undefined) return false;
+    // Unity prefers an exact numeric or struct argument to an overload in the other category.
+    // Conversions between different struct declarations still need structural evidence.
+    return arithmeticType.test(actual) && (arithmeticType.test(target) || isHlslStructIdentity(target)) ||
+        isHlslStructIdentity(actual) && arithmeticType.test(target);
+}
+
 /** Preserve incomparable overloads. A better conversion on one argument cannot outweigh a worse one on another. */
 export function rankHlslOverloads<T extends Overload>(candidates: readonly T[], types: readonly (string | undefined)[],
     partial = false, writable?: readonly (string | undefined)[], vectorTemporaries?: readonly boolean[]) {
@@ -66,8 +75,8 @@ export function rankHlslOverloads<T extends Overload>(candidates: readonly T[], 
             const alternative = other.ranks[index];
             const target = candidate.parameters[index];
             const output = target.qualifier === 'out' || target.qualifier === 'inout';
-            if (rank === 'unknown' && alternative === 0 && arithmeticType.test(types[index] ?? '') &&
-                arithmeticType.test(target.type) && (!output || writable?.[index] === types[index])) {
+            if (rank === 'unknown' && alternative === 0 && exactPrecedesUnknown(types[index], target.type) &&
+                (!output || writable?.[index] === types[index])) {
                 better = true;
                 continue;
             }

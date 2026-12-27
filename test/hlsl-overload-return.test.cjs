@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {test} = require('node:test');
-const {hlslProgramCalls, hlslPrograms} = require('../out/hlslFunctionIndex');
+const {hlslFunctionSelection, hlslProgramCalls, hlslPrograms, indexHlslFunction,
+    partialHlslFunctionSelection} = require('../out/hlslFunctionIndex');
 
 async function analyze(declarations, body) {
     const root = path.resolve('fixture', 'overload-return');
@@ -10,7 +11,7 @@ async function analyze(declarations, body) {
     const text = ['// 🎨 UTF-16 offsets', '#include "Calls.hlsl"', ...body].join('\r\n');
     const sources = new Map([[file, text], [header, declarations.join('\r\n')]]);
     const segment = {offset: 0, text};
-    const result = await hlslProgramCalls(file, segment, {
+    const inputs = {
         programs: hlslPrograms(file, text),
         async read(name) {
             const source = sources.get(name);
@@ -22,7 +23,8 @@ async function analyze(declarations, body) {
         },
         cancelled: () => false,
         editorIncludes: false,
-    });
+    };
+    const result = await hlslProgramCalls(file, segment, inputs);
     assert.ok(result);
     function offset(call) {
         const start = text.indexOf(call);
@@ -31,7 +33,11 @@ async function analyze(declarations, body) {
         assert.ok(name, call);
         return start + call.lastIndexOf(name, call.indexOf('('));
     }
-    return {...result, header, text, offset};
+    return {...result, header, text, offset, bind(call, newName) {
+        const selection = call ? hlslFunctionSelection(segment, offset(call)) : partialHlslFunctionSelection(segment, text.length);
+        assert.ok(selection, call);
+        return indexHlslFunction(selection, file, {...inputs, rankOverloads: true, includeCandidates: true}, newName);
+    }};
 }
 
 test('resolves qualified exact, uniquely converted, and writable output calls to their declarations', async () => {
@@ -136,6 +142,81 @@ test('does not bind overloads from uncertain fields, invalid indexes, or macros 
     ]);
     assert.equal(result.returns.size, 0);
     assert.deepEqual(result.issues, []);
+});
+
+test('uses a completed inner call for signature help before the outer parenthesis is typed', async () => {
+    const result = await analyze([
+        'namespace Scope {',
+        'float2 Seed() { return float2(1, 2); }',
+        'float Select(float v) { return v; }',
+        'float Select(float2 v) { return v.x; }',
+        '}',
+    ], ['float Read() { return Scope::Select(Scope::Seed()']);
+    assert.equal((await result.bind()).active?.token.parameters[0].type, 'float2');
+});
+
+test('resolves nested user calls in the caller namespace using return types from the declaration', async () => {
+    const result = await analyze([
+        'namespace Scope {',
+        'typedef float2 Lanes;',
+        'struct Payload { Lanes lanes; };',
+        'Lanes Seed(int n);',
+        'Payload Pack(Lanes v) { Payload p; return p; }',
+        'Lanes Select(Lanes v) { return v; }',
+        'float Select(Payload v) { return v.lanes.x; }',
+        'float Select(float v) { return v; }',
+        'Lanes Seed(int n) { return Lanes(n, n); }',
+        '}',
+        'float Seed(int n) { return n; }',
+    ], [
+        'typedef float Lanes;',
+        'float Read() {',
+        '    Scope::Select(Scope::Pack(Scope::Seed(2)).lanes);',
+        '    Scope::Select(Scope::Pack(Scope::Seed(5)));',
+        '    Scope::Select(Scope::Select(3.0f));',
+        '    return Scope::Select(Seed(4));',
+        '}',
+    ]);
+    for (const [call, expected] of [
+        ['Scope::Select(Scope::Pack(Scope::Seed(2)).lanes)', 'Lanes'], ['Scope::Pack(Scope::Seed', 'Lanes'], ['Scope::Seed(2)', 'int'],
+        ['Scope::Select(Scope::Pack(Scope::Seed(5)))', 'Payload'],
+        ['Scope::Select(Scope::Select', 'float'], ['Scope::Select(3.0f)', 'float'], ['Scope::Select(Seed', 'float'],
+    ]) {
+        const winner = result.returns.get(result.offset(call));
+        assert.equal(winner?.token.parameters[0].type, expected, call);
+    }
+    const selected = await result.bind('Scope::Select(Scope::Pack', 'SelectVector');
+    assert.equal(selected.active?.token.parameters[0].type, 'Lanes');
+    assert.ok(selected.safe);
+    assert.deepEqual(selected.occurrences.map(({kind}) => kind), ['declaration', 'call']);
+    assert.deepEqual(result.issues, []);
+});
+
+test('blocks outer binding and rename when an inner call is ambiguous, even inside a cast', async () => {
+    const result = await analyze([
+        'namespace Scope {',
+        'float Pick(float a, uint b) { return a; }',
+        'float2 Pick(uint a, float b) { return float2(a, b); }',
+        '}',
+        'float Single(float v) { return v; }',
+        'float Scalar(float v) { return v; }',
+    ], [
+        'float Read() {',
+        '    Single((float)Scope::Pick(1.0f, 2.0f));',
+        '    Scope::Pick(Scalar(1.0f), Scalar(2.0f));',
+        '    return Single(3.0f);',
+        '}',
+    ]);
+    const outer = result.offset('Single((float)');
+    const inner = result.offset('Scope::Pick(1.0f, 2.0f)');
+    const ambiguousOuter = result.offset('Scope::Pick(Scalar(1.0f), Scalar(2.0f))');
+    assert.deepEqual(result.issues.map(({code, start}) => [code, start]), [
+        ['hlsl-ambiguous-overload', inner], ['hlsl-ambiguous-overload', ambiguousOuter],
+    ]);
+    assert.equal(result.returns.has(outer), false);
+    assert.ok(result.invalid.has(outer));
+    assert.equal((await result.bind('Single((float)')).ambiguous, true);
+    assert.equal((await result.bind('Single(3.0f)', 'RenamedSingle')).safe, false);
 });
 
 test('highlights the whole qualified call for wrong arity and the unique bad argument for a type mismatch', async () => {

@@ -32,9 +32,13 @@ export function hlslStructIdentity(file: string, namespace: string, start: numbe
     return structPrefix + file + '\0' + namespace + '\0' + start;
 }
 
+export function isHlslStructIdentity(type: string) {
+    return type.startsWith(structPrefix);
+}
+
 export function isCanonicalHlslType(type: string) {
     const base = type.replace(arraySuffix, '');
-    return numeric.test(base) || base.startsWith(structPrefix);
+    return numeric.test(base) || isHlslStructIdentity(base);
 }
 
 interface Declaration {

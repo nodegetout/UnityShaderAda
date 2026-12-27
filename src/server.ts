@@ -1424,7 +1424,7 @@ connection.onReferences(async (request, token) => {
         if (bound) return bound.occurrences.filter(item => request.context.includeDeclaration || !item.declaration)
             .map(item => Location.create(bound.uri(item.source), sourceRange(bound.document(item.source), item)));
         const semantic = await functionShaderBinding(doc, offset, token, true);
-        if (semantic && !semantic.index.ambiguous) return semantic.index.occurrences
+        if (semantic) return semantic.index.ambiguous ? [] : semantic.index.occurrences
             .filter(item => request.context.includeDeclaration || item.kind !== 'declaration' || item.token.prototype)
             .map(item => Location.create(semantic.uri(item.source), sourceRange(semantic.document(item.source), item.token)));
     }
@@ -2190,7 +2190,7 @@ async function hlslMemberBinding(doc: TextDocument, program: Segment[], evaluate
     const view = evaluated?.analysis.active;
     const macros = macroDeclarations(candidates);
     for (const name of view?.cursorMacros?.keys() ?? []) macros.add(name);
-    if (callable?.index.issue) return;
+    if (callable?.index.issue || callable?.index.blockedByArgument) return;
     const winner = callable && !callable.index.ambiguous && callable.index.occurrences.some(item =>
         item.source.file === callable.file && item.token.start === access.receiverOffset) ? callable.index.definition : undefined;
     const resolveType = await hlslMemberTypeResolver(doc, access.receiverOffset, candidates, token, Boolean(winner));
@@ -2285,7 +2285,7 @@ connection.onSignatureHelp(async (request, token) => {
     const scoped = qualified || !call.qualified && hlslNamespaceAt(hlslNamespaceScopes(scope), name).path;
     const callable = (scoped || !call.qualified && !hlslIntrinsic(call.name)) &&
         await functionShaderBinding(doc, name, token, false, undefined, offset, evaluated?.analysis);
-    if (scoped && !callable) return;
+    if ((scoped && !callable) || (callable && callable.index.blockedByArgument)) return;
     const candidates = callable ? [] : await hlslCandidates(doc, segments, evaluated, token, {documentation: true});
     if (token.isCancellationRequested) return;
     const scopedSignatures = callable ? (callable.index.visible ?? []).flatMap(item => item.segment ?
