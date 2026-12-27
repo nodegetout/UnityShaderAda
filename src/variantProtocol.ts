@@ -12,6 +12,7 @@ export const resetProjectVariantKeywordsCommand = 'unityShaderAda.resetProjectVa
 
 export const variantRequests = {
     passes: 'unityShaderAda/passContexts',
+    includeCompileOwner: 'unityShaderAda/includeCompileOwner',
     selectPass: 'unityShaderAda/selectPass',
     computeKernels: 'unityShaderAda/computeKernels',
     selectComputeKernel: 'unityShaderAda/selectComputeKernel',
@@ -57,6 +58,12 @@ export interface PassOption {
     passName?: string;
     kernelName?: string;
     shaderUri: string;
+}
+
+export interface IncludeCompileOwner extends PassOption {
+    explicit: boolean;
+    sourceSha256: string;
+    keywords?: string[];
 }
 
 export interface VariantState {

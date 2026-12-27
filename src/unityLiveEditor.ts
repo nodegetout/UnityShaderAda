@@ -9,7 +9,8 @@ import {defaultUnityLiveCamera, isUnityLiveCamera, isUnityLiveMaterialPath, isUn
     UnityLiveSceneCamera
 } from './unityLiveClient';
 import {selectedVariantMacros} from './variantGroups';
-import {VariantState, variantRequests} from './variantProtocol';
+import {type IncludeCompileOwner, VariantState, variantRequests} from './variantProtocol';
+import {computeKernelContexts} from './computeKernels';
 import {unityShaderPreview} from './unityShaderPreview';
 import {LivePreviewSource, matchSavedSceneCamera, shouldRefreshLivePreview} from './livePreviewRefresh';
 import {unitySavedPass} from './unitySavedPass';
@@ -21,6 +22,7 @@ const previewAsset = /\.(?:mat|asset|fbx|obj|dae|unity)$/i;
 const shaderAsset = /\.shader$/i;
 const computeAsset = /\.compute$/i;
 const savedAsset = /\.(?:shader|compute)$/i;
+const savedInclude = /\.(?:cginc|hlsl|hlslinc|hlsli|glslinc)$/i;
 
 function isProjectShaderSource(project: string, file: string) {
     const relative = path.relative(project, file);
@@ -50,6 +52,12 @@ interface SavedCompile {
     uri: vscode.Uri;
     version: number;
     position?: vscode.Position;
+    include?: {hash: string; owner: IncludeCompileOwner};
+}
+
+interface ComputeSelection {
+    uri?: vscode.Uri;
+    kernel?: string;
 }
 
 interface PreviewRecipe extends LivePreviewSource {
@@ -105,9 +113,9 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
     let timer: ReturnType<typeof setTimeout> | undefined;
     const watchedAssets = new Map<string, vscode.FileSystemWatcher>();
     const savedCompiles = new Map<string, SavedCompile>();
-    const savedResults = new Map<string, {project: string; grouped: Map<string, vscode.Diagnostic[]>}>();
+    const savedResults = new Map<string, {project: string; trigger: vscode.Uri; grouped: Map<string, vscode.Diagnostic[]>}>();
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
-    let compilingSave: {request: SavedCompile; operation: AbortController; project?: string} | undefined;
+    let compilingSave: {request: SavedCompile; operation: AbortController; project?: string; target?: vscode.Uri} | undefined;
 
     function cancelRefresh() {
         pending = undefined;
@@ -153,7 +161,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         const key = uri.toString();
         const matches = (asset: string, project?: string) => asset === key || Boolean(
             includeDependents && project && !savedAsset.test(uri.fsPath) && isProjectShaderSource(project, uri.fsPath));
-        if (compilingSave && matches(compilingSave.request.uri.toString(), compilingSave.project)) compilingSave.operation.abort();
+        if (compilingSave && (matches(compilingSave.request.uri.toString(), compilingSave.project) ||
+            compilingSave.target?.toString() === key)) compilingSave.operation.abort();
         let removed = false;
         for (const [asset, result] of savedResults) if (matches(asset, result.project)) {
             savedResults.delete(asset);
@@ -171,13 +180,38 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         saveDiagnostics.clear();
     }
 
+    function savedDocumentCurrent({uri, version}: SavedCompile) {
+        const doc = vscode.workspace.textDocuments.find(item => item.uri.toString() === uri.toString());
+        return Boolean(doc && !doc.isDirty && doc.version === version && compileOnSaveEnabled(uri));
+    }
+
+    async function savedIncludeCurrent(request: SavedCompile, checkOwner = false) {
+        if (!savedDocumentCurrent(request)) return false;
+        if (!request.include) return true;
+        const {hash, owner} = request.include;
+        if (hash !== await savedHash(request.uri.fsPath) || !savedDocumentCurrent(request)) return false;
+        if (checkOwner && owner.explicit) {
+            const state = await client.sendRequest<VariantState>(variantRequests.state, {
+                uri: request.uri.toString(), position: request.position ?? new vscode.Position(0, 0), version: request.version, passId: owner.id
+            });
+            if (state.pass?.id !== owner.id) return false;
+        }
+        return savedDocumentCurrent(request);
+    }
+
+    function savedIncludeFields(project: string, request?: SavedCompile) {
+        if (!request?.include) return {};
+        return {includeAssetPath: path.relative(project, request.uri.fsPath).split(path.sep).join('/'),
+            includeSha256: request.include.hash};
+    }
+
     function drainSavedCompiles() {
         if (saveTimer !== undefined || compilingSave || active) return;
         for (const [key, request] of savedCompiles) {
             savedCompiles.delete(key);
-            const doc = vscode.workspace.textDocuments.find(item => item.uri.toString() === key);
-            if (doc && !doc.isDirty && doc.version === request.version && compileOnSaveEnabled(request.uri)) {
-                if (computeAsset.test(request.uri.fsPath)) void requestSavedCompute(request);
+            if (savedDocumentCurrent(request)) {
+                if (savedInclude.test(request.uri.fsPath)) void requestSavedInclude(request);
+                else if (computeAsset.test(request.uri.fsPath)) void requestCompute({uri: request.uri}, request);
                 else void requestPass('compile', {uri: request.uri}, undefined, false, request);
                 break;
             }
@@ -186,7 +220,7 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
 
     function queueSavedCompile(doc: vscode.TextDocument) {
         const {uri, version} = doc;
-        if (uri.scheme !== 'file' || !savedAsset.test(uri.fsPath) || !compileOnSaveEnabled(uri)) return;
+        if (uri.scheme !== 'file' || (!savedAsset.test(uri.fsPath) && !savedInclude.test(uri.fsPath)) || !compileOnSaveEnabled(uri)) return;
         if (compilingSave?.request.uri.toString() === uri.toString() &&
             compilingSave.request.version === version && !compilingSave.operation.signal.aborted) return;
         const position = vscode.window.visibleTextEditors.find(editor => editor.document === doc)?.selection.active;
@@ -195,8 +229,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         saveTimer = setTimeout(() => { saveTimer = undefined; drainSavedCompiles(); }, 200);
     }
 
-    function storeSavedResult(uri: vscode.Uri, project: string, grouped: Map<string, vscode.Diagnostic[]>) {
-        if (grouped.size) savedResults.set(uri.toString(), {project, grouped});
+    function storeSavedResult(uri: vscode.Uri, project: string, grouped: Map<string, vscode.Diagnostic[]>, trigger: vscode.Uri) {
+        if (grouped.size) savedResults.set(uri.toString(), {project, grouped, trigger});
         else savedResults.delete(uri.toString());
         publishSavedResults();
     }
@@ -208,50 +242,121 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
             output.appendLine(`${entry.severity}: ${entry.file}:${entry.line}: ${entry.message}`);
     }
 
-    async function requestSavedCompute(request: SavedCompile) {
-        const {uri, version} = request;
+    async function requestSavedInclude(request: SavedCompile) {
         const operation = new AbortController();
         const job = {request, operation, project: undefined as string | undefined};
         compilingSave = job;
+        const cancel = new vscode.CancellationTokenSource();
+        operation.signal.addEventListener('abort', () => cancel.cancel(), {once: true});
+        try {
+            job.project = await unityProjectForUri(request.uri);
+            if (!job.project || operation.signal.aborted || !savedDocumentCurrent(request)) return;
+            const hash = await savedHash(request.uri.fsPath);
+            const owner = await client.sendRequest<IncludeCompileOwner | null>(variantRequests.includeCompileOwner, {
+                uri: request.uri.toString(), version: request.version
+            }, cancel.token);
+            if (operation.signal.aborted || !savedDocumentCurrent(request)) return;
+            if (!owner) {
+                output.appendLine(`Save compilation skipped for ${request.uri.fsPath}. Select an unambiguous include Pass or Kernel.`);
+                return;
+            }
+            const target = {...request, include: {hash, owner}};
+            const uri = vscode.Uri.parse(owner.shaderUri);
+            if (await unityProjectForUri(uri) !== job.project || !await savedIncludeCurrent(target) || operation.signal.aborted) return;
+            if (owner.kernelName) await requestCompute({uri, kernel: owner.kernelName}, target);
+            else await requestPass('compile', {uri, keywords: owner.keywords}, undefined, false, target);
+        } catch (error) {
+            if (!operation.signal.aborted) output.appendLine(error instanceof Error ? error.message : String(error));
+        } finally {
+            cancel.dispose();
+            if (compilingSave === job) compilingSave = undefined;
+            drainSavedCompiles();
+        }
+    }
+
+    async function requestCompute(options: ComputeSelection = {}, request?: SavedCompile) {
+        const editor = vscode.window.activeTextEditor;
+        const uri = options.uri ?? editor?.document.uri;
+        if (!uri || uri.scheme !== 'file' || !computeAsset.test(uri.fsPath)) {
+            if (!request) void vscode.window.showWarningMessage('Open a saved .compute asset to compile a Unity Compute Kernel.');
+            return;
+        }
+        const operation = new AbortController();
+        const job = request && {request, operation, project: undefined as string | undefined, target: uri};
+        if (job) compilingSave = job;
+        else {
+            savedCompiles.delete(uri.toString());
+            invalidateSavedCompile(uri);
+            clear();
+            active = operation;
+        }
         const {signal} = operation;
         try {
             const {project, root, assetPath, doc} = await liveShader(uri, computeAsset);
-            job.project = project;
-            const current = () => !signal.aborted && !doc.isDirty && doc.version === version && compileOnSaveEnabled(uri);
-            if (!current()) return;
+            if (signal.aborted) return;
+            if (job) job.project = project;
+            else projectFolder = project;
+            const {version} = doc;
+            const current = async (checkOwner = false) => (!request || await savedIncludeCurrent(request, checkOwner)) &&
+                !signal.aborted && !doc.isDirty && doc.version === version;
+            if (!await current()) return;
             const text = doc.getText();
-            const implicit = unitySavedKernel(text);
-            const selectedKernel = async () => {
-                if (implicit) return implicit;
+            const position = request?.position ?? (editor?.document === doc ? editor.selection.active : undefined) ?? new vscode.Position(0, 0);
+            const editorKernel = async () => {
                 const state = await client.sendRequest<VariantState>(variantRequests.state, {
-                    uri: uri.toString(), position: request.position ?? new vscode.Position(0, 0), version
+                    uri: uri.toString(), position, version
                 });
                 return state.pass?.kernelName === undefined ? undefined : unitySavedKernel(text, state.pass.kernelName);
             };
-            const kernel = await selectedKernel();
-            if (!current()) return;
+            const fixedKernel = options.kernel === undefined ? unitySavedKernel(text) : unitySavedKernel(text, options.kernel);
+            const fromEditor = options.kernel === undefined && fixedKernel === undefined ? await editorKernel() : undefined;
+            const kernel = fixedKernel ?? fromEditor ?? (request || options.kernel !== undefined ? undefined :
+                await vscode.window.showQuickPick(computeKernelContexts(text).map(item => item.name),
+                    {placeHolder: 'Select the Unity Compute Kernel to compile'}));
+            if (!await current()) return;
             if (!kernel) {
-                output.appendLine(`Save compilation skipped for ${assetPath}. Select an unambiguous Compute Kernel.`);
+                if (request) output.appendLine(`Save compilation skipped for ${assetPath}. Select an unambiguous Compute Kernel.`);
+                else if (options.kernel !== undefined || !computeKernelContexts(text).length)
+                    void vscode.window.showWarningMessage('This asset has no matching, unambiguous Compute Kernel.');
                 return;
             }
             const sha = await savedHash(uri.fsPath);
-            const result = await requestUnityLive(root, {operation: 'compileCompute', assetPath, kernel, sourceSha256: sha},
+            if (request?.include && sha !== request.include.owner.sourceSha256) return;
+            const compile = () => requestUnityLive(root, {operation: 'compileCompute', assetPath, kernel, sourceSha256: sha,
+                ...savedIncludeFields(project, request)},
                 {signal, timeoutMs: 60000});
-            if (!current() || result.sourceSha256 !== sha || sha !== await savedHash(uri.fsPath)) {
-                if (current() && result.error) writeCompilerResult(result);
+            const result = request ? await compile() : await withLiveProgress('Compile Compute Kernel in Unity', operation, undefined, compile);
+            if (!await current() || result.sourceSha256 !== sha || sha !== await savedHash(uri.fsPath)) {
+                if (await current() && result.error) writeCompilerResult(result);
                 return;
             }
             const grouped = await compilerDiagnostics(result.diagnostics ?? [], root, source, true);
-            if (!current() || kernel !== await selectedKernel() || !current()) return;
-            storeSavedResult(uri, project, grouped);
+            if ((request && fromEditor && kernel !== await editorKernel()) || !await current(true)) return;
+            if (request) storeSavedResult(uri, project, grouped, request.uri);
+            else {
+                diagnostics.clear();
+                for (const [file, items] of grouped) diagnostics.set(vscode.Uri.parse(file), items);
+            }
             writeCompilerResult(result);
-            if (result.ok && result.compiled) output.appendLine(`Unity compiled Compute Kernel ${kernel}.`);
+            if (result.ok && result.compiled) {
+                const message = `Unity compiled Compute Kernel ${kernel}.`;
+                output.appendLine(message);
+                if (!request) void vscode.window.showInformationMessage(message);
+            } else if (!request) reportFailure(result.error || 'Unity could not compile the selected Compute Kernel.');
+            return result;
         } catch (error) {
-            if (!signal.aborted) output.appendLine((error as NodeJS.ErrnoException).code === 'ENOENT'
+            if (signal.aborted) return;
+            const message = (error as NodeJS.ErrnoException).code === 'ENOENT'
                 ? 'Open this project in Unity with the updated UnityShaderAda Live Testing package installed.'
-                : error instanceof Error ? error.message : String(error));
+                : error instanceof Error ? error.message : String(error);
+            output.appendLine(message);
+            if (!request) reportFailure(message);
         } finally {
             if (compilingSave === job) compilingSave = undefined;
+            if (active === operation) {
+                active = undefined;
+                refreshIfReady();
+            }
             drainSavedCompiles();
         }
     }
@@ -360,7 +465,7 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
         }
 
         const operation = new AbortController();
-        const savedOperation = savedCompile ? {request: savedCompile, operation, project: undefined as string | undefined} : undefined;
+        const savedOperation = savedCompile ? {request: savedCompile, operation, project: undefined as string | undefined, target: uri} : undefined;
         if (savedOperation) {
             compilingSave = savedOperation;
         } else {
@@ -381,18 +486,20 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
             signal.throwIfAborted();
             if (savedOperation) {
                 savedOperation.project = project;
-                if (doc.version !== savedOperation.request.version || !compileOnSaveEnabled(uri)) return;
+                if (!await savedIncludeCurrent(savedOperation.request)) return;
             } else projectFolder = project;
             if (action !== 'compile') rendering = {shaderPath: uri.fsPath, projectRoot: project};
             const version = doc.version;
             const sha = await savedHash(uri.fsPath);
-            const position = savedCompile ? savedCompile.position : editor?.document === doc ? editor.selection.active : undefined;
+            if (savedCompile?.include && sha !== savedCompile.include.owner.sourceSha256) return;
+            const position = savedCompile ? savedCompile.include ? undefined : savedCompile.position :
+                editor?.document === doc ? editor.selection.active : undefined;
             let materialAssetPath = action === 'compile' ? undefined : refresh?.materialAssetPath ?? options.materialAssetPath;
             let materialSha256: string | undefined;
             let materialPath: string | undefined;
             let meshSource: {assetPath: string; sha256: string} | undefined;
             const checked = async (result: UnityLiveResponse) => {
-                if (savedCompile && !compileOnSaveEnabled(uri)) operation.abort();
+                if (savedCompile && !await savedIncludeCurrent(savedCompile)) operation.abort();
                 signal.throwIfAborted();
                 if (doc.isDirty || doc.version !== version || sha !== await savedHash(uri.fsPath) ||
                     (result.sourceSha256 && result.sourceSha256 !== sha))
@@ -440,7 +547,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
                 const grouped = await compilerDiagnostics(entries, root, source, true);
                 await checked(result);
                 if (savedCompile) {
-                    storeSavedResult(uri, project, grouped);
+                    if (!await savedIncludeCurrent(savedCompile, true) || signal.aborted) return;
+                    storeSavedResult(uri, project, grouped, savedCompile.uri);
                 } else {
                     diagnostics.clear();
                     for (const [file, items] of grouped) diagnostics.set(vscode.Uri.parse(file), items);
@@ -448,7 +556,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
                 writeCompilerResult(result);
             };
             const send = async (settings: Omit<UnityLiveRequest, 'assetPath' | 'sourceSha256'>) => {
-                const result = await requestUnityLive(root, {...settings, assetPath, sourceSha256: sha}, requestOptions);
+                const result = await requestUnityLive(root, {...settings, assetPath, sourceSha256: sha,
+                    ...savedIncludeFields(project, savedCompile)}, requestOptions);
                 await checked(result);
                 return result;
             };
@@ -540,7 +649,8 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
                 uri: uri.toString(), position, version
             });
             const savedVariant = savedCompile ? await variantAtCursor() : undefined;
-            const selected = savedCompile ? unitySavedPass(choices, savedVariant?.pass?.passName) :
+            const selected = savedCompile ? unitySavedPass(choices, savedCompile.include?.owner.passName ?? savedVariant?.pass?.passName,
+                Boolean(savedCompile.include)) :
                 refresh ? (named.length === 1 ? named[0] : choices.find(item =>
                 item.index === refresh.passIndex && item.name === refresh.passName)) : options.passIndex === undefined
                 ? await vscode.window.showQuickPick(choices, {placeHolder: `Select the Unity Pass to ${verb}`})
@@ -725,13 +835,14 @@ export function setupUnityLiveEditor(context: vscode.ExtensionContext, client: L
             if (!event.affectsConfiguration('unityShaderAda.compileOnSave')) return;
             if (compilingSave && !compileOnSaveEnabled(compilingSave.request.uri)) compilingSave.operation.abort();
             let removed = false;
-            for (const key of savedResults.keys()) if (!compileOnSaveEnabled(vscode.Uri.parse(key))) {
+            for (const [key, result] of savedResults) if (!compileOnSaveEnabled(result.trigger)) {
                 savedResults.delete(key);
                 removed = true;
             }
             if (removed) publishSavedResults();
         }),
         vscode.commands.registerCommand('unityShaderAda.compileShaderPass', (options?: CompileSelection) => requestPass('compile', options)),
+        vscode.commands.registerCommand('unityShaderAda.compileComputeKernel', (options?: ComputeSelection) => requestCompute(options)),
         vscode.commands.registerCommand('unityShaderAda.previewShaderPass', (options?: CompileSelection) => requestPass('render', options)),
         vscode.commands.registerCommand('unityShaderAda.previewShaderPassWithMaterial',
             (options?: CompileSelection) => requestPass('render', options, undefined, true)),

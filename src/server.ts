@@ -57,7 +57,9 @@ import { VariantKeywordPreferences, variantProjectScope } from './variantPrefere
 import { countVariantCombinations } from './variantCombinations';
 import { readPassVariantGroups } from './variantPragmaIncludes';
 import { configureInactiveBranchCommand, setVariantKeywordCommand, variantRequests, ShaderLocation, VariantBranchLocation,
-    VariantKeywordChange, VariantSelection, VariantState, VariantTargetSelection, selectVariantTargetCommand } from './variantProtocol';
+    VariantKeywordChange, VariantSelection, VariantState, VariantTargetSelection, selectVariantTargetCommand,
+    type IncludeCompileOwner } from './variantProtocol';
+import {unitySavedIncludeOwner} from './unitySavedInclude';
 import { variantKeywordGroups, variantKeywordStatus, variantKeywordTokens } from './variantKeywordTokens';
 import { graphicsApiLabels, graphicsApis, platformClasses, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
@@ -503,6 +505,41 @@ connection.onRequest(variantRequests.selectPass, ({uri, id}: {uri: string; id?: 
         diagnosticContextChanged();
     }
     return true;
+});
+
+connection.onRequest(variantRequests.includeCompileOwner, async ({uri, version}: {uri: string; version: number}, token): Promise<IncludeCompileOwner | null> => {
+    const doc = documents.get(uri);
+    if (!doc || !uri.startsWith('file:') || !/\.(?:cginc|hlsl|hlslinc|hlsli|glslinc)$/i.test(fileURLToPath(uri))) return null;
+    const selected = selectedPasses.get(uri);
+    const cancelled = () => token.isCancellationRequested || doc.version !== version || selectedPasses.get(uri)?.id !== selected?.id;
+    const env = await environment(doc);
+    const file = fileURLToPath(uri);
+    if (cancelled() || !env.version || !isUnityProjectSource(env.root, file)) return null;
+    const candidates = selected ? [selected.file] : await unityProjectFiles(env.root, env.editorIncludes, /\.(?:shader|compute)$/i);
+    const assets = candidates.filter(candidate => /^Assets[\\/]/.test(path.relative(env.root, candidate)));
+    const snapshots = new Map<string, Promise<Buffer | undefined>>();
+    const snapshot = (name: string) => {
+        const existing = snapshots.get(name);
+        if (existing) return existing;
+        const pending = readFile(name).catch(() => undefined);
+        snapshots.set(name, pending);
+        return pending;
+    };
+    const owners = await findComputedPassContexts(file, assets, async name => (await snapshot(name))?.toString('utf8'),
+        (from, specifier) => resolveInclude(specifier, from, env.root, env.editorIncludes, env.includePaths), cancelled, {
+            version: env.version,
+            legacyOrdinaryInclude: legacyProjectInclude(env),
+            selections: pass => variantSelections.get(pass.id) ?? {},
+            environment: pass => passVariantEnvironment(doc, pass)
+        });
+    const owner = unitySavedIncludeOwner(owners, selected?.id);
+    if (!owner || cancelled()) return null;
+    const data = await snapshot(owner.file);
+    if (!data || cancelled()) return null;
+    const catalog = owner.kernelName === undefined ? await variantCatalog(doc, owner, token) : undefined;
+    if (cancelled()) return null;
+    const keywords = catalog && !catalog.incomplete ? [...selectedVariantMacros(catalog.groups, variantSelections.get(owner.id) ?? {}).keys()] : undefined;
+    return {...describePass(owner), sourceSha256: createHash('sha256').update(data).digest('hex'), explicit: selected !== undefined, keywords};
 });
 
 connection.onRequest(variantRequests.computeKernels, ({uri}: {uri: string}) => {

@@ -18,6 +18,7 @@ const asset = 'Assets/Good.shader';
 const brokenAsset = 'Assets/Broken.shader';
 const autoCompile = process.env.ADA_LIVE_AUTO_COMPILE === '1';
 const computeSave = process.env.ADA_LIVE_COMPUTE_SAVE === '1';
+const includeSave = process.env.ADA_LIVE_INCLUDE_SAVE === '1';
 const template = (name, color) => `Shader "Hidden/UnityShaderAda/${name}" {
 SubShader {
     Pass {
@@ -63,6 +64,27 @@ if (computeSave) {
     write('Assets/SaveInclude.compute', '#pragma kernel Run\n// INCLUDE_HOOK\n' + buffer + kernel('Run', '21u'));
     write('Assets/SaveComputeError.hlsl', '// line before the compiler error\n' +
         'uint ComputeSaveValue() { return UNDEFINED_COMPUTE_HEADER; }\n');
+}
+if (includeSave) {
+    const header = name => `// Shared source\nfloat ${name}() { return 0.5f; }\n`;
+    write('Assets/Includes/PassValue.hlsl', header('PassValue'));
+    write('Assets/Includes/PassWrapper.hlsl', '#include "PassValue.hlsl"\n');
+    write('Assets/IncludeShader.shader', template('IncludeShader', 'PassValue()')
+        .replace('#pragma multi_compile _ LIVE_RED', '#include "Includes/PassWrapper.hlsl"'));
+    write('Assets/Includes/KernelValue.hlsl', header('KernelValue'));
+    write('Assets/IncludeKernel.compute', `#pragma kernel Read
+RWStructuredBuffer<float> Result;
+#include "Includes/KernelValue.hlsl"
+[numthreads(1,1,1)] void Read(uint3 id : SV_DispatchThreadID) { Result[id.x] = KernelValue(); }
+`);
+    write('Assets/Includes/MultiValue.hlsl', header('MultiValue'));
+    write('Assets/IncludeMulti.compute', `#pragma kernel First
+#pragma kernel Second
+#include "Includes/MultiValue.hlsl"
+RWStructuredBuffer<float> Result;
+[numthreads(1,1,1)] void First(uint3 id : SV_DispatchThreadID) { Result[id.x] = MultiValue(); }
+[numthreads(1,1,1)] void Second(uint3 id : SV_DispatchThreadID) { Result[id.x] = MultiValue(); }
+`);
 }
 write('Outside.shader', template('Outside', 'float4(1,1,1,1)'));
 symlinkSync(path.join(project, 'Outside.shader'), path.join(project, 'Assets', 'Symlink.shader'));
@@ -144,6 +166,7 @@ async function main() {
         assert.equal(rejected.ok, false, escape);
     }
     if (computeSave) await runLiveHost(project, 'unity-compute-save.cjs', extensionRoot);
+    if (includeSave) await runLiveHost(project, 'unity-include-compile.cjs', extensionRoot);
     if (autoCompile) await runLiveHost(project, 'unity-save-compile.cjs', extensionRoot);
     if (process.env.ADA_LIVE_HOST === '1') await runLiveHost(project, 'unity-live.cjs', extensionRoot);
     assert.equal(sha(asset), original);

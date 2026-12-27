@@ -272,6 +272,10 @@
         "title": "UnityShaderAda: Compile Shader Pass in Unity"
       },
       {
+        "command": "unityShaderAda.compileComputeKernel",
+        "title": "UnityShaderAda: Compile Compute Kernel in Unity"
+      },
+      {
         "command": "unityShaderAda.previewShaderPass",
         "title": "UnityShaderAda: Preview Shader Pass in Unity"
       },

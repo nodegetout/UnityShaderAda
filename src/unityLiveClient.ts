@@ -12,6 +12,8 @@ export interface UnityLiveRequest {
     kernel?: string;
     keywords?: string[];
     sourceSha256?: string;
+    includeAssetPath?: string;
+    includeSha256?: string;
     materialAssetPath?: string;
     materialSha256?: string;
     mesh?: UnityLiveMeshAsset | UnityLiveMeshSelection;
@@ -372,14 +374,14 @@ export async function unityLiveSceneHash(root: string, assetPath: string): Promi
     return createHash('sha256').update(await readRegularFile(file, maxSceneBytes)).digest('hex');
 }
 
-async function status(directory: string): Promise<string> {
+async function status(directory: string) {
     const data = await readRegularJson(path.join(directory, 'status.json'));
     if (!record(data) || data.protocol !== 1 || typeof data.session !== 'string' ||
         !sessionPattern.test(data.session) || !index(data.time))
         throw new Error('Invalid Unity bridge status.');
     const age = Date.now() - data.time;
     if (age < 0 || age > heartbeatLimitMs) throw new Error('Unity bridge heartbeat is stale or in the future.');
-    return data.session;
+    return {session: data.session, includeCompile: data.includeCompile === true};
 }
 
 function response(data: unknown, id: string, session: string, request: UnityLiveRequest): UnityLiveResponse {
@@ -450,6 +452,13 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
     const sceneCamera = request.cameraId;
     const assets = typeof request.assetPath === 'string' ? request.assetPath.split('/') : [];
     const hasMaterial = request.materialAssetPath !== undefined || request.materialSha256 !== undefined;
+    const {includeAssetPath, includeSha256} = request;
+    const includeParts = typeof includeAssetPath === 'string' ? includeAssetPath.split('/') : [];
+    if ((includeAssetPath !== undefined || includeSha256 !== undefined) &&
+        ((request.operation !== 'inspect' && request.operation !== 'compile' && !isCompute) ||
+            !includeAssetPath || includeAssetPath.length > 1024 || !/\.(?:hlsl|cginc|hlslinc|hlsli|glslinc)$/i.test(includeAssetPath) ||
+            !['Assets', 'Packages'].includes(includeParts[0]) || !assetParts(includeParts) || includeParts.some(part => /[. ]$/.test(part)) ||
+            typeof includeSha256 !== 'string' || !hashPattern.test(includeSha256))) throw new Error('Invalid Unity bridge include request.');
     if ((isScene ? !isUnityLiveScenePath(request.assetPath) :
         assets[0] !== 'Assets' || !assetParts(assets) || !(isCompute ? /\.compute$/i : /\.shader$/i).test(request.assetPath)) ||
         !['inspect', 'compile', 'compileCompute', 'materials', 'render', 'meshes', 'renderMesh', 'sceneCameras', 'renderScene'].includes(request.operation) ||
@@ -471,6 +480,10 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
         throw new Error('Invalid Unity bridge scene request.');
     const meshRequest = validatedMeshRequest(request);
     const root = await realpath(project);
+    if (includeAssetPath) {
+        const parent = await childDirectory(root, ...includeParts.slice(0, -1));
+        if (!(await lstat(path.join(parent, includeParts.at(-1)!))).isFile()) throw new Error('Unsafe shader include.');
+    }
     if (isScene) await localLargeAsset(root, request.assetPath, 'scene');
     else {
         const parent = await childDirectory(root, ...assets.slice(0, -1));
@@ -482,7 +495,8 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
     const directory = await childDirectory(root, ...parts);
     const incoming = await childDirectory(root, ...parts, 'requests');
     const outgoing = await childDirectory(root, ...parts, 'responses');
-    const session = await status(directory);
+    const {session, includeCompile} = await status(directory);
+    if (includeAssetPath && !includeCompile) throw new Error('Update the UnityShaderAda Live Testing package to compile saved includes.');
     signal?.throwIfAborted();
     const id = randomBytes(16).toString('hex');
     const filename = id + '.json';
@@ -495,7 +509,7 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
         const {assetPath, operation, passIndex, kernel, keywords, sourceSha256, materialAssetPath, materialSha256} = request;
         await writeFile(staged, JSON.stringify({
             protocol: 1, id, session, assetPath, operation, passIndex, kernel, keywords, sourceSha256, materialAssetPath, materialSha256,
-            ...meshRequest, cameraId: sceneCamera
+            includeAssetPath, includeSha256, ...meshRequest, cameraId: sceneCamera
         }), {flag: 'wx', mode: 0o600});
         await childDirectory(root, ...parts, 'requests');
         signal?.throwIfAborted();
@@ -508,7 +522,7 @@ export async function requestUnityLive(project: string, request: UnityLiveReques
             });
             if (result !== undefined) {
                 await childDirectory(root, ...parts);
-                if (await status(directory) !== session) throw new Error('Unity bridge session changed.');
+                if ((await status(directory)).session !== session) throw new Error('Unity bridge session changed.');
                 return response(result, id, session, {...request, ...meshRequest, cameraId: sceneCamera});
             }
             await sleep(Math.min(50, Math.max(0, deadline - performance.now())), undefined, {signal});

@@ -39,6 +39,7 @@ namespace Nodegetout.UnityShaderAda
             public int protocol = Protocol;
             public string session = Session;
             public long time;
+            public bool includeCompile = true;
         }
 
         [Serializable]
@@ -53,6 +54,8 @@ namespace Nodegetout.UnityShaderAda
             public string kernel;
             public string[] keywords;
             public string sourceSha256;
+            public string includeAssetPath;
+            public string includeSha256;
             public string materialAssetPath;
             public string materialSha256;
             public MeshPreviewSelection mesh;
@@ -229,9 +232,13 @@ namespace Nodegetout.UnityShaderAda
 
         private static void Execute(Request request, Response response)
         {
+            if (!PrepareInclude(request, response, out var includeSource))
+                return;
+            if (includeSource != null)
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
             if (request.operation == "compileCompute")
             {
-                ExecuteCompute(request, response);
+                ExecuteCompute(request, response, includeSource);
                 return;
             }
             if (IsSceneOperation(request.operation))
@@ -251,6 +258,8 @@ namespace Nodegetout.UnityShaderAda
                 response.error = "The Shader file changed after the request was created.";
                 return;
             }
+            if (includeSource != null)
+                AssetDatabase.ImportAsset(request.includeAssetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
 
             if (request.operation == "materials")
             {
@@ -378,11 +387,13 @@ namespace Nodegetout.UnityShaderAda
                 var materialCurrent = savedMaterial == null ||
                     (!EditorUtility.IsDirty(savedMaterial) && MatchesSource(materialSource, request.materialSha256));
                 var meshCurrent = meshSource == null || MatchesSource(meshSource, request.mesh.sha256, MeshPreviewRenderer.MaxMeshBytes);
-                if (!shaderCurrent || !materialCurrent || !meshCurrent)
+                var includeCurrent = includeSource == null || MatchesSource(includeSource, request.includeSha256);
+                if (!shaderCurrent || !materialCurrent || !meshCurrent || !includeCurrent)
                 {
                     response.ok = false;
                     response.compiled = false;
                     response.error = !shaderCurrent ? "The Shader source changed during the request." :
+                        !includeCurrent ? "The shader include changed during compilation." :
                         !materialCurrent ? "The Material changed during the request." : "The Mesh asset changed during the request.";
                     response.diagnostics = null;
                     response.preview = null;
@@ -392,7 +403,32 @@ namespace Nodegetout.UnityShaderAda
 
         private static bool IsSceneOperation(string operation) => operation == "sceneCameras" || operation == "renderScene";
 
-        private static void ExecuteCompute(Request request, Response response)
+        private static bool PrepareInclude(Request request, Response response, out string source)
+        {
+            source = null;
+            if (request.includeAssetPath == null && request.includeSha256 == null)
+                return true;
+            if ((request.operation != "inspect" && request.operation != "compile" && request.operation != "compileCompute") ||
+                !IsPublicAssetPath(request.includeAssetPath) || !HashPattern.IsMatch(request.includeSha256 ?? "") ||
+                !Regex.IsMatch(request.includeAssetPath, @"\.(?:hlsl|cginc|hlslinc|hlsli|glslinc)\z", RegexOptions.IgnoreCase))
+            {
+                response.error = "Invalid shader include path or SHA-256.";
+                return false;
+            }
+            foreach (var part in request.includeAssetPath.Split('/'))
+                if (part.EndsWith(".") || part.EndsWith(" ") || Array.Exists(part.ToCharArray(), character => character < 32))
+                {
+                    response.error = "Invalid shader include path or SHA-256.";
+                    return false;
+                }
+            source = Path.Combine(Project, request.includeAssetPath);
+            if (MatchesSource(source, request.includeSha256))
+                return true;
+            response.error = "The shader include changed after the request was created.";
+            return false;
+        }
+
+        private static void ExecuteCompute(Request request, Response response, string includeSource)
         {
             if (!IsProjectAssetPath(request.assetPath, ".compute") || !KeywordPattern.IsMatch(request.kernel ?? "") ||
                 !HashPattern.IsMatch(request.sourceSha256 ?? "") || request.passIndex != int.MinValue || request.keywords != null ||
@@ -416,6 +452,8 @@ namespace Nodegetout.UnityShaderAda
                 return;
             }
 
+            if (includeSource != null)
+                AssetDatabase.ImportAsset(request.includeAssetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             AssetDatabase.ImportAsset(request.assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>(request.assetPath);
             if (shader == null)
@@ -427,9 +465,9 @@ namespace Nodegetout.UnityShaderAda
             // without dispatching it.
             var supported = shader.HasKernel(request.kernel) && shader.IsSupported(shader.FindKernel(request.kernel));
             var diagnostics = Messages(ShaderUtil.GetComputeShaderMessages(shader), request.assetPath, request.kernel);
-            if (!MatchesSource(source, response.sourceSha256))
+            if (!MatchesSource(source, response.sourceSha256) || includeSource != null && !MatchesSource(includeSource, request.includeSha256))
             {
-                response.error = "The Compute Shader file changed during compilation.";
+                response.error = "The Compute Shader or shader include changed during compilation.";
                 return;
             }
             response.kernel = request.kernel;

@@ -118,6 +118,18 @@ test('publishes confined Unity requests, validates responses and cleans up on er
     await assert.rejects(requestUnityLive(project, args), /heartbeat/);
     await setStatus();
     await assert.rejects(requestUnityLive(project, {...args, assetPath: 'Assets/../Escape.shader'}), /Invalid.*request/);
+    const includeArgs = {...args, includeAssetPath: 'Assets/Shared.hlsl', includeSha256: 'c'.repeat(64)};
+    await fs.writeFile(path.join(project, includeArgs.includeAssetPath), 'shared include');
+    await assert.rejects(requestUnityLive(project, includeArgs), /Update.*Live Testing/);
+    await assert.rejects(requestUnityLive(project, {...includeArgs, includeAssetPath: 'Assets/../Escape.hlsl'}), /Invalid.*include/);
+    await fs.writeFile(status, JSON.stringify({protocol: 1, session, time: Date.now(), includeCompile: true}));
+    const include = requestUnityLive(project, includeArgs);
+    const [includeName, includePayload] = await published();
+    assert.equal(includePayload.includeAssetPath, includeArgs.includeAssetPath);
+    assert.equal(includePayload.includeSha256, includeArgs.includeSha256);
+    await reply(includeName, includePayload);
+    assert.equal((await include).compiled, true);
+    await assertClean();
     await fs.symlink('Sample.shader', path.join(project, 'Assets', 'Link.shader'));
     await assert.rejects(requestUnityLive(project, {...args, assetPath: 'Assets/Link.shader'}), /Unsafe shader/);
     await assert.rejects(requestUnityLive(project, args, {timeoutMs: 20}), /timed out/);
