@@ -15,3 +15,5 @@ node tests/unity-hlsl-overload-signature/run.cjs /path/to/Unity2022 2022.3.62f3 
 node tests/unity-hlsl-overload-signature/run.cjs /path/to/Unity67 6000.7.1f1
 node tests/unity-hlsl-overload-signature/run.cjs /path/to/Unity7 7000.0.0b2
 ```
+
+Use `ADA_HLSL_OVERLOAD_SIGNATURE_OUTPUT` in the VS Code host test to export the three restored sources. Set `ADA_HLSL_OVERLOAD_SIGNATURE_FIXTURE` to that directory when running Unity. The runner verifies all three files byte-for-byte against the original fixture before opening Unity, and uses copies of those exported bytes in the temporary project.

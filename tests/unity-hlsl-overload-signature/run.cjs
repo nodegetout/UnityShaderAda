@@ -9,9 +9,18 @@ if (!executable || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version ?? '') ||
     throw new Error('Usage: node tests/unity-hlsl-overload-signature/run.cjs /path/to/Unity editorVersion [-noUpm]');
 }
 
-const fixtures = ['OverloadSignature.shader', 'OverloadSignature.compute', 'OverloadSignatures.hlsl',
-    'Editor/HlslOverloadSignatureSmoke.cs'].map(file =>
-    [file, readFileSync(join(__dirname, 'Assets', file))]);
+const hostExport = process.env.ADA_HLSL_OVERLOAD_SIGNATURE_FIXTURE;
+const selected = hostExport ? resolve(hostExport) : undefined;
+const fixtures = ['OverloadSignature.shader', 'OverloadSignature.compute', 'OverloadSignatures.hlsl'].map(file => {
+    const baseline = readFileSync(join(__dirname, 'Assets', file));
+    if (!selected) return [file, baseline];
+    const actual = readFileSync(join(selected, file));
+    if (!actual.equals(baseline)) throw new Error('Unexpected VS Code source changes in ' + file);
+    return [file, actual];
+});
+const editorScript = 'Editor/HlslOverloadSignatureSmoke.cs';
+fixtures.push([editorScript, readFileSync(join(__dirname, 'Assets', editorScript))]);
+if (selected) console.log('Verified byte-identical VS Code fixture: ' + selected);
 
 const temp = mkdtempSync(join(tmpdir(), 'ada-unity-hlsl-overload-signature-'));
 const project = join(temp, 'project');
