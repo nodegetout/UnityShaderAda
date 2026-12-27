@@ -131,10 +131,23 @@ exports.run = async () => {
     const missingHeader = span(header, '#pragma vertex MissingHeaderVertex', 'MissingHeaderVertex');
     assert.equal(await command('selectPassContext', {id: special}), true);
     await expectMissing(header, [missingHeader], 'Special include enables the active pragma entry');
+    const unityVersion = process.env.ADA_PRAGMA_ENTRY_UNITY_VERSION || '6000.7.1f1';
+    const ordinaryCarriesPragmas = unityVersion.startsWith('2022.3.');
+    if (ordinaryCarriesPragmas) {
+        await platform('desktop');
+        await expectMissing(header, [], 'Clear the previous warning before testing the Unity 2022.3 ordinary route');
+    }
     assert.equal(await command('selectPassContext', {id: ordinary}), true);
-    await expectMissing(header, [], 'Ordinary include does not contribute pragma entries');
+    await expectMissing(header, ordinaryCarriesPragmas ? [missingHeader] : [],
+        ordinaryCarriesPragmas
+            ? 'Unity 2022.3 project-owned ordinary include carries pragma entries'
+            : 'Ordinary include does not contribute pragma entries');
     assert.equal(await command('selectPassContext', {id: special}), true);
-    await expectMissing(header, [missingHeader], 'Restoring pragma include restores the exact warning');
+    if (ordinaryCarriesPragmas) {
+        await expectMissing(header, [], 'The special route still remembers desktop');
+        await platform('mobile');
+    }
+    await expectMissing(header, [missingHeader], 'Restoring the mobile pragma include restores the exact warning');
     await platform('desktop');
     await expectMissing(header, [], 'Special include resolves the entry declared through a regular header');
 
