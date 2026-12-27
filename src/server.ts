@@ -39,7 +39,7 @@ import type { HlslArgumentConfiguration } from './hlslAddParameter';
 import type { HlslSignaturePlan } from './hlslSignaturePlan';
 import { configureHlslArgumentsCommand, hlslArgumentRequests, type HlslArgumentChoices, type HlslArgumentOrigin,
     type HlslArgumentRequest, type HlslArgumentResult } from './hlslArgumentProtocol';
-import { analyzeVariant } from './variantAnalysis';
+import { analyzeVariant, inactiveVariantDirectives } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
 import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros } from './variantGroups';
 import { countVariantCombinations } from './variantCombinations';
@@ -298,14 +298,6 @@ async function previewInPass(doc: TextDocument, offset: number, token: Cancellat
     return {analysis, keywords: groups.flatMap(group => group.keywords)};
 }
 
-function inactiveBranchPositions(doc: TextDocument, pass: ShaderPassContext, analysis: Awaited<ReturnType<typeof analyzeVariant>>) {
-    if (!analysis.complete || !analysis.active) return [];
-    const program = isShaderLab(doc) ? pass.segments[0] : undefined;
-    return analysis.active.inactiveDirectives.filter(offset =>
-        !program || (offset >= program.offset && offset < program.offset + program.text.length))
-        .map(offset => doc.positionAt(offset));
-}
-
 connection.onCodeLens(async ({textDocument}, token): Promise<CodeLens[]> => {
     const doc = documents.get(textDocument.uri);
     if (!doc || !doc.uri.startsWith('file:') || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return [];
@@ -319,12 +311,16 @@ connection.onCodeLens(async ({textDocument}, token): Promise<CodeLens[]> => {
         const offset = pass.file === fileURLToPath(doc.uri) ? pass.offset : 0;
         const analyzed = await previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token));
         if (!analyzed) continue;
-        for (const branch of inactiveBranchPositions(doc, pass, analyzed.analysis)) {
+        const program = isShaderLab(doc) ? pass.segments[0] : undefined;
+        for (const directive of inactiveVariantDirectives(analyzed.analysis)) {
+            const branch = doc.positionAt(directive);
+            const shared = program && (directive < program.offset || directive >= program.offset + program.text.length);
             const target: VariantBranchLocation = {
                 uri: doc.uri, version, passId: pass.id, position: doc.positionAt(offset), branch
             };
             lenses.push({range: Range.create(branch, branch), command: {
-                title: 'Inactive in this variant · Configure variant', command: configureInactiveBranchCommand,
+                title: shared ? `Inactive in ${pass.label} · Configure variant` : 'Inactive in this variant · Configure variant',
+                command: configureInactiveBranchCommand,
                 arguments: [target]
             }});
         }
@@ -410,7 +406,7 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
         reachable: analyzed === undefined || analyzed.analysis.active !== undefined,
         inactive: (analyzed?.analysis.active?.inactive ?? []).map(range =>
             Range.create(doc.positionAt(range.start), doc.positionAt(range.end))),
-        inactiveBranches: request.passId && analyzed ? inactiveBranchPositions(doc, pass, analyzed.analysis) : undefined,
+        inactiveBranches: request.passId && analyzed ? inactiveVariantDirectives(analyzed.analysis).map(offset => doc.positionAt(offset)) : undefined,
     };
 });
 

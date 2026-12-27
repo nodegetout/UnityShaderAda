@@ -10,6 +10,7 @@ export interface VariantSource {
     segments: Segment[];
     inactive: {start: number; end: number}[];
     inactiveDirectives: number[];
+    nestedInactiveDirectives: number[];
     uncertain: {start: number; end: number}[];
     cursorMacros?: ReadonlyMap<string, string>;
 }
@@ -19,6 +20,14 @@ export interface VariantAnalysis {
     sources: VariantSource[];
     macroNames: ReadonlySet<string>;
     complete: boolean;
+}
+
+export function inactiveVariantDirectives(analysis: VariantAnalysis) {
+    if (!analysis.complete || !analysis.active) return [];
+    const matching = analysis.sources.filter(source => source.file === analysis.active?.file);
+    const inactive = matching.map(source => new Set([...source.inactiveDirectives, ...source.nestedInactiveDirectives]));
+    const candidates = new Set(matching.flatMap(source => source.inactiveDirectives));
+    return [...candidates].filter(offset => inactive.every(offsets => offsets.has(offset)));
 }
 
 export async function analyzeVariant(
@@ -45,7 +54,9 @@ export async function analyzeVariant(
     async function visit(file: string, originalText: string, segments: Segment[], initialMacros: ReadonlyMap<string, string>) {
         if (cancelled()) return initialMacros;
         stack.add(file);
-        const result: VariantSource = {file, originalText, segments: [], inactive: [], inactiveDirectives: [], uncertain: []};
+        const result: VariantSource = {
+            file, originalText, segments: [], inactive: [], inactiveDirectives: [], nestedInactiveDirectives: [], uncertain: []
+        };
         sources.push(result);
         if (file === query && !active) active = result;
         let macros = initialMacros;
@@ -86,6 +97,8 @@ export async function analyzeVariant(
                 result.inactive.push({start: segment.offset + range.start, end: segment.offset + range.end});
             }
             for (const directive of parsed.inactiveDirectives) result.inactiveDirectives.push(segment.offset + directive);
+            for (const directive of parsed.nestedInactiveDirectives)
+                result.nestedInactiveDirectives.push(segment.offset + directive);
             for (const range of parsed.uncertain) {
                 result.uncertain.push({start: segment.offset + range.start, end: segment.offset + range.end});
             }
