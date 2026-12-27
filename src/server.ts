@@ -60,7 +60,8 @@ import { shaderLabDocumentation } from './shaderLabDocumentation';
 import { renderStateCompletion } from './shaderRenderStateCompletion';
 import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
 import { shaderOutline } from './outline';
-import { shaderSourceSuffix } from './shaderSymbols';
+import {shaderSourceSuffix, shaderSourceSymbols} from './shaderSymbols';
+import {buildHlslSymbolGraph, hlslGraphOccurrence, indexHlslSymbol, type HlslSymbolGraph} from './hlslSymbolGraph';
 import { findWorkspaceShaderSymbols, invalidateShaderSymbolCatalog, workspaceShaderSymbols } from './shaderSymbolCatalog';
 import { formatShader, ShaderPreprocessorStyle } from './shaderFormat';
 import { shaderDelimiterIssues } from './shaderDelimiterDiagnostics';
@@ -784,6 +785,13 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
         return Location.create(pathToFileURL(computedInclude.target).href, Range.create(0, 0, 0, 0));
     const segments = view?.segments ?? visibleSegments(source, offset, isShader);
     if (!segments.length) return;
+    const symbolGraphs = await currentHlslSymbolGraphs(doc, offset, token);
+    const symbol = unambiguousHlslSite(symbolGraphs, fileURLToPath(doc.uri), offset);
+    if (symbol) {
+        const declaration = await loadDocument(symbol.declaration.file);
+        if (declaration && !token.isCancellationRequested)
+            return at(declaration, symbol.declaration.start, symbol.declaration.end - symbol.declaration.start);
+    }
     const explicit = hlslMemberAccess(segments[0], offset);
     const method = !explicit && hlslMethodAt(segments[0], offset);
     const implicit = method && hlslImplicitAccess(method, offset);
@@ -1091,6 +1099,114 @@ function refactorSegment(doc: TextDocument, offset: number): Segment | undefined
     return visibleSegments(doc.getText(), offset, isShaderLab(doc))[0];
 }
 
+type SymbolGraphIo = {read: (file: string) => Promise<string | undefined>;
+    resolve?: (from: string, specifier: string) => Promise<string | undefined>;
+    cancelled: () => boolean};
+
+async function programSymbolGraph(doc: TextDocument, pass: ShaderPassContext, token: CancellationToken,
+    io: SymbolGraphIo, allVariants: boolean) {
+    const catalog = await variantCatalog(doc, pass, token);
+    const environment = allVariants ? {} : variantTargets.get(pass.id) ?? {};
+    const compute = /\.compute$/i.test(pass.file);
+    const target: VariantEnvironment = compute ? {...environment, stage: 'compute'} : environment;
+    const configured = isPreviewEnabled(doc, pass) && !allVariants;
+    const macros = configured ? selectedVariantMacros(catalog.groups, variantSelections.get(pass.id) ?? {}, target, catalog.env.version)
+        : new Map(catalog.groups.flatMap(group => group.keywords.map(name => [name, unknownMacro] as const)));
+    for (const name of catalog.implicitKeywords) if (!macros.has(name)) macros.set(name, unknownMacro);
+    const model = catalog.conditionalCompilerIncludes ? undefined : shaderTargetMacro(catalog.targetPragmas, macros, compute);
+    if (model !== undefined) macros.set('SHADER_TARGET', model);
+    applyKernelMacros(macros, pass);
+    const version = catalog.env.version && unityVersionMacro(catalog.env.version);
+    if (version) macros.set('UNITY_VERSION', version);
+    const prelude = catalog.env.editorIncludes && /^CGPROGRAM\b/.test(pass.segments[0]?.text ?? '')
+        ? ['HLSLSupport.cginc', 'UnityShaderVariables.cginc'] : [];
+    return buildHlslSymbolGraph(pass, io.read, io.resolve ?? catalog.resolve, io.cancelled,
+        {macros, environment: target, prelude, legacyOrdinaryPragmas: catalog.legacyOrdinaryInclude});
+}
+
+const symbolGraphCache = new Map<string, {revision: number; expires: number; result: Promise<HlslSymbolGraph>}>();
+
+async function currentHlslSymbolGraphs(doc: TextDocument, offset: number, token: CancellationToken) {
+    const segment = refactorSegment(doc, offset);
+    if (!segment || token.isCancellationRequested) return [];
+    const file = fileURLToPath(doc.uri);
+    const program = await currentPass(doc, offset);
+    const programs = program ? [program] : hlslPrograms(file, doc.getText())
+        .filter(pass => pass.segments.some(item => item.offset === segment.offset));
+    if (symbolGraphCache.size > 128) symbolGraphCache.clear();
+    const revision = branchLensRevision;
+    return Promise.all(programs.map(pass => {
+        const key = JSON.stringify([doc.uri, doc.version, pass.id]);
+        let entry = symbolGraphCache.get(key);
+        if (!entry || entry.revision !== revision || entry.expires <= Date.now()) {
+            const result = programSymbolGraph(doc, pass, token, {read: readSource,
+                cancelled: () => branchLensRevision !== revision}, false);
+            entry = {revision, expires: Date.now() + 1200, result};
+            symbolGraphCache.set(key, entry);
+        }
+        return entry.result;
+    }));
+}
+
+function unambiguousHlslSite(graphs: readonly HlslSymbolGraph[], file: string, offset: number) {
+    const bindings = graphs.map(graph => hlslGraphOccurrence(graph, file, offset));
+    const first = bindings[0];
+    return first && bindings.every(binding => binding?.declaration.file === first.declaration.file &&
+        binding.declaration.start === first.declaration.start) ? first : undefined;
+}
+
+async function projectHlslSymbolBinding(doc: TextDocument, offset: number, token: CancellationToken, newName?: string) {
+    const segment = refactorSegment(doc, offset);
+    if (!segment) return;
+    const file = fileURLToPath(doc.uri);
+    const selection = unambiguousHlslSite(await currentHlslSymbolGraphs(doc, offset, token), file, offset);
+    if (!selection || selection.declaration.local || token.isCancellationRequested) return;
+    const workspace = await hlslRefactorWorkspace(doc, segment, offset, token, true);
+    if (!workspace) return;
+    const {read, resolve, cancelled} = workspace.inputs;
+    const canonicalSelection = await read(selection.declaration.file);
+    if (!canonicalSelection) return;
+    const preferred = {...selection, declaration: {...selection.declaration, file: canonicalSelection.file}};
+    const graphs: HlslSymbolGraph[] = [];
+    for (const program of workspace.inputs.programs) {
+        if (cancelled()) return;
+        const snapshot = await read(program.file);
+        if (!snapshot) continue;
+        const kernels = /\.compute$/i.test(program.file) ? includeOwnerPrograms(program.file, snapshot.text) : [];
+        for (const context of kernels.length ? kernels : [program]) {
+            graphs.push(await programSymbolGraph(doc, context, token, {read: async file => (await read(file))?.text,
+                resolve, cancelled}, true));
+        }
+    }
+    if (cancelled()) return;
+    let index = indexHlslSymbol(graphs, workspace.file, offset, newName, preferred);
+    if (!index && workspace.standaloneInclude) {
+        for (const program of workspace.activePrograms) {
+            graphs.push(await programSymbolGraph(doc, program, token, {read: async file => (await read(file))?.text,
+                resolve, cancelled}, true));
+        }
+        index = indexHlslSymbol(graphs, workspace.file, offset, newName, preferred);
+    }
+    if (!index || cancelled()) return;
+    const occurrences = [];
+    for (const occurrence of index.occurrences) {
+        const source = await read(occurrence.file);
+        if (!source) return;
+        occurrences.push({source, start: occurrence.start, end: occurrence.end,
+            declaration: occurrence.file === occurrence.declaration.file && occurrence.start === occurrence.declaration.start});
+    }
+    let materialProperty = false;
+    if (selection.declaration.kind === 'variable') for (const graph of index.related) {
+        if (!/\.shader$/i.test(graph.root)) continue;
+        const root = await read(graph.root);
+        if (root && shaderSourceSymbols(root.text, '.shader').some(symbol => symbol.kind === 'property' && symbol.name === selection.name)) {
+            materialProperty = true;
+            break;
+        }
+    }
+    return {...workspace, selection, occurrences, safe: index.safe, conflict: index.conflict, materialProperty};
+}
+
 async function functionShaderBinding(doc: TextDocument, offset: number, token: CancellationToken, wholeProject: boolean,
     newName?: string) {
     const segment = refactorSegment(doc, offset);
@@ -1254,6 +1370,9 @@ connection.onReferences(async (request, token) => {
             const spans = request.context.includeDeclaration ? [declaration, ...references] : references;
             return spans.map(span => Location.create(doc.uri, sourceRange(doc, span)));
         }
+        const bound = await projectHlslSymbolBinding(doc, offset, token);
+        if (bound) return bound.occurrences.filter(item => request.context.includeDeclaration || !item.declaration)
+            .map(item => Location.create(bound.uri(item.source), sourceRange(bound.document(item.source), item)));
         const semantic = await functionShaderBinding(doc, offset, token, true);
         if (semantic && !semantic.index.ambiguous) return semantic.index.occurrences
             .filter(item => request.context.includeDeclaration || item.kind !== 'declaration' || item.token.prototype)
@@ -1291,6 +1410,14 @@ connection.onPrepareRename(async (request, token) => {
     const local = await localShaderBinding(doc, offset, token, true);
     if (local && await canRenameShaderSource(local.env.root, local.file) && doc.version === local.version)
         return {range: sourceRange(doc, local.binding.range), placeholder: local.binding.name};
+    const bound = await projectHlslSymbolBinding(doc, offset, token);
+    if (bound) {
+        if (!bound.safe || bound.materialProperty) return;
+        for (const file of new Set(bound.occurrences.map(item => item.source.file))) {
+            if (token.isCancellationRequested || !await canRenameShaderSource(bound.root, file)) return;
+        }
+        return {range: sourceRange(doc, bound.selection), placeholder: bound.selection.name};
+    }
     const semantic = await functionShaderBinding(doc, offset, token, true);
     if (semantic && !semantic.index.ambiguous && semantic.index.safe && await canRenameShaderSource(semantic.root, semantic.file))
         return {range: sourceRange(doc, semantic.selection.occurrence.token), placeholder: semantic.selection.name};
@@ -1311,6 +1438,13 @@ connection.onRenameRequest(async (request, token) => {
         const local = await localShaderBinding(doc, offset, token, true);
         if (!local) {
             if (!isHlslIdentifierForRename(request.newName)) throw refactorError('Enter a valid HLSL identifier.');
+            const bound = await projectHlslSymbolBinding(doc, offset, token, request.newName);
+            if (bound) {
+                if (bound.materialProperty) throw refactorError('Rename would change a ShaderLab material property binding.');
+                if (!bound.safe) throw refactorError('Rename requires the same symbol binding in every affected program.');
+                if (bound.conflict) throw refactorError('That HLSL name is already used in an affected program.');
+                return hlslSymbolEdits(bound, bound.occurrences, request.newName, token);
+            }
             const semantic = await functionShaderBinding(doc, offset, token, true, request.newName);
             if (!semantic) return;
             if (semantic.index.ambiguous || !semantic.index.safe)
@@ -1795,6 +1929,19 @@ connection.onCompletion(async (request, token) => {
     const method = active && hlslMethodAt(active, offset);
     const locals = method ? visibleSourceSymbols([method.segment], offset).filter(symbol => symbol.value) : [];
     const merged = new Map(items.map(item => [item.name, item]));
+    if (active && useLanguageKeywords) {
+        const file = fileURLToPath(doc.uri);
+        const graphs = await currentHlslSymbolGraphs(doc, offset, token);
+        const available = graphs.map(graph => graph.visibleAt(file, offset));
+        for (const symbol of available[0] ?? []) {
+            if (!available.every(list => list.some(candidate => candidate.name === symbol.name && candidate.kind === symbol.kind &&
+                candidate.file === symbol.file && candidate.start === symbol.start))) continue;
+            const previous = merged.get(symbol.name);
+            if (previous?.kind === 'parameter' || previous?.kind === 'variable' && previous.value &&
+                previous.value.segmentOffset !== previous.value.scopeStart) continue;
+            merged.set(symbol.name, symbol);
+        }
+    }
     for (const local of locals) if (merged.get(local.name)?.kind !== 'macro') merged.set(local.name, local);
     const implicit = useLanguageKeywords && method && hlslImplicitAccess(method, offset);
     const fields = implicit && await hlslMemberBinding(doc, embedded, evaluated,
@@ -2257,6 +2404,17 @@ connection.languages.diagnostics.on(async (request, token) => {
             items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning,
                 source: 'UnityShaderAda', code: 'shader-delimiter', message: issue.message});
         }
+        const unresolved = new Map<number, {start: number; end: number; name: string}>();
+        for (const scope of syntaxScopes) {
+            const graphs = await currentHlslSymbolGraphs(doc, scope.offset + 1, token);
+            for (const issue of graphs[0]?.unresolved ?? []) {
+                if (issue.file !== file || !contains(scope, issue.start) || !graphs.every(graph =>
+                    graph.unresolved.some(other => other.file === file && other.start === issue.start))) continue;
+                unresolved.set(issue.start, issue);
+            }
+        }
+        for (const issue of unresolved.values()) items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning,
+            source: 'UnityShaderAda', code: 'hlsl-unresolved-symbol', message: `Unresolved HLSL symbol '${issue.name}'.`});
         const entryWarning = compute ? 'Compute kernel function not found: ' : 'Entry function not found in this program: ';
         for (const entry of agreedMissingEntries(entries)) {
             items.push({range: sourceRange(doc, entry), severity: DiagnosticSeverity.Warning,
