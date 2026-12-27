@@ -857,17 +857,16 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
     const qualified = hlslNamespaceCompletion(source, end, segments[0]);
     if (qualified && !/^\s*\(/.test(source.slice(end))) return;
     const scoped = qualified || hlslNamespaceAt(hlslNamespaceScopes(segments[0]), offset).path;
-    if (!view || scoped) {
-        const semantic = await functionShaderBinding(doc, offset, token, false, undefined, undefined, evaluated?.analysis);
-        if (semantic) {
-            if (semantic.index.ambiguous) return [];
-            if (semantic.index.occurrences.some(item => item.source.file === semantic.file && item.token.start === semantic.selection.offset)) {
-                const {source: snapshot, token: span} = semantic.index.definition;
-                return Location.create(semantic.uri(snapshot), sourceRange(semantic.document(snapshot), span));
-            }
-        }
-        if (scoped) return [];
+    const semantic = await functionShaderBinding(doc, offset, token, false, undefined, undefined, evaluated?.analysis);
+    if (semantic) {
+        if (semantic.index.ambiguous) return [];
+        const {source: snapshot, token: span} = semantic.index.definition;
+        if (semantic.index.occurrences.some(item => item.source.file === semantic.file && item.token.start === semantic.selection.offset))
+            return Location.create(semantic.uri(snapshot), sourceRange(semantic.document(snapshot), span));
+        if (semantic.index.definition.kind === 'declaration' && semantic.index.definition.token.parameters.some(parameter =>
+            parameter.qualifier === 'out' || parameter.qualifier === 'inout')) return [];
     }
+    if (scoped) return [];
     if (view && evaluated) {
         for (const file of [view, ...evaluated.analysis.sources.filter(source => source !== view)]) {
             for (const segment of file.segments) {
@@ -2162,7 +2161,8 @@ connection.onSignatureHelp(async (request, token) => {
     const name = scope.offset + call.start;
     const qualified = call.qualified && hlslNamespaceCompletion(source, name + call.name.length, scope);
     const scoped = qualified || !call.qualified && hlslNamespaceAt(hlslNamespaceScopes(scope), name).path;
-    const callable = scoped && await functionShaderBinding(doc, name, token, false, undefined, offset, evaluated?.analysis);
+    const callable = (scoped || !call.qualified && !hlslIntrinsic(call.name)) &&
+        await functionShaderBinding(doc, name, token, false, undefined, offset, evaluated?.analysis);
     if (scoped && !callable) return;
     const candidates = callable ? [] : await hlslCandidates(doc, segments, evaluated, token, {documentation: true});
     if (token.isCancellationRequested) return;
@@ -2182,7 +2182,7 @@ connection.onSignatureHelp(async (request, token) => {
     const scopedIndex = preferred && signatureItems?.findIndex(({item}) =>
         item.source.file === preferred.source.file && item.token.start === preferred.token.start);
     const activeSignature = typeof scopedIndex === 'number' && scopedIndex >= 0 ? scopedIndex
-        : !scoped && macros ? hlslActiveSignature(signatures, scope, offset, macros, call) : fallback;
+        : !callable && !scoped && macros ? hlslActiveSignature(signatures, scope, offset, macros, call) : fallback;
     const count = signatures[activeSignature].parameters.length;
     return {
         signatures: signatures.map(signature => {

@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.90.0 HLSL 类型别名与输出参数回写
+
+签名提示、F12、引用和重命名按声明顺序解析命名空间与局部 `typedef` 链，覆盖显式尺寸的向量、矩阵和固定长度数组。签名保留声明里的类型拼写。同形状的 `int`、`uint` 和 `float` 回写参与 `out`／`inout` 排序。别名与底层类型形成歧义时，保留候选并阻止不安全的重命名。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-alias-writeback/README.md)
+
 ### 0.89.0 变体内的限定函数重载
 
 限定函数的签名提示和 F12 跟随当前 Shader Pass 或 Compute Kernel 使用的预处理分支，包含宏计算得到的 include 路径。引用和重命名继续检查使用该声明的各个编译上下文。

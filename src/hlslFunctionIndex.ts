@@ -113,12 +113,12 @@ export function partialHlslFunctionSelection(segment: Segment, offset: number): 
     const namespace = hlslNamespaceAt(hlslNamespaceScopes(segment), start).path;
     const qualifier = call.qualified ? hlslNamespaceCompletion(segment.text, call.start + call.name.length,
         {offset: 0, text: segment.text})?.qualifier : undefined;
-    if (call.qualified ? qualifier === undefined : !namespace) return;
+    if (call.qualified && qualifier === undefined) return;
     const typed = call.arguments.map(({start, end}) => ({start: segment.offset + start, end: segment.offset + end}));
     const pending = typed.length === call.argument;
     const text = segment.text.slice(0, caret) + (pending ? '0' : '') + call.closing;
     const token: HlslFunctionCall = {name: call.name, start, end: start + call.name.length, close: offset,
-        qualified: true, conditional: scanHlslDirectives(segment).ranges.some(range => range.start <= start && start < range.end),
+        qualified: call.qualified, conditional: scanHlslDirectives(segment).ranges.some(range => range.start <= start && start < range.end),
         ...(namespace ? {namespace} : {}), ...(qualifier === undefined ? {} : {namespaceQualifier: qualifier}),
         arguments: typed, list: {start: typed[0]?.start ?? offset, end: offset, slots: typed}};
     return {name: token.name, offset: start, occurrence: {kind: 'call', token},
@@ -210,6 +210,8 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
     if (selection.prefix && !input.includeCandidates) return;
     const projection = input.projection;
     if (projection && (!projection.complete || !projection.active || newName !== undefined)) return;
+    const resolveTypes = !input.signature && (input.rankOverloads || selection.occurrence.kind !== 'entry' &&
+        (selection.occurrence.token.qualified || Boolean(selection.occurrence.token.namespace)));
     const parsedUnits = new Map<string, ParsedUnit>();
     const resolutions = new Map<string, Resolution>();
     const namePattern = new RegExp('\\b' + selection.name + '\\b');
@@ -256,8 +258,8 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             [...directives.matchAll(/^[ \t]*#[ \t]*pragma[ \t]+surface\b[^\r\n]*/gm)].some(item => namePattern.test(item[0]) &&
                 !parsed.entries.some(entry => entry.stage === 'surface' && entry.name === selection.name)));
         const namespaces = hlslNamespaceScopes(segment);
-        const conditionalRanges = input.rankOverloads ? scanHlslDirectives(segment).ranges : [];
-        const types = input.rankOverloads && /\b(?:struct|typedef)\b/.test(segment.text) ? namespaces.flatMap(scope =>
+        const conditionalRanges = resolveTypes ? scanHlslDirectives(segment).ranges : [];
+        const types = resolveTypes && /\b(?:struct|typedef)\b/.test(segment.text) ? namespaces.flatMap(scope =>
             hlslGlobalDeclarations(scope.segment).flatMap(({name, typeDeclaration}) => {
                 if (!typeDeclaration || hlslNamespaceAt(namespaces, typeDeclaration.start) !== scope) return [];
                 const {start, end, kind, target} = typeDeclaration;
@@ -391,7 +393,7 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
         const visibleDeclarations = new Map<string, FunctionDeclaration[]>();
         const namespaces = new Set<string>();
         const typeBindings = new HlslTypeBindings(macros);
-        const canonical = input.rankOverloads ? new Map<FunctionDeclaration, (string | undefined)[]>() : undefined;
+        const canonical = resolveTypes ? new Map<FunctionDeclaration, (string | undefined)[]>() : undefined;
         const idOf = (declaration: FunctionDeclaration) => signature(declaration, canonical?.get(declaration));
         // The complete family is needed when checking earlier calls against definitions that follow a prototype.
         const typedCalls = new Map<FunctionOccurrence, {exact: (string | undefined)[]; writable?: (string | undefined)[]}>();

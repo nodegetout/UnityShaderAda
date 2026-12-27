@@ -834,3 +834,11 @@ Unity 2022.3.62f3、6.7.1f1、7.0.0b2 的 Metal Editor 对 11 个用例得出一
 Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 Metal 使用同一夹具验证。原样编译的 Shader 两个 Pass 均读回 `17,19`，临时加入与编辑器预览等效的宏后分别读回 `17,19` 和 `29,31`。Compute 用实际 Kernel pragma 宏读回对应两组值。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-qualified-variant/README.md)
+
+## 0.90.0 验收进展
+
+Unity 2022.3.62f3、6.7.1f1、7.0.0b2 的 Metal Editor 对 36 个探针得出一致结果，包括跨命名空间的别名链、局部遮蔽、向量与矩阵、固定长度数组、结构体歧义及数值回写。已验证的同形状回写中，`int` 与 `uint` 的转换优先于整数与 `float` 的转换。临时值、常量及改变尺寸的回写对照被拒绝。
+
+隔离 VS Code 验证签名、F12、引用和重命名共用绑定。实际导出仅修改向量重载声明和两个调用。三版 Unity 重编译导出文件后，Shader 与 Compute 均读回 `17,29,17,32`。对可能存在结构转换的不同结构体保留候选。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-alias-writeback/README.md) · [Omni Pro 验收范围](omni-pro-acceptance-scope.md)
