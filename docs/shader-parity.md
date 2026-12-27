@@ -557,3 +557,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上运行与 VSIX 宿主导出字节一致的 Shader。临时项目给 Unity 导入器提供品红色备用头文件，三个版本均从直接 Assets 路径读回绿色 `[0, 255, 0, 255]`。VS Code 自定义路径的另一分支通过编辑器的 Vulkan 预览上下文验证。 |
 
 [VS Code 与 Unity 复现](../tests/unity-custom-include-paths/README.md) · [ShaderLab Kit 自定义路径](https://marketplace.visualstudio.com/items?itemName=rgx-studio.shaderlab-kit)
+
+## 0.62.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL include guard 缩进 | 隔离 VS Code 验证四种 include 扩展名、工作区设置、文档与选区格式化、重复格式化、嵌套预处理及 CBUFFER。默认值保留原有缩进。其他预处理样式、Compute 文件和仅包裹部分文件的条件按原有规则格式化。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal 后端分别重复引入并编译宿主导出的原始头文件与格式化头文件。两版在 `USE_ALT` 关闭时均读回品红色，开启时均读回绿色。 |
+
+[VS Code 与 Unity 复现](../tests/unity-include-guard-format/README.md) · [ShaderLab Kit 格式化设置](https://marketplace.visualstudio.com/items?itemName=rgx-studio.shaderlab-kit)

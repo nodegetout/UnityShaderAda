@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.62.0 HLSL include guard 缩进
+
+将 `unityShaderAda.formatting.indentIncludeGuard` 设为 `false` 后，使用层级预处理样式格式化 HLSL 头文件时，包裹整个文件的 `#ifndef` 和配对的 `#define` 不再增加一层缩进。头文件内嵌套的条件、代码块和已启用的 CBUFFER 缩进仍按各自规则处理。默认继续缩进 include guard。
+
+[VS Code 与 Unity 复现](tests/unity-include-guard-format/README.md) · [ShaderLab Kit 格式化设置](https://marketplace.visualstudio.com/items?itemName=rgx-studio.shaderlab-kit)
+
 ### 0.61.0 自定义 include 搜索路径
 
 在工程的 VS Code 设置中配置 `unityShaderAda.includeSearchPaths`，按顺序填写绝对路径或相对于 Unity 工程根目录的路径。补全、F12、符号和诊断先查找源码所在目录和 Unity Editor 的 include，再查这些附加目录。显式的 `Assets/…` 和 `Packages/…` 仍按 Unity 路径规则查找。此设置用于 VS Code 编辑和变体预览，Unity 编译时使用自身的 include 规则。
