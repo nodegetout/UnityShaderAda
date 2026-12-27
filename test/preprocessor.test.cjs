@@ -17,7 +17,7 @@ test('evaluates active shader branches, snapshots include macros, and preserves 
         'float child;',
         '#endif',
         '#define Call(x) (x)',
-        '#if Call(FEATURE)',
+        '#if Call(MAYBE)',
         '#define AMBIGUOUS 1',
         'float possibleFirst;',
         '#else',
@@ -32,7 +32,7 @@ test('evaluates active shader branches, snapshots include macros, and preserves 
         '#endif',
     ].join('\r\n');
     const includes = [];
-    const result = await analyzePreprocessor(source, new Map([['FEATURE','1']]), async (specifier, offset, macros) => {
+    const result = await analyzePreprocessor(source, new Map([['FEATURE','1'], ['MAYBE',unknownMacro]]), async (specifier, offset, macros) => {
         includes.push(specifier);
         assert.equal(source[offset], '#');
         assert.equal(macros.get('SCALE'), '1 + 2');
