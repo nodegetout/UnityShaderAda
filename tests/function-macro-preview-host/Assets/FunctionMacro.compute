@@ -1,0 +1,18 @@
+#pragma kernel LowKernel KERNEL_VALUE=0
+#pragma kernel HighKernel KERNEL_VALUE=1
+#include "MacroMath.hlsl"
+#define TEST ALIAS
+
+RWStructuredBuffer<float> Output;
+
+#if TEST(KERNEL_VALUE, ADD(ZERO(), 1))
+float KernelValue() { return 1.0; } // KERNEL_HIGH
+#else
+float KernelValue() { return 0.0; } // KERNEL_LOW
+#endif
+
+[numthreads(1, 1, 1)]
+void LowKernel(uint3 id : SV_DispatchThreadID) { Output[id.x] = KernelValue(); }
+
+[numthreads(1, 1, 1)]
+void HighKernel(uint3 id : SV_DispatchThreadID) { Output[id.x] = KernelValue(); }
