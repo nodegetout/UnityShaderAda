@@ -1,4 +1,5 @@
 import { shaderOccurrences } from './shaderReferences';
+import type {CsharpShaderNamePart} from './csharpShaderNames';
 
 export interface ShaderIdentity {
     kind: 'shader' | 'pass';
@@ -10,6 +11,7 @@ export interface ShaderUse extends ShaderIdentity {
     end: number;
     declaration?: true;
     style: 'shaderlab' | 'regular' | 'verbatim';
+    parts?: CsharpShaderNamePart[];
 }
 
 export function shaderLabUses(source: string): ShaderUse[] {
@@ -35,7 +37,7 @@ export function sameShaderIdentity(first: ShaderIdentity, second: ShaderIdentity
 }
 
 export function shaderUseAt(uses: readonly ShaderUse[], offset: number) {
-    return uses.find(use => use.start <= offset && offset <= use.end);
+    return uses.find(use => (use.parts ?? [use]).some(part => part.start <= offset && offset <= part.end));
 }
 
 export function renamedIdentity(current: ShaderIdentity, newName: string): ShaderIdentity | undefined {

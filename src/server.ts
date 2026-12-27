@@ -13,7 +13,7 @@ import {
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
 import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
-import { csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName } from './csharpShaderNames';
+import {csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName, renameCsharpShaderParts} from './csharpShaderNames';
 import { activeHlslCall, cleanHlsl, hlslSignatures, hlslTokens, HlslSignatureSegment } from './hlslSignatures';
 import { hlslMemberAccess, hlslMethodAt, HlslMemberAccess } from './hlslMembers';
 import { hlslImplicitAccess } from './hlslMethodFields';
@@ -753,7 +753,8 @@ connection.onWorkspaceSymbol(async ({query}, token) => {
 async function target(doc: TextDocument, offset: number, token: CancellationToken) {
     const source = doc.getText();
     if (isCsharp(doc)) {
-        const reference = csharpShaderNames(source).find(use => use.start <= offset && offset <= use.end);
+        const reference = csharpShaderNames(source).find(use =>
+            (use.parts ?? [use]).some(part => part.start <= offset && offset <= part.end));
         if (!reference) return;
         const env = await environment(doc);
         if (!env.version) return;
@@ -1270,8 +1271,12 @@ connection.onReferences(async (request, token) => {
 
 connection.onPrepareRename(async (request, token) => {
     const target = shaderUse(request);
-    if (target) return {range: sourceRange(target.doc, target.use), placeholder: target.use.kind === 'shader'
-        ? target.use.name : target.source.slice(target.use.start, target.use.end)};
+    if (target) {
+        const offset = target.doc.offsetAt(request.position);
+        const part = target.use.parts?.find(part => part.start <= offset && offset <= part.end);
+        return {range: sourceRange(target.doc, part ?? target.use), placeholder: target.use.kind === 'shader'
+            ? target.use.name : target.source.slice(target.use.start, target.use.end)};
+    }
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return;
     const offset = doc.offsetAt(request.position);
@@ -1354,10 +1359,12 @@ connection.onRenameRequest(async (request, token) => {
         if ((open?.version ?? null) !== file.version || text !== file.text)
             throw refactorError('A source file changed during rename. Run rename again.');
         const snapshot = TextDocument.create(uri, '', file.version ?? 0, file.text);
-        edits.push(TextDocumentEdit.create({uri, version: file.version}, file.uses.map(use => {
+        edits.push(TextDocumentEdit.create({uri, version: file.version}, file.uses.flatMap(use => {
             const name = use.kind === 'pass' && !use.declaration ? request.newName.toUpperCase() : request.newName;
+            if (use.parts) return renameCsharpShaderParts(use.parts, name)
+                .map(part => TextEdit.replace(sourceRange(snapshot, part), part.text));
             const replacement = use.style === 'shaderlab' ? name : encodeCsharpShaderName(name, use.style);
-            return TextEdit.replace(sourceRange(snapshot, use), replacement);
+            return [TextEdit.replace(sourceRange(snapshot, use), replacement)];
         })));
     }
     if (target.doc.version !== target.version) throw refactorError('The source changed during rename. Run rename again.');
@@ -1668,11 +1675,13 @@ connection.onCompletion(async (request, token) => {
         if (!env.version) return [];
         const declarations = await projectShaders(env.root, env.editorIncludes);
         if (token.isCancellationRequested) return [];
-        const names = new Set(declarations.filter(item => item.kind === 'shader' && item.name.startsWith(use.prefix))
-            .map(item => item.name));
+        const before = use.before ?? '';
+        const after = use.after ?? '';
+        const names = new Set(declarations.filter(item => item.kind === 'shader' && item.name.startsWith(use.prefix) &&
+            item.name.endsWith(after) && item.name.length >= use.prefix.length + after.length).map(item => item.name));
         const range = Range.create(doc.positionAt(use.start), doc.positionAt(use.end));
         return [...names].map(name => ({label: name, kind: CompletionItemKind.Reference,
-            textEdit: {range, newText: encodeCsharpShaderName(name, use.style)}}));
+            textEdit: {range, newText: encodeCsharpShaderName(name.slice(before.length, name.length - after.length), use.style)}}));
     }
     const reference = isShaderLab(doc) ? shaderReferenceCompletion(source, offset) : undefined;
     if (reference) {

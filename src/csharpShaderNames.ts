@@ -148,7 +148,7 @@ function lex(source: string): Token[] {
     return tokens;
 }
 
-function shaderFindLiterals(source: string): Literal[] {
+function shaderFindArguments(source: string): Literal[][] {
     const tokens = lex(source);
     const word = (index: number) => tokens[index]?.value;
     const unityUsing = tokens.some((token, i) => token.value === 'using' &&
@@ -158,33 +158,99 @@ function shaderFindLiterals(source: string): Literal[] {
     const shadowed = tokens.some((token, i) => token.value === 'Shader' &&
         (/^(?:class|struct|record|interface|enum|namespace|using)$/.test(word(i - 1) ?? '') ||
             /^\w+$/.test(word(i - 1) ?? '') && /^(?:=|;|,|\)|\{|\[|\()$/.test(word(i + 1) ?? '')));
-    const result: Literal[] = [];
+
+    function argument(start: number) {
+        let cursor = start;
+        const literals: Literal[] = [];
+        function expression(depth: number): boolean {
+            if (depth > 32) return false;
+            do {
+                if (word(cursor) === '(') {
+                    cursor++;
+                    if (!expression(depth + 1)) return false;
+                    if (!literals.at(-1)?.closed) return true;
+                    if (word(cursor++) !== ')') return false;
+                } else {
+                    const literal = tokens[cursor++]?.literal;
+                    if (!literal) return false;
+                    literals.push(literal);
+                    if (!literal.closed) return true;
+                }
+                if (word(cursor) !== '+') return true;
+                cursor++;
+            } while (cursor < tokens.length);
+            return false;
+        }
+        if (expression(0) && (!literals.at(-1)?.closed || word(cursor) === ')' || cursor === tokens.length)) return literals;
+    }
+
+    const result: Literal[][] = [];
     for (const [i, token] of tokens.entries()) {
         if (token.value !== 'Shader' || word(i + 1) !== '.' || word(i + 2) !== 'Find' || word(i + 3) !== '(') continue;
         const qualified = word(i - 1) === '.' && word(i - 2) === 'UnityEngine' &&
             (word(i - 3) === '::' ? word(i - 4) === 'global' : word(i - 3) !== '.');
         const unqualified = unityUsing && !shadowed && word(i - 1) !== '.' && word(i - 1) !== '::';
-        const literal = tokens[i + 4]?.literal;
-        if ((qualified || unqualified) && literal && (!literal.closed || word(i + 5) === ')' || i + 5 === tokens.length))
-            result.push(literal);
+        if (!qualified && !unqualified) continue;
+        const named = word(i + 4) === 'name' && word(i + 5) === ':';
+        const literals = argument(i + (named ? 6 : 4));
+        if (literals) result.push(literals);
     }
     return result;
 }
 
-export function csharpShaderNames(source: string): {name: string; start: number; end: number; style: Style}[] {
-    return shaderFindLiterals(source).flatMap(({text, closed, start, end, style}) => {
-        const name = closed ? decode(text, style) : undefined;
-        return name ? [{name, start, end, style}] : [];
+export interface CsharpShaderNamePart {
+    name: string;
+    start: number;
+    end: number;
+    style: Style;
+}
+
+interface CsharpShaderName extends CsharpShaderNamePart {
+    parts?: CsharpShaderNamePart[];
+}
+
+export function csharpShaderNames(source: string): CsharpShaderName[] {
+    return shaderFindArguments(source).flatMap(literals => {
+        const parts: CsharpShaderNamePart[] = [];
+        for (const {text, closed, start, end, style} of literals) {
+            const name = closed ? decode(text, style) : undefined;
+            if (name === undefined) return [];
+            parts.push({name, start, end, style});
+        }
+        const [first] = parts;
+        if (parts.length === 1) return first.name ? [first] : [];
+        const name = parts.map(part => part.name).join('');
+        return name ? [{...first, name, end: parts.at(-1)!.end, parts}] : [];
     });
 }
 
 export function csharpShaderNameCompletion(source: string, offset: number):
-    {prefix: string; start: number; end: number; style: Style} | undefined {
-    const literal = shaderFindLiterals(source).find(({start, end}) => start <= offset && offset <= end);
-    if (!literal) return;
-    const {start, end, style} = literal;
-    const prefix = decode(source.slice(start, offset), style);
-    return prefix === undefined ? undefined : {prefix, start, end, style};
+    {prefix: string; start: number; end: number; style: Style; before?: string; after?: string} | undefined {
+    for (const literals of shaderFindArguments(source)) {
+        const active = literals.findIndex(({start, end}) => start <= offset && offset <= end);
+        if (active < 0) continue;
+        const {start, end, style} = literals[active];
+        const prefix = decode(source.slice(start, offset), style);
+        if (prefix === undefined) return;
+        if (literals.length === 1) return {prefix, start, end, style};
+        const otherParts = literals.map(({text, closed, style}, index) => index === active || !closed
+            ? undefined : decode(text, style));
+        if (otherParts.some((name, index) => index !== active && name === undefined)) return;
+        const before = otherParts.slice(0, active).join('');
+        const after = otherParts.slice(active + 1).join('');
+        return {prefix: before + prefix, before, after, start, end, style};
+    }
+}
+
+export function renameCsharpShaderParts(parts: readonly CsharpShaderNamePart[], name: string) {
+    const characters = [...name];
+    let offset = 0;
+    return parts.map(({name: current, start, end, style}, index) => {
+        const limit = index === parts.length - 1 ? characters.length : offset + [...current].length;
+        const text = encodeCsharpShaderName(characters.slice(offset, limit).join(''), style);
+        offset = limit;
+        return {start, end, text};
+    });
 }
 
 export function declaresCsharpShaderType(source: string) {
