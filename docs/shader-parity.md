@@ -810,3 +810,11 @@ C# 常量标识符、插值表达式和完整符号绑定仍待验收。
 | Unity 实机 | 2022.3.62f3、6.7.1f1、7.0.0b2 的 Metal Editor 用 VS Code 恢复后导出的源码复测。Shader 读回 `RGBA(17,29,43,255)`，Compute 读回 `17,29,43`。同轮验证了 18 项 `in`、`out`、`inout` 参数方向用例。 |
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-qualified-prefix/README.md)
+
+## 0.87.0 验收进展
+
+隔离 VS Code 验证 `in float`、`out float2` 和 `inout uint` 的限定函数签名、F12、引用和精确改名。可写变量及无重复的 `yz` swizzle 命中精确 `out float2`。字面量、`const`、重复 swizzle 和跨尺寸回写触发保护。
+
+Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上重编译 VS Code 保存的改名版本，Shader 与 Compute 均读回 `11,29,43,58`。三版实测确认普通和显式 `in` 形参可传给精确 `out`，`const` 形参回写会报编译错误。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-qualified-output/README.md)

@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.87.0 HLSL 输出参数重载
+
+限定函数的 `out` 和 `inout` 参数可识别类型精确匹配的可写局部变量、普通形参与无重复分量的向量 swizzle。签名、F12、引用和重命名使用相同绑定，只有可确认的回写才允许安全重命名。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-qualified-output/README.md)
+
 ### 0.86.0 未完成的 HLSL 限定调用
 
 输入 `Namespace::Function(value, ` 时，签名帮助会沿用限定名绑定，从当前命名空间列出候选，并使用已输入的局部变量或字面量选择可确定的重载。实参类型未知时保留候选。补齐调用后，F12 和签名提示仍指向相同重载。
