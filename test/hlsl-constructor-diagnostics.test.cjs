@@ -111,7 +111,7 @@ test('leaves macro-discarded, macro-shadowed and conditionally uncertain constru
     assert.deepEqual(check(text, {macros:['float2']}), []);
 });
 
-test('uses only definite returned types and does not infer a partial field receiver through operators', () => {
+test('uses only definite returned types and infers complete constructor operands through operators', () => {
     const text = [
         'struct Bundle { float scalar; };',
         'float2 Make(float input);',
@@ -126,5 +126,8 @@ test('uses only definite returned types and does not infer a partial field recei
         '    float4 callIndexer = float4(value + Make(1)[0], 1);',
         '}',
     ].join('\n');
-    assert.deepEqual(viewed(text, check(text)), [['float4', 'float4 needs 4 components but received 3.']]);
+    assert.deepEqual(viewed(text, check(text)), [
+        ['float4', 'float4 needs 4 components but received 3.'],
+        ['float4', 'float4 needs 4 components but received 2.']
+    ]);
 });

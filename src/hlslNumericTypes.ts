@@ -51,7 +51,13 @@ export function hlslSwizzle(shape: HlslNumericShape, member: string): number[] |
 
 export function hlslSwizzleCompletions(type: string, prefix: string) {
     const shape = hlslNumericShape(type);
-    if (shape?.kind !== 'vector') return [];
+    if (!shape) return [];
+    if (shape.kind === 'matrix') {
+        const selectors: string[] = [];
+        for (let row = 0; row < shape.rows; row++) for (let column = 0; column < shape.columns; column++)
+            selectors.push(`_m${row}${column}`, `_${row + 1}${column + 1}`);
+        return selectors.filter(selector => selector.startsWith(prefix));
+    }
     return ['xyzw', 'rgba'].flatMap(components => {
         const available = components.slice(0, shape.columns);
         if ([...prefix].some(component => !available.includes(component))) return [];

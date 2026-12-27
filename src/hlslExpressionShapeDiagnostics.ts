@@ -72,14 +72,16 @@ export function hlslExpressionShapeIssues(clean: string, offset: number, functio
         const rhs = expression(assign < end ? assign + 1 : first, end);
         if (!rhs) return;
         const from = expressionShape(rhs);
-        if (!from || assign >= end || from.kind !== 'vector') return;
+        if (assign >= end) return;
         let typeStart = first;
         while (/^(?:const|static|precise|volatile)$/.test(word(typeStart))) typeStart++;
         const type = hlslExpressionTypeToken(tokens, typeStart);
         const declaration = type?.next === assign - 1 && hlslIdentifier.test(word(assign - 1));
         const lhs = declaration ? undefined : expression(first, assign);
+        const lhsShape = lhs && expressionShape(lhs);
+        if (!from || from.kind !== 'vector') return;
         const to = declaration && !opaque({start: tokens[typeStart].start, end: tokens[assign - 1].end})
-            ? hlslNumericShape(type.type) : lhs && shapeAt(lhs.start, lhs.end);
+            ? hlslNumericShape(type.type) : lhsShape;
         if (to?.kind === 'vector' && to.columns > from.columns && !scalar(from)) {
             issues.push({start: rhs.start, end: rhs.end, code: 'hlsl-assignment-shape',
                 message: `Cannot implicitly convert ${shapeLabel(from)} to ${shapeLabel(to)}.`});

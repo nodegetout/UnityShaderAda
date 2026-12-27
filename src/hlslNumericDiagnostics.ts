@@ -6,6 +6,8 @@ import {cleanHlsl, hlslTokens} from './hlslSignatures';
 import type {Segment} from './shader';
 import {hlslVisibleSymbolLookup, visibleSourceSymbols, type SourceSymbol} from './sourceSymbols';
 import {hlslExpressionShapeIssues, type ExpressionShapeIssue} from './hlslExpressionShapeDiagnostics';
+import {hlslEditorExpressionReader} from './hlslEditorExpressions';
+import type {HlslExpressionIssue} from './hlslExpressionValue';
 
 interface Span { start: number; end: number }
 interface NumericValue { shape: HlslNumericShape; rank: number }
@@ -39,7 +41,7 @@ interface ComponentIssue extends Span {
     message: string;
 }
 
-type NumericIssue = ComponentIssue | ExpressionShapeIssue;
+type NumericIssue = ComponentIssue | ExpressionShapeIssue | HlslExpressionIssue;
 
 export function hlslNumericIssues(program: readonly Segment[], active: HlslMemberSource,
     sources: readonly HlslMemberSource[], inheritedMacros: ReadonlySet<string> = new Set(),
@@ -62,6 +64,7 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
     const calls = new Map(scan.calls.map(call => [call.calleeStart ?? call.start, call]));
     const known = new Map<number, HlslNumericShape | undefined>();
     const issues: NumericIssue[] = [];
+    const editor = hlslEditorExpressionReader(program, active, sources, macros, resolveType, resolveCall, issue => issues.push(issue));
     const visibleSymbol = hlslVisibleSymbolLookup(program);
     const structs = active.structs ?? hlslStructs(active);
     const methodSymbols = new Map<HlslStructMethod, ReturnType<typeof hlslVisibleSymbolLookup>>();
@@ -151,6 +154,14 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
         const end = start + text.length;
         const tokens = hlslTokens(text);
         if (!tokens.length || tokens.length > 256 || tokens.some(token => macros.has(token[0]))) return;
+        if (!overlaps(current!.uncertain, start, end) && !overlaps(macroArguments, start, end)) {
+            const inferred = editor.read(start, end);
+            if (inferred?.invalid) return;
+            if (inferred?.type) {
+                const value = typedValue(inferred.type.type, macros);
+                if (value) return value;
+            }
+        }
         if (hlslNumericLiteral(text)) return {shape: scalar, rank: 0};
         if (identifier.test(text)) return symbolAt(text, start);
         const constructor = constructed.get(start);
@@ -326,5 +337,6 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
         return value && !value.rank ? value.shape : undefined;
     }, ({start, end}) => overlaps(current.uncertain, start, end) || overlaps(macroArguments, start, end) ||
         macros.size > 0 && hlslTokens(clean.slice(start - active.offset, end - active.offset)).some(token => macros.has(token[0]))));
-    return issues.sort((left, right) => left.start - right.start);
+    return [...new Map(issues.map(issue => [`${issue.code}/${issue.start}/${issue.end}`, issue])).values()]
+        .sort((left, right) => left.start - right.start);
 }
