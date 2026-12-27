@@ -14,7 +14,8 @@ import { TextDocument } from 'vscode-languageserver-textdocument';
 import { canRenameShaderSource, indexShaderRefactoring, shaderUses, SourceSnapshot } from './shaderRefactorIndex';
 import { renamedIdentity, sameShaderIdentity, shaderUseAt, ShaderUse } from './shaderRefactoring';
 import {csharpShaderNames, csharpShaderNameCompletion, encodeCsharpShaderName, renameCsharpShaderParts} from './csharpShaderNames';
-import { activeHlslCall, cleanHlsl, hlslSignatures, hlslTokens, HlslSignatureSegment } from './hlslSignatures';
+import { activeHlslCallSite, cleanHlsl, hlslSignatures, hlslTokens, HlslSignatureSegment } from './hlslSignatures';
+import { hlslActiveSignature } from './hlslSignatureSelection';
 import { hlslMemberAccess, hlslMethodAt, HlslMemberAccess } from './hlslMembers';
 import { hlslImplicitAccess } from './hlslMethodFields';
 import { bindHlslMember, HlslMemberSource } from './hlslMemberBindings';
@@ -2152,16 +2153,20 @@ connection.onSignatureHelp(async (request, token) => {
     const scope = segments[0];
     if (!scope) return;
     const relativeOffset = offset - scope.offset;
-    const call = activeHlslCall(scope.text, relativeOffset);
+    const call = activeHlslCallSite(scope.text, relativeOffset);
     if (!call) return;
     const candidates = await hlslCandidates(doc, segments, evaluated, token, {documentation: true});
     if (token.isCancellationRequested) return;
     const sourceSignatures = hlslSignatures(candidates, call.name);
-    const intrinsic = !sourceSignatures.length && activeHlslCall(scope.text, relativeOffset, true) &&
+    const intrinsic = !sourceSignatures.length && !call.qualified &&
         !view?.cursorMacros?.has(call.name) && !macroDeclarations(candidates).has(call.name) ? hlslIntrinsic(call.name) : undefined;
     const signatures = intrinsic?.signatures ?? sourceSignatures;
     if (!signatures.length) return;
-    const activeSignature = Math.max(0, signatures.findIndex(signature => signature.parameters.length > call.argument));
+    const fallback = Math.max(0, signatures.findIndex(signature => signature.parameters.length > call.argument));
+    const uncertain = view?.uncertain.some(range => range.start <= offset && offset < range.end);
+    const macros = !intrinsic && !uncertain && signatures.length > 1 ? macroDeclarations(candidates) : undefined;
+    if (macros) for (const name of view?.cursorMacros?.keys() ?? []) macros.add(name);
+    const activeSignature = macros ? hlslActiveSignature(signatures, scope, offset, macros, call) : fallback;
     const count = signatures[activeSignature].parameters.length;
     return {
         signatures: signatures.map(signature => {

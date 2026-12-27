@@ -17,10 +17,17 @@ export function hlslTokens(source: string) {
 }
 
 export function activeHlslCall(source: string, offset: number, directOnly = false): {name: string; argument: number} | undefined {
+    const call = activeHlslCallSite(source, offset);
+    if (call && (!directOnly || !call.qualified)) return {name: call.name, argument: call.argument};
+}
+
+export function activeHlslCallSite(source: string, offset: number) {
     const prefix = source.slice(0, offset);
     if (inCommentOrString(prefix)) return;
-    const sourceTokens = hlslTokens(cleanHlsl(prefix));
-    const stack: {close: string; name?: string; argument: number; qualified?: boolean}[] = [];
+    const clean = cleanHlsl(prefix);
+    const sourceTokens = hlslTokens(clean);
+    const stack: {close: string; call?: {name: string; start: number; qualified: boolean; argumentStart: number;
+        arguments: {start: number; end: number}[]}}[] = [];
     for (let i = 0; i < sourceTokens.length; i++) {
         const token = sourceTokens[i][0];
         const previous = sourceTokens[i - 1]?.[0] ?? '';
@@ -29,19 +36,27 @@ export function activeHlslCall(source: string, offset: number, directOnly = fals
             const name = token === '(' && identifier.test(previous) && !notFunction.test(previous) ? previous : undefined;
             const close = token === '(' ? ')' : token === '[' ? ']' : '}';
             const qualified = ['.', '::', '->'].includes(sourceTokens[i - 2]?.[0] ?? '');
-            stack.push({close, name, argument: 0, qualified});
+            stack.push({close, call: name ? {name, start: sourceTokens[i - 1].index!, qualified,
+                argumentStart: sourceTokens[i].index! + 1, arguments: []} : undefined});
         } else if (token === '<' && identifier.test(previous) && /^\w+Buffer$|^Texture|^RWTexture|^(?:vector|matrix)$/.test(previous)) {
-            stack.push({close: '>', argument: 0});
+            stack.push({close: '>'});
         } else if (token === current?.close) {
             stack.pop();
-        } else if (token === ',' && current?.name) {
-            current.argument++;
+        } else if (token === ',' && current?.call) {
+            const end = sourceTokens[i].index!;
+            current.call.arguments.push({start: current.call.argumentStart, end});
+            current.call.argumentStart = end + 1;
         }
     }
     for (let i = stack.length - 1; i >= 0; i--) {
         const scope = stack[i];
         if (scope.close === '}') break;
-        if (scope.name) return directOnly && scope.qualified ? undefined : {name: scope.name, argument: scope.argument};
+        if (scope.call) {
+            const {name, start, qualified, argumentStart, arguments: completed} = scope.call;
+            const current = clean.slice(argumentStart).trim() ? [{start: argumentStart, end: offset}] : [];
+            return {name, start, qualified, argument: completed.length, arguments: [...completed, ...current],
+                closing: stack.map(item => item.close).reverse().join('')};
+        }
     }
 }
 
