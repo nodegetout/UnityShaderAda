@@ -50,7 +50,7 @@ export async function selectUnityMaterialVariant(document: vscode.TextDocument, 
         });
         if (!applied) throw new Error('The selected Pass changed. Choose its material again.');
         if (applied.unresolved.length)
-            throw new Error('The material does not select exactly one keyword for ' + applied.unresolved.join(', ') + '.');
+            throw new Error('The material has no available variant for ' + applied.unresolved.join(', ') + '.');
         return choice.material;
     } catch (error) {
         if (controller.signal.aborted) return;

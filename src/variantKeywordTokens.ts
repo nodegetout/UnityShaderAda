@@ -15,19 +15,34 @@ const priority: readonly VariantKeywordStatus[] = ['enabled', 'implicit', 'suppr
 export function variantKeywordTokens(segments: readonly Segment[]) {
     const tokens: VariantKeywordToken[] = [];
     for (const segment of segments) {
-        const original = segment.text.replace(/\\(?:\r\n|\r|\n)/g, splice => ' '.repeat(splice.length));
-        const text = withoutComments(original).replace(/"(?:\\.|[^"\\\r\n])*"/g, match => ' '.repeat(match.length));
+        const splices: {index: number; removed: number}[] = [];
+        let removed = 0;
+        const original = segment.text.replace(/\\(?:\r\n|\r|\n)/g, (splice, index: number) => {
+            const logicalIndex = index - removed;
+            removed += splice.length;
+            splices.push({index: logicalIndex, removed});
+            return '';
+        });
+        let next = 0;
+        let skipped = 0;
+        const physical = (index: number) => {
+            while (next < splices.length && splices[next].index <= index) skipped = splices[next++].removed;
+            return segment.offset + index + skipped;
+        };
+        const text = withoutComments(original).replace(/"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'/g,
+            match => ' '.repeat(match.length));
         for (const match of text.matchAll(/^[ \t]*#[ \t]*(pragma|if|ifdef|ifndef|elif)\b([^\r\n]*)/gm)) {
             const [, directive, contents] = match;
-            const words = [...contents.matchAll(/[A-Za-z_]\w*/g)];
-            const offset = segment.offset + match.index + match[0].length - contents.length;
+            const words = [...contents.matchAll(/(?<!\w)[A-Za-z_]\w*/g)];
+            const offset = match.index + match[0].length - contents.length;
             const group = directive === 'pragma' ? readVariantGroups([match[0]])[0] : undefined;
             if (directive === 'pragma' && !group) continue;
             for (const token of group ? words.slice(1) : words) {
                 const name = token[0];
                 if (group ? !group.keywords.includes(name) : name === 'defined') continue;
-                const start = offset + token.index;
-                tokens.push({name, start, end: start + name.length, ...(group ? {groupId: group.id} : {})});
+                const start = physical(offset + token.index);
+                const end = physical(offset + token.index + name.length - 1) + 1;
+                tokens.push({name, start, end, ...(group ? {groupId: group.id} : {})});
             }
         }
     }

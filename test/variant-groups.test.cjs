@@ -37,14 +37,14 @@ test('catalogs explicit Unity variant groups and resolves valid per-group choice
     assert.equal(readVariantGroups(['#pragma multi_compile_vertex SECOND FIRST'])[0].id, mode);
 });
 
-test('maps material keywords onto one choice per explicit group', () => {
+test('maps material keywords to groups and keeps competing enabled choices', () => {
     const groups = readVariantGroups(['#pragma shader_feature_local _ EFFECT\n#pragma multi_compile_local RED BLUE']);
     const [effect, color] = groups.map(group => group.id);
     assert.deepEqual(materialVariantSelections(groups, ['RED', 'UNRELATED']), {
         selections: {[effect]: '', [color]: 'RED'}, unresolved: []
     });
     assert.deepEqual(materialVariantSelections(groups, ['EFFECT', 'RED', 'BLUE']), {
-        selections: {[effect]: 'EFFECT'}, unresolved: ['RED / BLUE']
+        selections: {[effect]: 'EFFECT', [color]: ['RED', 'BLUE']}, unresolved: []
     });
     assert.deepEqual(materialVariantSelections(groups, []), {
         selections: {[effect]: ''}, unresolved: ['RED / BLUE']
