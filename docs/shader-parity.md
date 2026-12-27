@@ -629,3 +629,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal 顶点片元测试中，`target 4.0` 读回 `35`，`target 4.6` 和 `5.0` 读回 `45`。选择可提升目标的关键字会改变宏值。Compute 的未定义分支成功写出 `0`。几何、曲面细分、生成的 Surface Shader 程序和其他图形后端的数值仍待验收。 |
 
 [VS Code 与 Unity 复现](../tests/unity-shader-target-preview/README.md) · [Unity 内置宏](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-BuiltinMacros.html)
+
+## 0.70.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 渲染器限制预览 | 隔离 VS Code 验证 Metal 与 Vulkan 切换后的 Pass 排除提示、自动图形 API 恢复、Pass 隔离、静态 F12 及头文件转发。单元测试验证跨共享块、程序和 include 的顺序，未知条件保留不确定状态。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Built-in Metal 测试验证 16 种配置。编译器按源码顺序处理覆盖与排除。排除 Metal 的 Pass 不可用且无编译错误。普通项目 include 的渲染器指令在 2022.3.62f3 生效，在 6.7.1f1 和 7.0.0b2 忽略。 |
+
+[VS Code 与 Unity 复现](../tests/unity-renderer-pragma-preview/README.md) · [Unity 图形 API 参数](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-ShaderCompilationAPIs.html)

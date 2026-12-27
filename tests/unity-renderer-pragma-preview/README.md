@@ -3,6 +3,8 @@
 The runner creates a temporary Built-in project with one Shader per directive profile. On Metal it records shader support, named Pass lookup, synchronous compilation, compiler diagnostics, and center pixel when the Pass is available.
 
 ```sh
+npm run compile
+node tests/renderer-pragma-preview-host/run.cjs
 node tests/unity-renderer-pragma-preview/run.cjs /path/to/Unity2022 2022.3.62f3 -noUpm
 node tests/unity-renderer-pragma-preview/run.cjs /path/to/Unity67 6000.7.1f1
 node tests/unity-renderer-pragma-preview/run.cjs /path/to/Unity7 7000.0.0b2

@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.70.0 渲染器限制预览
+
+当选中的图形 API 被当前 Pass 的编译指令明确排除时，程序起始处会提示原因，并提供切换 API 的入口。状态栏同步显示排除状态，编辑器仍提供静态导航。`only_renderers` 会替换允许列表，`exclude_renderers` 会从当前列表移除指定后端。共享 include 使用选定 Pass 的上下文。
+
+[VS Code 与 Unity 复现](tests/unity-renderer-pragma-preview/README.md) · [Unity 图形 API 参数](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-ShaderCompilationAPIs.html)
+
 ### 0.69.0 SHADER_TARGET 变体预览
 
 普通顶点和片元程序的变体预览会根据生效的 `#pragma target` 和可判定的 GPU 要求解析 `SHADER_TARGET`，用于悬停、宏补全、分支灰显和跳转。共享 include 跟随选中的 Pass。存在可能改变编译目标的未知条件时，预览保留可能的分支。
