@@ -11,6 +11,7 @@ const [editor, version = '6000.7.1f1'] = process.argv.slice(2);
 if (!editor || !fs.existsSync(editor) || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version))
     throw new Error('Usage: node tests/unity-material-selection/run.cjs /path/to/Unity VERSION');
 
+const conflicted = process.env.ADA_CONFLICTED_MATERIAL === '1';
 const extensionRoot = process.env.ADA_EXTENSION_ROOT || path.resolve(__dirname, '../..');
 const project = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'ada-material-selection-')));
 const asset = 'Assets/Selected.shader';
@@ -23,7 +24,14 @@ const write = (relative, content) => {
 };
 const hash = relative => createHash('sha256').update(fs.readFileSync(path.join(project, relative))).digest('hex');
 fs.cpSync(path.join(__dirname, 'Assets'), path.join(project, 'Assets'), {recursive:true});
-write('Assets/Decoy.shader', fs.readFileSync(path.join(project, asset), 'utf8').replace('SelectedMaterials', 'DecoyMaterial'));
+const shader = fs.readFileSync(path.join(project, asset), 'utf8');
+if (conflicted) {
+    const separate = '#pragma shader_feature_local _ SELECTED_RED\n        #pragma shader_feature_local _ SELECTED_BLUE';
+    assert.ok(shader.includes(separate), 'Missing expected Material keyword fixture groups');
+    write(asset, shader.replace(separate, '#pragma multi_compile_local _ SELECTED_RED SELECTED_BLUE'));
+} else {
+    write('Assets/Decoy.shader', shader.replace('SelectedMaterials', 'DecoyMaterial'));
+}
 write('ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: ' + version + '\n');
 write('Packages/manifest.json', '{"dependencies":{}}\n');
 fs.cpSync(path.join(extensionRoot, 'unity', 'com.nodegetout.unityshaderada'),
@@ -31,7 +39,8 @@ fs.cpSync(path.join(extensionRoot, 'unity', 'com.nodegetout.unityshaderada'),
 
 console.log('Project:', project);
 console.log('Log:', log);
-const unity = spawn(editor, ['-batchmode', '-projectPath', project, '-executeMethod', 'MaterialSelectionSmoke.Setup', '-logFile', log], {stdio:'ignore'});
+const setup = conflicted ? 'MaterialSelectionSmoke.SetupConflicted' : 'MaterialSelectionSmoke.Setup';
+const unity = spawn(editor, ['-batchmode', '-projectPath', project, '-executeMethod', setup, '-logFile', log], {stdio:'ignore'});
 let stopped = false;
 let spawnError;
 unity.on('exit', () => { stopped = true; });
@@ -76,14 +85,19 @@ async function main() {
     const selection = await request(source);
     assert.equal(selection.ok, true, selection.error);
     assert.equal(selection.sourceSha256, source);
-    assert.deepEqual(selection.materials.sort((a,b) => a.name.localeCompare(b.name)), [
+    const expected = conflicted ? [
+        {name:'Direct asset', assetPath:'Assets/Direct asset.mat', keywords:['SELECTED_BLUE', 'SELECTED_RED']}
+    ] : [
         {name:'Direct asset', assetPath:'Assets/Direct asset.mat', keywords:['SELECTED_RED']},
         {name:'Scene shared material', assetPath:'', keywords:['SELECTED_BLUE']}
-    ]);
+    ];
+    assert.deepEqual(selection.materials.sort((a,b) => a.name.localeCompare(b.name)), expected);
     const stale = await request('0'.repeat(64));
     assert.equal(stale.ok, false);
     assert.match(stale.error, /changed/);
-    if (process.env.ADA_LIVE_HOST === '1') await runLiveHost(project, 'unity-material.cjs', extensionRoot);
+    if (process.env.ADA_LIVE_HOST === '1') {
+        await runLiveHost(project, conflicted ? 'unity-conflicted-material.cjs' : 'unity-material.cjs', extensionRoot);
+    }
     write('Temp/ClearMaterialSmokeSelection', '');
     await waitFor('selection clear', () => text(log).includes('UNITY_ADA_MATERIAL_SELECTION_CLEARED'));
     const empty = await request(source);
@@ -91,7 +105,9 @@ async function main() {
     assert.deepEqual(empty.materials, []);
     assert.equal(hash(asset), source);
     assert.equal(hash('Assets/Direct asset.mat'), materialBefore);
-    console.log('ADA_CHECK Unity materials selected asset and Renderer shared material, ignored duplicates and unrelated Shader, rejected stale hash and returned [] after clear; source and material unchanged');
+    console.log(conflicted
+        ? 'ADA_CHECK Unity Material exposes both local keywords in a single group, rejects a stale hash and clears Selection; source and Material unchanged'
+        : 'ADA_CHECK Unity materials selected asset and Renderer shared material, ignored duplicates and unrelated Shader, rejected stale hash and returned [] after clear; source and material unchanged');
 }
 
 main().catch(error => {
