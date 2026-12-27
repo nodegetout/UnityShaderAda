@@ -1,7 +1,7 @@
 import {hlslCallArityMatches, hlslExactCallTypes, scanHlslFunctionBindings} from './hlslFunctionBindings';
 import {hlslMethodAt, hlslStructs, HlslMemberAccess, HlslStruct} from './hlslMembers';
 import {Segment} from './shader';
-import {SourceSymbol, visibleSourceSymbols} from './sourceSymbols';
+import {hlslVisibleSymbolLookup, type SourceSymbol} from './sourceSymbols';
 import {hlslNamespaceAt, hlslNamespaceScopes} from './hlslNamespaces';
 
 interface Span { start: number; end: number }
@@ -83,7 +83,7 @@ function fieldElementType(type: string, indices: number): string | undefined {
 function callReceiverType(active: HlslMemberSource, sources: readonly HlslMemberSource[], access: HlslMemberAccess,
     isUncertain: (source: HlslMemberSource, offset: number) => boolean,
     valueAt: (name: string, offset: number) => SourceSymbol | undefined, macros: ReadonlySet<string>,
-    readType: (source: HlslMemberSource, offset: number, type: string) => HlslMemberType) {
+    readType: (source: HlslMemberSource, offset: number, type: string) => HlslMemberType, useExactArguments: boolean) {
     const name = access.receiver;
     const call = functionsIn(active).calls.find(item => item.start === access.receiverOffset && item.name === name);
     if (!call || call.qualified || isUncertain(active, call.start)) return;
@@ -116,18 +116,17 @@ function callReceiverType(active: HlslMemberSource, sources: readonly HlslMember
     const uncertainRanking = candidates.some(({declaration}) => declaration.parameters.slice(0, types.length).some(parameter =>
         parameter.qualifier === 'out' || parameter.qualifier === 'inout' || platformPrecision.test(parameter.type))) ||
         types.some(type => type !== undefined && platformPrecision.test(type));
-    const exact = uncertainRanking ? [] : candidates.filter(({declaration}) => hlslExactCallTypes(declaration, types));
+    const exact = !useExactArguments || uncertainRanking ? [] : candidates.filter(({declaration}) => hlslExactCallTypes(declaration, types));
     const possible = exact.length ? exact : candidates;
     const returns = possible.map(({source, declaration}) => declaration.returnType ?
         readType(source, declaration.returnTypeRange?.start ?? declaration.start, declaration.returnType) : undefined);
     if (returns[0] && returns.every(type => type?.type === returns[0]?.type)) return returns[0];
 }
 
-export function bindHlslMember(program: readonly Segment[], uri: string, sources: readonly HlslMemberSource[],
-    access: HlslMemberAccess, macros: ReadonlySet<string>, includeNumericReceiver = false, resolveType?: HlslMemberTypeResolver,
-    resolveCall?: HlslCallTypeResolver) {
-    if (macros.has(access.receiver)) return;
+export function hlslMemberLookup(program: readonly Segment[], uri: string, sources: readonly HlslMemberSource[],
+    macros: ReadonlySet<string>, resolveType?: HlslMemberTypeResolver, resolveCall?: HlslCallTypeResolver) {
     const ranges = new Map<HlslMemberSource, readonly Span[]>();
+    const namespaceScopes = new Map<HlslMemberSource, ReturnType<typeof hlslNamespaceScopes>>();
     const conditionalRanges = (source: HlslMemberSource) => {
         const intervals = ranges.get(source) ?? source.uncertain ?? staticConditionalRanges(source);
         ranges.set(source, intervals);
@@ -135,12 +134,23 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
     };
     const isUncertain = (source: HlslMemberSource, position: number) =>
         conditionalRanges(source).some(range => range.start <= position && position < range.end);
-    const visible = (scope: readonly Segment[], name: string, offset: number) =>
-        visibleSourceSymbols(scope, offset).find(symbol => symbol.name === name);
+    const visible = hlslVisibleSymbolLookup(program);
     const active = sources.find(source => source.uri === uri && source.offset === program[0]?.offset);
-    const method = active && hlslMethodAt(active, access.receiverOffset, active.structs);
-    if (active && method && (isUncertain(active, method.method.start) || isUncertain(active, access.receiverOffset))) return;
-    const methodLocal = (name: string, offset: number) => method && visible([method.segment], name, offset);
+    const structs = active && (active.structs ?? hlslStructs(active));
+    const methodAt = (offset: number) => active && hlslMethodAt(active, offset, structs);
+    const symbols = new Map<Segment | number, ReturnType<typeof hlslVisibleSymbolLookup>>();
+    const visibleIn = (key: Segment | number, segment: Segment, name: string, offset: number) => {
+        let lookup = symbols.get(key);
+        if (!lookup) {
+            lookup = hlslVisibleSymbolLookup([segment]);
+            symbols.set(key, lookup);
+        }
+        return lookup(name, offset);
+    };
+    const methodLocal = (name: string, offset: number) => {
+        const method = methodAt(offset);
+        return method && visibleIn(method.method.start, method.segment, name, offset);
+    };
     const readType = (source: HlslMemberSource, offset: number, type: string) => resolveType?.(source, offset, type) ?? {type};
     function declaredValue(symbol: SourceSymbol | undefined, source: HlslMemberSource | undefined) {
         if (!symbol?.value || symbol.value.ambiguous || !source || isUncertain(source, symbol.value.declarationStart)) return;
@@ -148,12 +158,12 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
     }
 
     const includedValues = (name: string) => sources.filter(source => source.uri !== uri && source.text.includes(name))
-        .map(source => ({source, symbol: visible([source], name, source.offset + source.text.length + 1)}))
+        .map(source => ({source, symbol: visibleIn(source, source, name, source.offset + source.text.length + 1)}))
         .filter(({symbol}) => symbol?.value);
     function valueAt(name: string, offset: number) {
         const scoped = methodLocal(name, offset);
         if (scoped?.value) return declaredValue(scoped, active);
-        const local = visible(program, name, offset);
+        const local = visible(name, offset);
         if (local) return declaredValue(local,
             sources.find(source => source.uri === uri && source.offset === local.value?.segmentOffset));
         const matches = includedValues(name);
@@ -161,50 +171,47 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
         return declaredValue(matches[0].symbol, matches[0].source);
     }
 
-    function fieldType(source: HlslMemberSource, field: HlslStruct['fields'][number], indices: number) {
-        const resolved = readType(source, field.start, field.type);
-        const type = fieldElementType(resolved.type, indices);
-        return type ? {...resolved, type} : undefined;
-    }
-
-    let receiverType: HlslMemberType | undefined;
-    const owner = method && !method.method.static && access.receiverOffset > method.method.body ? method.owner : undefined;
-    if (access.receiverCall) {
-        if (methodLocal(access.receiver, access.receiverOffset)?.value || visible(program, access.receiver, access.receiverOffset)?.value ||
-            includedValues(access.receiver).length) return;
-        const returned = resolveCall?.(access.receiverOffset);
-        if (returned === null) return;
-        if (active) receiverType = returned ?? callReceiverType(active, sources, access, isUncertain,
-            (name, offset) => valueAt(name, offset)?.symbol, macros, readType);
-    } else if (access.receiver === 'this') {
-        if (active && owner && !access.receiverIndices) receiverType = readType(active, access.receiverOffset, owner.type);
-    } else {
-        const rank = access.receiverIndices ?? 0;
-        const ownerFields = owner?.fields.filter(field => field.name === access.receiver) ?? [];
-        if (ownerFields.length && !methodLocal(access.receiver, access.receiverOffset)?.value) {
+    function value(name: string, offset: number) {
+        if (macros.has(name) || name.includes('::')) return;
+        const method = methodAt(offset);
+        if (active && method && (isUncertain(active, method.method.start) || isUncertain(active, offset))) return;
+        const owner = method && !method.method.static && offset > method.method.body ? method.owner : undefined;
+        if (name === 'this') return active && owner ? readType(active, offset, owner.type) : undefined;
+        const ownerFields = owner?.fields.filter(field => field.name === name) ?? [];
+        if (ownerFields.length && !methodLocal(name, offset)?.value) {
             const [field] = ownerFields;
-            if (active && ownerFields.length === 1 && !isUncertain(active, field.start)) receiverType = fieldType(active, field, rank);
-        } else {
-            const receiver = valueAt(access.receiver, access.receiverOffset);
-            const value = receiver?.symbol.value;
-            if (receiver && value && value.arrayRank >= 0 && value.arrayRank <= rank) {
-                const resolved = readType(receiver.source, value.declarationStart, receiver.symbol.detail);
-                const type = fieldElementType(resolved.type, rank - value.arrayRank);
-                if (type) receiverType = {...resolved, type};
-            }
+            return active && ownerFields.length === 1 && !isUncertain(active, field.start) ?
+                readType(active, field.start, field.type) : undefined;
         }
+        const receiver = valueAt(name, offset);
+        const declaration = receiver?.symbol.value;
+        if (!receiver || !declaration || declaration.arrayRank < 0) return;
+        const resolved = readType(receiver.source, declaration.declarationStart, receiver.symbol.detail);
+        const dimensions = declaration.dimensions ?? '[]'.repeat(declaration.arrayRank);
+        const bracket = resolved.type.indexOf('[');
+        const type = bracket < 0 ? resolved.type + dimensions : resolved.type.slice(0, bracket) + dimensions + resolved.type.slice(bracket);
+        return {...resolved, type};
     }
-    if (!receiverType) return;
 
-    function membersOf({type, declaration: nominal}: HlslMemberType) {
+    function call(name: string, offset: number, useExactArguments = true) {
+        if (macros.has(name)) return;
+        if (methodLocal(name, offset)?.value || visible(name, offset)?.value || includedValues(name).length) return;
+        const returned = resolveCall?.(offset);
+        if (returned !== undefined) return returned;
+        if (active) return callReceiverType(active, sources, {receiver: name, receiverOffset: offset, start: offset,
+            end: offset, prefix: ''}, isUncertain, (value, position) => valueAt(value, position)?.symbol, macros, readType, useExactArguments);
+    }
+
+    function structure({type, declaration: nominal}: HlslMemberType) {
         if (!nominal && (!identifier.test(type) || macros.has(type))) return;
-        if (includeNumericReceiver && numeric.test(type) && /^[xyzwrgba]{0,4}$/.test(access.prefix))
-            return {type, uri: '', fields: []};
+        if (nominal && /\[[^\[\]]*\]$/.test(type)) return;
         const matches = sources.flatMap(source => {
             if (!nominal) return (source.structs?.filter(struct => struct.type === type) ?? hlslStructs(source, type))
                 .map(declaration => ({source, declaration}));
             if (source.uri !== nominal.uri || nominal.start < source.offset || nominal.start >= source.offset + source.text.length) return [];
-            const scope = hlslNamespaceAt(hlslNamespaceScopes(source), nominal.start);
+            const scopes = namespaceScopes.get(source) ?? hlslNamespaceScopes(source);
+            namespaceScopes.set(source, scopes);
+            const scope = hlslNamespaceAt(scopes, nominal.start);
             return hlslStructs(scope.segment, nominal.name).filter(struct => struct.start <= nominal.start && nominal.start < struct.end)
                 .map(declaration => ({source, declaration}));
         });
@@ -219,17 +226,36 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
             !conditionalRanges(source).some(range => range.start < declaration.end && declaration.start < range.end));
         return {type: declaration.type, uri: source.uri, fields, source, complete};
     }
-    let binding = membersOf(receiverType);
+
+    function member(type: HlslMemberType, name: string) {
+        const owner = structure(type);
+        const field = owner?.fields.find(candidate => candidate.name === name);
+        return owner && field ? readType(owner.source, field.start, field.type) : undefined;
+    }
+
+    return {value, call, structure, member, readType};
+}
+
+export function bindHlslMember(program: readonly Segment[], uri: string, sources: readonly HlslMemberSource[],
+    access: HlslMemberAccess, macros: ReadonlySet<string>, includeNumericReceiver = false, resolveType?: HlslMemberTypeResolver,
+    resolveCall?: HlslCallTypeResolver) {
+    const lookup = hlslMemberLookup(program, uri, sources, macros, resolveType, resolveCall);
+    const receiver = access.receiverCall ? lookup.call(access.receiver, access.receiverOffset) :
+        lookup.value(access.receiver, access.receiverOffset);
+    if (!receiver) return;
+    const base = fieldElementType(receiver.type, access.receiverIndices ?? 0);
+    if (!base) return;
+    let type = {...receiver, type: base};
     for (const component of access.parents ?? []) {
-        const field = binding?.fields.find(candidate => candidate.name === component.name);
-        const owner = binding && 'source' in binding ? binding.source : undefined;
-        const type = owner && field && fieldType(owner, field, component.indices);
-        if (!type) return;
-        binding = membersOf(type);
+        const field = lookup.member(type, component.name);
+        const element = field && fieldElementType(field.type, component.indices);
+        if (!field || !element) return;
+        type = {...field, type: element};
     }
-    if (binding && 'source' in binding) {
-        const {type, uri, fields, complete} = binding;
-        return {type, uri, fields, ...(complete ? {complete: true as const} : {})};
-    }
-    return binding;
+    if (includeNumericReceiver && numeric.test(type.type) && /^[xyzwrgba]{0,4}$/.test(access.prefix))
+        return {type: type.type, uri: '', fields: []};
+    const binding = lookup.structure(type);
+    if (!binding) return;
+    const {type: name, uri: source, fields, complete} = binding;
+    return {type: name, uri: source, fields, ...(complete ? {complete: true as const} : {})};
 }

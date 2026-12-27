@@ -19,7 +19,8 @@ import { hlslActiveSignature } from './hlslSignatureSelection';
 import { hlslMemberAccess, hlslMethodAt, HlslMemberAccess } from './hlslMembers';
 import { hlslImplicitAccess } from './hlslMethodFields';
 import { bindHlslMember, HlslMemberSource, type HlslCallTypeResolver, type HlslMemberTypeResolver } from './hlslMemberBindings';
-import { hlslSwizzleCompletions } from './hlslNumericTypes';
+import { hlslNumericShape, hlslSwizzleCompletions } from './hlslNumericTypes';
+import { hlslEditorExpressionReader, hlslExpressionMemberAccess } from './hlslEditorExpressions';
 import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import {hlslDocumentationAt} from './hlslDocumentation';
@@ -1955,13 +1956,18 @@ connection.onCompletion(async (request, token) => {
             textEdit: TextEdit.replace(range, item.label)}));
     }
     const member = active && hlslMemberAccess(active, offset);
-    if (member) {
-        const binding = await hlslMemberBinding(doc, embedded, evaluated, member, token, true);
-        const range = sourceRange(doc, member);
-        if (binding?.uri === '') return hlslSwizzleCompletions(binding.type, member.prefix).map(label => ({
+    const expressionMember = active && hlslExpressionMemberAccess(active, offset);
+    if (member || expressionMember) {
+        const context = expressionMember && (!member || /\[|^\(/.test(
+            active!.text.slice(expressionMember.receiverStart - active!.offset, expressionMember.receiverEnd - active!.offset)));
+        const expression = context && expressionMember && await hlslExpressionMemberBinding(doc, embedded, evaluated, expressionMember, token);
+        const binding = expression || (member && await hlslMemberBinding(doc, embedded, evaluated, member, token, true));
+        const selector = (expressionMember ?? member)!;
+        const range = sourceRange(doc, selector);
+        if (binding?.uri === '') return hlslSwizzleCompletions(binding.type, selector.prefix).map(label => ({
             label, kind: CompletionItemKind.Field, detail: binding.type, textEdit: TextEdit.replace(range, label)
         }));
-        return binding?.fields.filter(field => field.name.startsWith(member.prefix)).map(field => ({
+        return binding?.fields.filter(field => field.name.startsWith(selector.prefix)).map(field => ({
             label: field.name, kind: CompletionItemKind.Field, detail: field.type, textEdit: TextEdit.replace(range, field.name)
         })) ?? [];
     }
@@ -2182,6 +2188,27 @@ async function hlslMemberBinding(doc: TextDocument, program: Segment[], evaluate
     if (token.isCancellationRequested || doc.version !== version) return;
     const returned = hlslCallReturn(winner, candidates, resolveType);
     return bindHlslMember(program, doc.uri, candidates, access, macros, includeNumericReceiver, resolveType, () => returned);
+}
+
+async function hlslExpressionMemberBinding(doc: TextDocument, program: Segment[], evaluated: Awaited<ReturnType<typeof preview>>,
+    access: NonNullable<ReturnType<typeof hlslExpressionMemberAccess>>, token: CancellationToken) {
+    if (!doc.uri.startsWith('file:')) return;
+    const version = doc.version;
+    const active = program[0];
+    const [sources, calls] = await Promise.all([hlslCandidates(doc, program, evaluated, token, {requireComplete: true}),
+        hlslCallsInScope(doc, active, token, evaluated?.analysis)]);
+    const source = sources.find(segment => segment.uri === doc.uri && segment.offset === active.offset);
+    if (!source || token.isCancellationRequested || doc.version !== version) return;
+    const resolveType = await hlslMemberTypeResolver(doc, access.receiverStart, sources, token, Boolean(calls?.returns.size));
+    if (token.isCancellationRequested || doc.version !== version) return;
+    const macros = macroDeclarations(sources);
+    for (const name of evaluated?.analysis.active?.cursorMacros?.keys() ?? []) macros.add(name);
+    const reader = hlslEditorExpressionReader(program, source, sources, macros, resolveType, hlslCallTypes(calls, sources, resolveType));
+    const result = reader.read(access.receiverStart, access.receiverEnd);
+    if (result?.invalid) return {type: '', uri: '', fields: []};
+    if (!result?.type) return;
+    if (hlslNumericShape(result.type.type)) return {type: result.type.type, uri: '', fields: []};
+    return reader.structure(result.type);
 }
 
 connection.onSignatureHelp(async (request, token) => {

@@ -111,7 +111,7 @@ test('uses array elements, struct fields and definite function results without g
     assert.deepEqual(names(text, {includes}), ['w', 'z', 'w', 'w']);
 });
 
-test('keeps parenthesized, cast, unknown and literal expressions conservative', () => {
+test('checks parenthesized and cast shapes while leaving unknown and literal expressions alone', () => {
     const text = [
         'void Run(float2 first, float4 bigger) {',
         '    Use((first).xy);',
@@ -126,7 +126,7 @@ test('keeps parenthesized, cast, unknown and literal expressions conservative', 
         '    Use(1.f);',
         '}',
     ].join('\n');
-    assert.deepEqual(names(text), ['z', 'z']);
+    assert.deepEqual(names(text), ['z', 'z', 'w']);
 });
 
 test('suppresses diagnostics at macro and uncertain scopes without masking definite sites', () => {

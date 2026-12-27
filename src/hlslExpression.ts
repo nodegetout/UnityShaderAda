@@ -15,6 +15,8 @@ export interface HlslExpression {
     start: number;
     end: number;
     children: HlslExpression[];
+    operator?: HlslExpressionToken;
+    nameStart?: number;
 }
 
 const lexemes = /"(?:\\.|[^"\\\r\n])*"|[A-Za-z_]\w*|0[xX][\da-fA-F]+[uUlL]*|0[bB][01]+[uUlL]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[uUlLhHfF]*|::|->|\+\+|--|(?:<<|>>|[-+*/%&|^])=|&&|\|\||==|!=|<=|>=|<<|>>|\S/g;
@@ -77,6 +79,7 @@ export function parseHlslExpression(tokens: readonly HlslExpressionToken[], star
         if (!left) return;
         while (cursor < end) {
             const operator = word();
+            const operatorToken = tokens[cursor];
             if (operator === '?' && minimum === 0) {
                 cursor++;
                 const yes = read(0, depth + 1);
@@ -84,7 +87,7 @@ export function parseHlslExpression(tokens: readonly HlslExpressionToken[], star
                 cursor++;
                 const no = read(0, depth + 1);
                 if (!no) return;
-                left = {kind: 'conditional', text: operator, start: left.start, end: no.end, children: [left, yes, no]};
+                left = {kind: 'conditional', text: operator, start: left.start, end: no.end, operator: operatorToken, children: [left, yes, no]};
                 continue;
             }
             const level = priority.get(operator);
@@ -92,7 +95,7 @@ export function parseHlslExpression(tokens: readonly HlslExpressionToken[], star
             cursor++;
             const right = read(level + 1, depth + 1);
             if (!right) return;
-            left = {kind: 'binary', text: operator, start: left.start, end: right.end, children: [left, right]};
+            left = {kind: 'binary', text: operator, start: left.start, end: right.end, operator: operatorToken, children: [left, right]};
         }
         return left;
     }
@@ -145,7 +148,7 @@ export function parseHlslExpression(tokens: readonly HlslExpressionToken[], star
         } else if (hlslNumericLiteral(item)) {
             cursor++;
             node = make('literal', item, token.start, []);
-        } else if (hlslIdentifier.test(item) || resolveType && item === '::') {
+        } else if (hlslIdentifier.test(item) || item === '::') {
             const ctor = typeAt(cursor);
             if (ctor && ctor.next < end && tokens[ctor.next].text === '(') {
                 cursor = ctor.next;
@@ -153,9 +156,13 @@ export function parseHlslExpression(tokens: readonly HlslExpressionToken[], star
                 if (!args) return;
                 node = make('constructor', ctor.type, token.start, args);
             } else {
-                if (!hlslIdentifier.test(item)) return;
+                const first = cursor;
+                if (item === '::') cursor++;
+                if (!hlslIdentifier.test(word())) return;
                 cursor++;
-                node = make('name', item, token.start, []);
+                while (word() === '::' && cursor + 1 < end && hlslIdentifier.test(tokens[cursor + 1].text)) cursor += 2;
+                node = make('name', tokens.slice(first, cursor).map(part => part.text).join(''), token.start, []);
+                if (cursor - first > 1) node.nameStart = tokens[cursor - 1].start;
             }
         } else return;
 
@@ -165,8 +172,10 @@ export function parseHlslExpression(tokens: readonly HlslExpressionToken[], star
                 cursor++;
                 const member = word();
                 if (!hlslIdentifier.test(member)) return;
+                const selector = tokens[cursor];
                 cursor++;
                 node = make('member', member, node.start, [node]);
+                node.operator = selector;
             } else if (next === '[') {
                 cursor++;
                 const index = read(0, depth + 1);
