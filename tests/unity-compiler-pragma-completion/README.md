@@ -5,6 +5,8 @@ The Built-in shader's `OnlyRenderers` Pass uses `#pragma target 3.0`, conditiona
 The Compute fixture uses `#pragma target 4.5` and `#pragma require compute`, then verifies the dispatch writes `23`. It reports compiler warnings. All fixtures run in a temporary project.
 
 ```sh
+npm run compile
+node tests/compiler-pragma-completion-host/run.cjs
 node tests/unity-compiler-pragma-completion/run.cjs /path/to/Unity 6000.7.1f1
 node tests/unity-compiler-pragma-completion/run.cjs /path/to/Unity2022 2022.3.62f3 -noUpm
 node tests/unity-compiler-pragma-completion/run.cjs /path/to/Unity7 7000.0.0b2

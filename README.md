@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.68.0 Unity 编译指令参数
+
+在 ShaderLab 的 HLSL/CG 程序和 Compute 中，`#pragma target`、`require`、`only_renderers` 和 `exclude_renderers` 提供参数补全与悬停说明。条件型 `target` 的着色器模型后、`require` 的冒号后可补全当前 Pass 声明的关键字。替换会覆盖整个编辑中的参数，列表会过滤同一指令中已填写的值。
+
+[VS Code 与 Unity 复现](tests/unity-compiler-pragma-completion/README.md) · [Unity 编译目标](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-ShaderCompileTargets.html) · [Unity 图形 API 参数](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-ShaderCompilationAPIs.html)
+
 ### 0.67.0 工作区符号搜索与文档大纲
 
 使用 VS Code 的 **Go to Symbol in Workspace**（Quick Open 中输入 `#`）查找 Shader、Pass、属性、HLSL 函数和结构体成员，以及 Compute Kernel。父工作区可以搜索其中多个 Unity 工程的已关闭文件。未保存的修改会更新搜索结果。当前文档的大纲也会在 Properties、程序块和结构体下显示声明。

@@ -611,3 +611,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Built-in、Metal 中识别 Color 属性 `_NavigationTint`，默认渲染红色，材质赋值后渲染绿色。使用共享 HLSL 结构体、字段和方法的 Compute Kernel 写出 `23`。 |
 
 [VS Code 与 Unity 复现](../tests/unity-shader-symbol-navigation/README.md) · [Rider 符号搜索](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
+
+## 0.68.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 编译 pragma 参数补全与文档 | 隔离 VS Code 验证 ShaderLab 和 Compute 的着色器模型、GPU 特性、渲染 API 与当前 Pass 的条件关键字补全。覆盖完整参数替换、重复值、续行、注释及悬停说明。单元测试验证 Unity 2019/2022 和 Unity 6/7 文档列出的参数差异。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 中分别读到关键字关闭时 `SHADER_TARGET=30`、开启时 `45`，像素由蓝变绿。排除 GLES3 的 Pass 在 Metal 下读回红色。Compute 写出 `23`，三个版本均提示其显式 `require compute` 冗余。 |
+
+[VS Code 与 Unity 复现](../tests/unity-compiler-pragma-completion/README.md) · [Unity 编译目标](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-ShaderCompileTargets.html) · [Unity 图形 API 参数](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-ShaderCompilationAPIs.html)
