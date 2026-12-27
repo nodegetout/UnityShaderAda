@@ -57,16 +57,17 @@ export function hlslMacroReplacementBindings() {
             }
             visit(declaration, 0);
         },
-        finish(occurrences: HlslGraphOccurrence[], sites: HlslGraphSite[], uncertain: HlslGraphSite[], blocked: Set<string>) {
+        finish(occurrences: HlslGraphOccurrence[], sites: HlslGraphSite[], uncertain: HlslGraphSite[],
+            dormant: HlslGraphSite[], blocked: Set<string>) {
             for (const body of bodies.values()) for (const {token, target, unresolved} of body.tokens) {
                 const {call, ...site} = token;
                 if (target && !unresolved) {
                     sites.push(site);
                     occurrences.push({...site, declaration: target});
-                } else {
+                } else if (unresolved || body.opaque) {
                     blocked.add(site.name);
                     if (unresolved) uncertain.push(site);
-                }
+                } else dormant.push(site);
             }
         },
     };

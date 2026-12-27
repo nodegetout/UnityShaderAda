@@ -56,6 +56,7 @@ export interface HlslSymbolGraph {
     unresolved: Site[];
     sites: Site[];
     uncertain: Site[];
+    dormant: Site[];
     blocked: ReadonlySet<string>;
     names: ReadonlySet<string>;
     macroNames: ReadonlySet<string>;
@@ -107,6 +108,7 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
     const occurrences: HlslGraphOccurrence[] = [];
     const sites: Site[] = [];
     const uncertain: Site[] = [];
+    const dormant: Site[] = [];
     const blocked = new Set<string>();
     const names = new Set<string>();
     const declaredMacros = new Set<string>();
@@ -210,7 +212,7 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
             }
         });
 
-    replacements.finish(occurrences, sites, uncertain, blocked);
+    replacements.finish(occurrences, sites, uncertain, dormant, blocked);
 
     const chunks: {source: VariantSource; unit: Unit; segment: Segment}[] = [];
     for (const source of analysis.sources) {
@@ -321,7 +323,7 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
         if (target) possibleIncludes.add(path.normalize(target));
     }
     const unsupported = chunks.some(({segment}) => /\b(?:namespace|enum|class|interface|using)\b/.test(cleanHlsl(segment.text)));
-    return {root: path.normalize(pass.file), declarations, occurrences, sites, uncertain, blocked, names,
+    return {root: path.normalize(pass.file), declarations, occurrences, sites, uncertain, dormant, blocked, names,
         macroNames: declaredMacros, possibleIncludes,
         unresolved: analysis.complete && !uncertain.length && !unsupported ? unresolved : [], complete: analysis.complete, visibleAt};
 }
@@ -353,11 +355,13 @@ export function indexHlslSymbol(graphs: readonly HlslSymbolGraph[], file: string
         for (const site of graph.uncertain) if (occurrences.has(siteKey(site))) ambiguous.add(siteKey(site));
     }
     const safe = !ambiguous.size && related.every(graph => graph.complete && !graph.blocked.has(chosen.name) &&
+        !graph.dormant.some(site => site.name === chosen.name && !occurrences.has(siteKey(site))) &&
         !graph.uncertain.some(site => site.name === chosen.name) && !graph.sites.some(site => site.name === chosen.name &&
             !graph.occurrences.some(bound => siteKey(bound) === siteKey(site)))) && graphs.every(graph =>
         ![...graph.possibleIncludes].some(file => knownFiles.has(file)) && (graph.complete ||
             !graph.sites.some(site => site.name === chosen.name && !graph.occurrences.some(bound => siteKey(bound) === siteKey(site)))));
     const conflict = Boolean(newName && newName !== chosen.name && related.some(graph =>
-        graph.names.has(newName) || graph.macroNames.has(newName) || graph.blocked.has(newName)));
+        graph.names.has(newName) || graph.macroNames.has(newName) || graph.blocked.has(newName) ||
+        graph.dormant.some(site => site.name === newName)));
     return {chosen, occurrences: [...occurrences.values()].filter(site => !ambiguous.has(siteKey(site))), related, safe, conflict};
 }
