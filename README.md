@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.57.0 从失活分支配置 Shader 变体
+
+在状态栏选择变体后，确定失活的 `#if`、`#elif` 或 `#else` 上方会显示 **Configure variant**。点击可打开该 Pass 或 Compute Kernel 的变体选择器，光标留在其他 Pass 时也适用。共享 ShaderLab 代码块的提示会标出各自的 Pass，外部 include 使用已选的 Pass 上下文。
+
+[VS Code 与 Unity 验证](tests/unity-variant-branch-lens/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.56.0 图像效果和 URP 全屏 Shader 模板
 
 通过 **UnityShaderAda: New Shader** 生成 **Built-in Image Effect Shader** 或 **URP Full Screen Pass Shader**。两种模板都默认复制原色。调高材质的 **Grayscale Strength** 可逐步转为灰度，Alpha 保留原值。

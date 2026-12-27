@@ -505,3 +505,14 @@
 Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启动。使用 `-noUpm` 的探针也无法解析 URP 和 SRP Core 包，URP 14.0.12 仍待实机验收。相机 Renderer Feature 的实际挂载、其他图形后端和 Windows 原生 RenderDoc 继续列为待验收项。
 
 [Built-in 复现](../tests/unity-image-effect-builtin/README.md) · [URP 复现](../tests/unity-urp-fullscreen/README.md) · [Rider Unity Shader 模板](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
+
+## 0.57.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 失活分支内的变体入口 | 隔离 VS Code 在 ShaderLab、共享 HLSL 和 Compute 中验证提示位置、点击后切换正确的 Pass、更新 #if/#else 提示、静态模式，以及过期提示拒绝。同一文件内的共享块可为同一指令显示不同 Pass 的入口。外部 include 多次引入且宏状态冲突时，只有各次均失活的分支有提示。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上运行 VS Code 导出的同一 Shader 和 include。LensA 在关键字关闭与开启时分别读回蓝色与黄色，LensB 分别读回品红色与青色。 |
+
+关键字在声明及引用处的直接切换、同组冲突的状态展示，以及 Windows 原生 RenderDoc 帧分析和源码调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-variant-branch-lens/README.md) · [Rider 失活分支提示](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)

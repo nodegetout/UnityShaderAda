@@ -5,8 +5,11 @@
 Run the originals or the flat export of both files used by the VS Code host. Set `ADA_BRANCH_LENS_OUTPUT` to an existing empty directory when running the host, then use that directory as `ADA_BRANCH_LENS_FIXTURE`.
 
 ```sh
+npm run compile
+mkdir -p /tmp/ada-branch-lens-output
+ADA_BRANCH_LENS_OUTPUT=/tmp/ada-branch-lens-output node tests/variant-branch-lens-host/run.cjs
 node tests/unity-variant-branch-lens/run.cjs /path/to/Unity 6000.7.1f1
-ADA_BRANCH_LENS_FIXTURE=/path/to/export node tests/unity-variant-branch-lens/run.cjs /path/to/Unity 6000.7.1f1
+ADA_BRANCH_LENS_FIXTURE=/tmp/ada-branch-lens-output node tests/unity-variant-branch-lens/run.cjs /path/to/Unity 6000.7.1f1
 node tests/unity-variant-branch-lens/run.cjs /path/to/Unity2022 2022.3.62f3 -noUpm
 ```
 
