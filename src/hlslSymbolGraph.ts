@@ -5,7 +5,8 @@ import {hlslMacroReplacementBindings} from './hlslMacroReplacementBindings';
 import {hlslMethodAt, hlslStructs} from './hlslMembers';
 import {hlslNamespaceAt, hlslNamespacePaths, hlslNamespaceQualifier, hlslNamespaceScopes} from './hlslNamespaces';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
-import {hlslGlobalDeclarations, hlslLocalProbe} from './sourceSymbols';
+import {hlslGlobalDeclarations, hlslLocalProbe, hlslVisibleSymbolLookup, type HlslTypeDeclaration} from './sourceSymbols';
+import {canonicalHlslType, hlslStructIdentity} from './hlslTypeBindings';
 import type {ShaderPassContext} from './passContexts';
 import {unknownMacro, type PreprocessorLine} from './preprocessor';
 import {computedIncludeSpecifier, isFunctionMacro, literalIncludeSpecifier} from './preprocessorMacros';
@@ -30,6 +31,11 @@ export interface HlslGraphDeclaration extends Site {
 
 export interface HlslGraphOccurrence extends Site {
     declaration: HlslGraphDeclaration;
+}
+
+export interface HlslResolvedType {
+    type: string;
+    declaration?: HlslGraphDeclaration;
 }
 
 interface Line {
@@ -64,6 +70,7 @@ export interface HlslSymbolGraph {
     possibleIncludes: ReadonlySet<string>;
     complete: boolean;
     visibleAt(file: string, offset: number, qualifier?: string): HlslGraphDeclaration[];
+    resolveTypeAt(file: string, offset: number, spelling: string): HlslResolvedType | undefined;
 }
 
 interface GraphOptions {
@@ -218,6 +225,16 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
     replacements.finish(occurrences, sites, uncertain, dormant, blocked);
 
     const chunks: {source: VariantSource; unit: Unit; scopes: ReturnType<typeof hlslNamespaceScopes>}[] = [];
+    type Chunk = (typeof chunks)[number];
+    interface TypeBinding {
+        chunk: Chunk;
+        path: string;
+        declaration: HlslTypeDeclaration;
+        line: Line;
+        site: HlslGraphDeclaration;
+    }
+    const types = new Map<string, TypeBinding[]>();
+    const structures = new Map<string, HlslGraphDeclaration>();
     const namespaces = new Map<string, number>();
     const scopesBySource = new Map<VariantSource, ReturnType<typeof hlslNamespaceScopes>[]>();
     for (const source of analysis.sources) {
@@ -234,7 +251,8 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
             if (!unit || cancelled()) continue;
             const scopes = hlslNamespaceScopes(segment, inherited);
             sourceScopes.push(scopes);
-            chunks.push({source, unit, scopes});
+            const chunk = {source, unit, scopes};
+            chunks.push(chunk);
             for (const scope of scopes.slice(1)) {
                 const where = lineAt(unit.lines, scope.segment.offset);
                 if (scope.path && where?.active === true)
@@ -242,8 +260,14 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
             }
             for (const {path, segment} of scopes) for (const item of hlslGlobalDeclarations(segment)) {
                 const where = lineAt(unit.lines, item.start);
-                if (!where) continue;
+                if (!where || hlslNamespaceAt(scopes, item.start).path !== path) continue;
                 const site = {...item, file: source.file};
+                if (item.typeDeclaration) {
+                    const key = qualifiedName(path, item.name);
+                    const entries = types.get(key) ?? [];
+                    entries.push({chunk, path, declaration: item.typeDeclaration, line: where, site});
+                    types.set(key, entries);
+                }
                 sites.push(site);
                 if (where.active !== true) {
                     uncertain.push(site);
@@ -340,12 +364,17 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
         }
     }
 
-    function visibleAt(file: string, offset: number, qualifier?: string) {
+    function positionsAt(file: string, offset: number) {
         const candidates = chunks.filter(chunk => chunk.source.file === path.normalize(file))
             .flatMap(chunk => {
                 const line = lineAt(chunk.unit.lines, offset);
-                return line ? [{line, scope: hlslNamespaceAt(chunk.scopes, offset).path}] : [];
+                return line ? [{line, chunk, scope: hlslNamespaceAt(chunk.scopes, offset).path}] : [];
             });
+        return candidates;
+    }
+
+    function visibleAt(file: string, offset: number, qualifier?: string) {
+        const candidates = positionsAt(file, offset);
         if (candidates.length !== 1 || candidates[0].line.active === false) return [];
         const {line: where, scope} = candidates[0];
         const visible = new Map<string, HlslGraphDeclaration>();
@@ -363,6 +392,57 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
         return [...new Map([...visible, ...macros]).values()];
     }
 
+    const typeMacros = new Set([...declaredMacros, ...(options.macros?.keys() ?? [])]);
+    const localTypes = new Map<Segment, ReturnType<typeof hlslVisibleSymbolLookup>>();
+    function resolveType(spelling: string, chunk: Chunk, position: number, depth: number): string | undefined {
+        const line = lineAt(chunk.unit.lines, position);
+        if (line?.active !== true || depth >= 16) return;
+        const scope = hlslNamespaceAt(chunk.scopes, position);
+        return canonicalHlslType(spelling, typeMacros, name => {
+            const separator = name.lastIndexOf('::');
+            if (separator < 0 && /\btypedef\b/.test(scope.segment.text)) {
+                let lookup = localTypes.get(scope.segment);
+                if (!lookup) {
+                    lookup = hlslVisibleSymbolLookup([scope.segment]);
+                    localTypes.set(scope.segment, lookup);
+                }
+                const local = lookup(name, position)?.typeDeclaration;
+                if (local?.local) {
+                    const declarationLine = lineAt(chunk.unit.lines, local.start);
+                    if (local.kind !== 'alias' || !local.target || local.end > position || declarationLine?.active !== true) return {};
+                    return {type: resolveType(local.target, chunk, local.start, depth + 1)};
+                }
+            }
+            const qualifier = separator < 0 ? undefined : separator === 0 ? '::' : name.slice(0, separator);
+            const leaf = separator < 0 ? name : name.slice(separator + 2);
+            for (const owner of hlslNamespacePaths(scope.path, qualifier)) {
+                const entries = types.get(qualifiedName(owner, leaf)) ?? [];
+                const available = entries.filter(binding => binding.line.order < line.order ||
+                    binding.line.order === line.order && binding.declaration.end <= position);
+                if (!available.length) continue;
+                const [binding] = available;
+                if (available.length !== 1 || binding.line.active !== true) return {};
+                if (binding.declaration.kind === 'struct') {
+                    const identity = hlslStructIdentity(binding.site.file, binding.path, binding.site.start);
+                    structures.set(identity, binding.site);
+                    return {type: identity};
+                }
+                const target = binding.declaration.target;
+                return {type: target && resolveType(target, binding.chunk, binding.declaration.start, depth + 1)};
+            }
+        });
+    }
+
+    function resolveTypeAt(file: string, offset: number, spelling: string): HlslResolvedType | undefined {
+        if (!analysis.complete || !analysis.sources.length) return;
+        const positions = positionsAt(file, offset);
+        if (positions.length !== 1) return;
+        const type = resolveType(spelling, positions[0].chunk, offset, 0);
+        if (!type) return;
+        const declaration = structures.get(type.replace(/(?:\[\d+\])+$/, ''));
+        return declaration ? {type, declaration} : {type};
+    }
+
     const possibleIncludes = new Set<string>();
     for (const {file, specifier} of pendingIncludes.values()) {
         if (cancelled()) break;
@@ -372,7 +452,7 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
     const unsupported = chunks.some(({scopes}) => /\b(?:namespace\s+\w+\s*=|enum\b|class\b|interface\b|using\b)/.test(cleanHlsl(scopes[0].segment.text)));
     return {root: path.normalize(pass.file), declarations, occurrences, sites, uncertain, dormant, blocked, names,
         macroNames: declaredMacros, possibleIncludes,
-        unresolved: analysis.complete && !uncertain.length && !unsupported ? unresolved : [], complete: analysis.complete, visibleAt};
+        unresolved: analysis.complete && !uncertain.length && !unsupported ? unresolved : [], complete: analysis.complete, visibleAt, resolveTypeAt};
 }
 
 export function hlslGraphOccurrence(graph: HlslSymbolGraph, file: string, offset: number) {

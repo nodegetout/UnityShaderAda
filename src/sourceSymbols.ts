@@ -9,7 +9,7 @@ export interface SourceSymbol {
         ambiguous: boolean; readOnly?: true; dimensions?: string};
 }
 
-interface HlslTypeDeclaration {
+export interface HlslTypeDeclaration {
     start: number;
     end: number;
     kind: 'alias' | 'struct';

@@ -1,5 +1,5 @@
 import {hlslCallArityMatches, scanHlslDirectives, scanHlslFunctionBindings, type HlslConstructorCall} from './hlslFunctionBindings';
-import {bindHlslMember, type HlslMemberSource} from './hlslMemberBindings';
+import {bindHlslMember, type HlslMemberSource, type HlslMemberTypeResolver} from './hlslMemberBindings';
 import {hlslMemberAccess, hlslMethodAt, hlslStructs, type HlslStructMethod} from './hlslMembers';
 import {hlslNumericLiteral, hlslNumericShape, hlslSwizzle, type HlslNumericShape} from './hlslNumericTypes';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
@@ -24,26 +24,25 @@ function typedValue(type: string, macros: ReadonlySet<string>, rank?: number): N
     if (hlslTokens(base).some(token => macros.has(token[0]))) return;
     const shape = hlslNumericShape(base);
     if (!shape) return;
-    if (rank === undefined) {
-        rank = 0;
-        let depth = 0;
-        if (firstBracket >= 0) for (const character of type.slice(firstBracket)) {
-            if (character === '[' && depth++ === 0) rank++;
-            else if (character === ']') depth--;
-        }
+    rank ??= 0;
+    let depth = 0;
+    if (firstBracket >= 0) for (const character of type.slice(firstBracket)) {
+        if (character === '[' && depth++ === 0) rank++;
+        else if (character === ']') depth--;
     }
     if (rank >= 0) return {shape, rank};
 }
 
 interface ComponentIssue extends Span {
-    code: 'hlsl-constructor-components' | 'hlsl-invalid-swizzle';
+    code: 'hlsl-constructor-components' | 'hlsl-invalid-swizzle' | 'hlsl-unknown-member';
     message: string;
 }
 
 type NumericIssue = ComponentIssue | ExpressionShapeIssue;
 
 export function hlslNumericIssues(program: readonly Segment[], active: HlslMemberSource,
-    sources: readonly HlslMemberSource[], inheritedMacros: ReadonlySet<string> = new Set()): NumericIssue[] {
+    sources: readonly HlslMemberSource[], inheritedMacros: ReadonlySet<string> = new Set(),
+    resolveType?: HlslMemberTypeResolver): NumericIssue[] {
     const scan = scanHlslFunctionBindings(active);
     if (!scan.balanced) return [];
     const clean = cleanHlsl(active.text, true);
@@ -78,11 +77,15 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
         return symbol?.value ? symbol : undefined;
     }
 
-    function declaredValue(symbol: SourceSymbol, uncertain: readonly Span[]) {
+    function resolvedValue(type: string, source: HlslMemberSource, position: number, rank?: number) {
+        return typedValue(resolveType?.(source, position, type)?.type ?? type, macros, rank);
+    }
+
+    function declaredValue(symbol: SourceSymbol, source: HlslMemberSource, uncertain: readonly Span[]) {
         const declaration = symbol.value;
         if (declaration && !declaration.ambiguous &&
             !overlaps(uncertain, declaration.declarationStart, declaration.declarationStart + symbol.name.length))
-            return typedValue(symbol.detail, macros, declaration.arrayRank);
+            return resolvedValue(symbol.detail, source, declaration.declarationStart, declaration.arrayRank);
     }
 
     function symbolAt(name: string, offset: number) {
@@ -94,13 +97,13 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
                 methodSymbols.set(method.method, lookup);
             }
             const local = lookup(name, offset);
-            if (local) return declaredValue(local, current!.uncertain);
+            if (local) return declaredValue(local, active, current!.uncertain);
             if (!method.method.static) {
                 const fields = method.owner.fields.filter(field => field.name === name);
                 if (fields.length) {
                     const [field] = fields;
                     if (fields.length === 1 && !overlaps(current!.uncertain, field.start, field.end))
-                        return typedValue(field.type, macros);
+                        return resolvedValue(field.type, active, field.start);
                     return;
                 }
             }
@@ -108,14 +111,14 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
         } else if (structs.some(struct => struct.start <= offset && offset < struct.end)) return;
         const local = visibleSymbol(name, offset);
         const matches = local ? groups.filter(({source}) => source.uri === active.uri && source.offset === local.value?.segmentOffset)
-            .map(({uncertain}) => ({symbol: local, uncertain})) : groups.filter(({source}) => source.uri !== active.uri && source.text.includes(name))
+            .map(({source, uncertain}) => ({symbol: local, source, uncertain})) : groups.filter(({source}) => source.uri !== active.uri && source.text.includes(name))
             .flatMap(({source, uncertain}) => {
                 const symbol = exportedSymbol(source, name);
-                return symbol ? [{symbol, uncertain}] : [];
+                return symbol ? [{symbol, source, uncertain}] : [];
             });
         if (matches.length !== 1) return;
-        const {symbol, uncertain} = matches[0];
-        return declaredValue(symbol, uncertain);
+        const {symbol, source, uncertain} = matches[0];
+        return declaredValue(symbol, source, uncertain);
     }
 
     function functionShape(start: number, end: number) {
@@ -125,13 +128,15 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
         if (method?.owner.unparsedMembers || method?.owner.methods?.some(candidate => candidate.name === call.name)) return;
         const named = groups.filter(({source}) => source.text.includes(call.name));
         if (named.some(({parsed}) => !parsed.balanced || parsed.uncertainNames.includes(call.name))) return;
-        const candidates = named.flatMap(({parsed, uncertain}) => parsed.declarations
+        const candidates = named.flatMap(({source, parsed, uncertain}) => parsed.declarations
             .filter(declaration => declaration.name === call.name && hlslCallArityMatches(declaration, call.arguments.length))
-            .map(declaration => ({declaration, uncertain})));
-        const type = candidates[0]?.declaration.returnType;
-        if (type && candidates.every(({declaration, uncertain}) => declaration.returnType === type &&
-            !declaration.qualified && !declaration.conditional && !overlaps(uncertain, declaration.start, declaration.end)))
-            return typedValue(type, macros);
+            .map(declaration => ({source, declaration, uncertain})));
+        const returned = candidates.map(({source, declaration, uncertain}) => declaration.returnType &&
+            !declaration.qualified && !declaration.conditional && !overlaps(uncertain, declaration.start, declaration.end) ?
+            resolvedValue(declaration.returnType, source, declaration.returnTypeRange?.start ?? declaration.start) : undefined);
+        const value = returned[0];
+        if (value && returned.every(type => type?.rank === value.rank && type.shape.kind === value.shape.kind &&
+            type.shape.rows === value.shape.rows && type.shape.columns === value.shape.columns)) return value;
     }
 
     function valueAt(from: number, to: number, depth: number): NumericValue | undefined {
@@ -161,8 +166,8 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
             });
             if (close === last) return valueAt(start + 1, end - 1, depth + 1);
             if (close) {
-                const cast = hlslNumericShape(text.slice(1, close.index).replace(/\s/g, ''));
-                if (cast && valueAt(start + close.index + 1, end, depth + 1)) return {shape: cast, rank: 0};
+                const cast = resolvedValue(text.slice(1, close.index).replace(/\s/g, ''), active, start);
+                if (cast && !cast.rank && valueAt(start + close.index + 1, end, depth + 1)) return cast;
             }
         }
         if (last[0] === ']') {
@@ -189,9 +194,11 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
             }
             const access = hlslMemberAccess(active, end);
             if (access?.receiverOffset !== start) return;
-            const binding = bindHlslMember(program, active.uri, sources, access, macros);
+            const binding = bindHlslMember(program, active.uri, sources, access, macros, false, resolveType);
             const field = binding?.fields.find(field => field.name === last[0]);
-            if (field) return typedValue(field.type, macros);
+            const owner = field && sources.find(source => source.uri === binding?.uri &&
+                source.offset <= field.start && field.start < source.offset + source.text.length);
+            if (owner && field) return resolvedValue(field.type, owner, field.start);
         }
         if (first[0] === '+' || first[0] === '-') return valueAt(start + 1, end, depth + 1);
     }
@@ -290,7 +297,16 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
             const base = receiverStart(index - 2);
             if (base === undefined || overlaps(current!.uncertain, base, end) || overlaps(macroArguments, base, end)) continue;
             const value = valueAt(base, active.offset + dot.index, 0);
-            if (!value || value.rank) continue;
+            if (!value) {
+                if (!resolveType) continue;
+                const access = hlslMemberAccess(active, end);
+                const binding = access?.receiverOffset === base ?
+                    bindHlslMember(program, active.uri, sources, access, macros, false, resolveType) : undefined;
+                if (binding?.complete && !binding.fields.some(field => field.name === selector[0]))
+                    issues.push({start, end, code: 'hlsl-unknown-member', message: `Type '${binding.type}' has no field '${selector[0]}'.`});
+                continue;
+            }
+            if (value.rank) continue;
             const lanes = hlslSwizzle(value.shape, selector[0]);
             const reason = typeof lanes === 'string' ? lanes : new Set(lanes).size < lanes.length && writtenThrough(index, base) ?
                 'A swizzle with repeated components cannot be used as a write target.' : undefined;

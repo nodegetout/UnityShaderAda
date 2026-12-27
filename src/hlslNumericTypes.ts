@@ -48,3 +48,14 @@ export function hlslSwizzle(shape: HlslNumericShape, member: string): number[] |
             `A component is outside this ${shape.columns}-component vector.`;
     return lanes;
 }
+
+export function hlslSwizzleCompletions(type: string, prefix: string) {
+    const shape = hlslNumericShape(type);
+    if (shape?.kind !== 'vector') return [];
+    return ['xyzw', 'rgba'].flatMap(components => {
+        const available = components.slice(0, shape.columns);
+        if ([...prefix].some(component => !available.includes(component))) return [];
+        const longer = prefix.length < 4 ? [...available].map(component => prefix + component) : [];
+        return prefix ? [prefix, ...longer] : longer;
+    });
+}
