@@ -69,7 +69,7 @@ test('keeps both branches for recursive, unsupported, and wrong-arity calls', as
         [['#define AGAIN(x) AGAIN(x)'], 'AGAIN(1)'],
         [['#define A(x) B(x)', '#define B(x) A(x)'], 'A(1)'],
         [['#define A B', '#define B A'], 'A'],
-        [['#define PASTE(a,b) a ## b'], 'PASTE(1, 2) == 12'],
+        [['#define PASTE(a,b) a ## b'], 'PASTE(+, *)'],
         [['#define STRINGIFY(a) #a'], 'STRINGIFY(a)'],
         [['#define FORWARD(...) __VA_ARGS__'], 'FORWARD(1)'],
         [['#define HEAD(x, ...) x'], 'HEAD(1, 0)'],
