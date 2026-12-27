@@ -52,3 +52,34 @@ test('does not assume the lexical type of a macro-controlled argument', () => {
     assert.equal(select(declarations, source), 1);
     assert.equal(select(declarations, source, 'Choose', new Set(['value'])), 0);
 });
+
+test('treats the legacy GLES2 uint alias as inactive only when the graphics API is known', async () => {
+    const path = require('node:path');
+    const {analyzeVariant} = require('../out/variantAnalysis');
+    const {unknownMacro} = require('../out/preprocessor');
+    const file = path.resolve('fixture', 'Legacy.cginc');
+    const text = [
+        '#ifdef SHADER_API_GLES',
+        '#define uint int',
+        'float legacy;',
+        '#else',
+        'float modern;',
+        '#endif',
+        'uint value;'
+    ].join('\r\n');
+    const pass = {file, segments: [{text, offset: 0}]};
+    const scan = environment => analyzeVariant(pass, file, text.indexOf('uint value'), new Map(),
+        async name => name === file ? text : undefined, async () => undefined, () => false, environment);
+    for (const graphicsApi of ['metal', 'gles3', 'd3d11']) {
+        const result = await scan({graphicsApi});
+        assert.equal(result.complete, true);
+        assert.match(result.active.segments[0].text, /float modern;/);
+        assert.doesNotMatch(result.active.segments[0].text, /float legacy;|#define uint int/);
+        assert.equal(result.active.cursorMacros.has('uint'), false);
+    }
+    const automatic = await scan({});
+    assert.match(automatic.active.segments[0].text, /float legacy;/);
+    assert.match(automatic.active.segments[0].text, /float modern;/);
+    assert.equal(automatic.active.cursorMacros.get('SHADER_API_GLES'), unknownMacro);
+    assert.equal(automatic.active.cursorMacros.get('uint'), unknownMacro);
+});
