@@ -26,7 +26,7 @@ export function setupHlslArgumentEditor(context: vscode.ExtensionContext, client
                 }
                 const {fingerprint} = choices;
                 const values = choices.sites.map(site => site.suggested);
-                async function apply() {
+                async function apply(): Promise<true | Exclude<HlslArgumentResult, {edit: unknown}>> {
                     const request: HlslArgumentRequest = {origin, fingerprint, values};
                     const result = await client.sendRequest<HlslArgumentResult>(hlslArgumentRequests.configure, request);
                     if (!('edit' in result)) return result;

@@ -153,13 +153,13 @@ export async function hlslAddParameter(sel: HlslFunctionSelection, index: number
     const priorDefaults = declarations.filter(item => item.token.parameters.slice(0, index).some(param => param.hasDefault));
     const plans: HlslSignaturePlan[] = [];
     function makeConfiguration() {
-        const callers = baseline.occurrences.filter(occurrence =>
+        const callers = baseline.occurrences.filter((occurrence): occurrence is Extract<FunctionOccurrence, {kind: 'call'}> =>
             occurrence.kind === 'call' && !sameSite(occurrence, file, sel.offset))
             .sort((left, right) => left.source.file.localeCompare(right.source.file) || left.token.start - right.token.start);
         if (!callers.length) return;
         const sites: HlslArgumentConfiguration['sites'] = [];
         for (const caller of callers) {
-            if (caller.kind !== 'call' || !hasEditableSignature(caller) || caller.token.arguments.length < index) return;
+            if (!hasEditableSignature(caller) || caller.token.arguments.length < index) return;
             const reader = hlslSignatureArguments(caller.segment, caller.macros);
             const desired = reader.configuredValue(otherValue, caller.token.start, type) ??
                 reader.configuredValue(`(${type})0`, caller.token.start, type);
@@ -182,8 +182,12 @@ export async function hlslAddParameter(sel: HlslFunctionSelection, index: number
                 const checked = new Map<FunctionOccurrence, string>();
                 for (const [site, caller] of callers.entries()) {
                     if (!hasEditableSignature(caller)) return {message: 'The call cannot be edited.', site};
-                    const value = hlslSignatureArguments(caller.segment, caller.macros)
-                        .configuredValue(values[site], caller.token.start, type);
+                    const reader = hlslSignatureArguments(caller.segment, caller.macros);
+                    // An existing argument may write a variable read by the new argument.
+                    const independent = caller.token.arguments.every(reader.pure);
+                    const value = reader.configuredValue(values[site], caller.token.start, type, independent);
+                    if (!value && !independent && reader.configuredValue(values[site], caller.token.start, type))
+                        return {message: 'Enter a constant here. An existing argument may modify local values.', site};
                     if (!value) return {message: `Enter a side-effect-free ${type} expression in scope at this call.`, site};
                     checked.set(caller, value);
                 }

@@ -107,7 +107,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
             if (!node || !type || !hlslStableSignatureType(type, macros)) return;
             return {type, name: node.kind === 'name' ? node.text : undefined, constant: pure(node, false)};
         },
-        configuredValue(raw: string, position: number, type: string) {
+        configuredValue(raw: string, position: number, type: string, allowLocalReads = true) {
             const value = raw.trim();
             const destination = hlslNumericShape(type);
             if (!destination || macros.has(type) || !value || value.length > 2048 ||
@@ -117,6 +117,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
             const node = parseHlslExpression(tokens, 0, tokens.length);
             if (!node) return;
             const evaluate = hlslNumericExpressionEvaluator(reference => {
+                if (!allowLocalReads) return;
                 const symbol = numericLocal(reference, position);
                 return symbol?.value && {type: symbol.detail, rank: symbol.value.arrayRank};
             }, new Set(), canCast);
