@@ -1,7 +1,7 @@
 import {hlslCallArityMatches, hlslExactCallTypes, scanHlslFunctionBindings} from './hlslFunctionBindings';
 import {hlslMethodAt, hlslStructs, HlslMemberAccess, HlslStruct} from './hlslMembers';
 import {Segment} from './shader';
-import {SourceSymbol, visibleSourceSymbols} from './sourceSymbols';
+import {hlslVisibleSymbolLookup, type SourceSymbol} from './sourceSymbols';
 import {hlslNamespaceAt, hlslNamespaceScopes} from './hlslNamespaces';
 
 interface Span { start: number; end: number }
@@ -134,13 +134,22 @@ export function hlslMemberLookup(program: readonly Segment[], uri: string, sourc
     };
     const isUncertain = (source: HlslMemberSource, position: number) =>
         conditionalRanges(source).some(range => range.start <= position && position < range.end);
-    const visible = (scope: readonly Segment[], name: string, offset: number) =>
-        visibleSourceSymbols(scope, offset).find(symbol => symbol.name === name);
+    const visible = hlslVisibleSymbolLookup(program);
     const active = sources.find(source => source.uri === uri && source.offset === program[0]?.offset);
-    const methodAt = (offset: number) => active && hlslMethodAt(active, offset, active.structs);
+    const structs = active && (active.structs ?? hlslStructs(active));
+    const methodAt = (offset: number) => active && hlslMethodAt(active, offset, structs);
+    const symbols = new Map<Segment | number, ReturnType<typeof hlslVisibleSymbolLookup>>();
+    const visibleIn = (key: Segment | number, segment: Segment, name: string, offset: number) => {
+        let lookup = symbols.get(key);
+        if (!lookup) {
+            lookup = hlslVisibleSymbolLookup([segment]);
+            symbols.set(key, lookup);
+        }
+        return lookup(name, offset);
+    };
     const methodLocal = (name: string, offset: number) => {
         const method = methodAt(offset);
-        return method && visible([method.segment], name, offset);
+        return method && visibleIn(method.method.start, method.segment, name, offset);
     };
     const readType = (source: HlslMemberSource, offset: number, type: string) => resolveType?.(source, offset, type) ?? {type};
     function declaredValue(symbol: SourceSymbol | undefined, source: HlslMemberSource | undefined) {
@@ -149,12 +158,12 @@ export function hlslMemberLookup(program: readonly Segment[], uri: string, sourc
     }
 
     const includedValues = (name: string) => sources.filter(source => source.uri !== uri && source.text.includes(name))
-        .map(source => ({source, symbol: visible([source], name, source.offset + source.text.length + 1)}))
+        .map(source => ({source, symbol: visibleIn(source, source, name, source.offset + source.text.length + 1)}))
         .filter(({symbol}) => symbol?.value);
     function valueAt(name: string, offset: number) {
         const scoped = methodLocal(name, offset);
         if (scoped?.value) return declaredValue(scoped, active);
-        const local = visible(program, name, offset);
+        const local = visible(name, offset);
         if (local) return declaredValue(local,
             sources.find(source => source.uri === uri && source.offset === local.value?.segmentOffset));
         const matches = includedValues(name);
@@ -186,7 +195,7 @@ export function hlslMemberLookup(program: readonly Segment[], uri: string, sourc
 
     function call(name: string, offset: number, useExactArguments = true) {
         if (macros.has(name)) return;
-        if (methodLocal(name, offset)?.value || visible(program, name, offset)?.value || includedValues(name).length) return;
+        if (methodLocal(name, offset)?.value || visible(name, offset)?.value || includedValues(name).length) return;
         const returned = resolveCall?.(offset);
         if (returned !== undefined) return returned;
         if (active) return callReceiverType(active, sources, {receiver: name, receiverOffset: offset, start: offset,
