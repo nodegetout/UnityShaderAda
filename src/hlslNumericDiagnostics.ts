@@ -5,6 +5,7 @@ import {hlslNumericLiteral, hlslNumericShape, hlslSwizzle, type HlslNumericShape
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
 import type {Segment} from './shader';
 import {hlslVisibleSymbolLookup, visibleSourceSymbols, type SourceSymbol} from './sourceSymbols';
+import {hlslExpressionShapeIssues, type ExpressionShapeIssue} from './hlslExpressionShapeDiagnostics';
 
 interface Span { start: number; end: number }
 interface NumericValue { shape: HlslNumericShape; rank: number }
@@ -34,17 +35,21 @@ function typedValue(type: string, macros: ReadonlySet<string>, rank?: number): N
     if (rank >= 0) return {shape, rank};
 }
 
-interface NumericIssue extends Span {
+interface ComponentIssue extends Span {
     code: 'hlsl-constructor-components' | 'hlsl-invalid-swizzle';
     message: string;
 }
+
+type NumericIssue = ComponentIssue | ExpressionShapeIssue;
 
 export function hlslNumericIssues(program: readonly Segment[], active: HlslMemberSource,
     sources: readonly HlslMemberSource[], inheritedMacros: ReadonlySet<string> = new Set()): NumericIssue[] {
     const scan = scanHlslFunctionBindings(active);
     if (!scan.balanced) return [];
     const clean = cleanHlsl(active.text, true);
-    if (!scan.constructors.length && !/\.\s*[A-Za-z_]/.test(clean)) return [];
+    const hasSwizzles = /\.\s*[A-Za-z_]/.test(clean);
+    const functionBodies = scan.declarations.flatMap(item => item.definition ? [item.definition.body] : []);
+    if (!scan.constructors.length && !hasSwizzles && !functionBodies.length) return [];
     const groups = sources.map(source => ({source, parsed: source === active ? scan : scanHlslFunctionBindings(source),
         uncertain: source.uncertain ?? scanHlslDirectives(source).ranges}));
     if (groups.some(({source, parsed}) => parsed.includes.some(include => !include.specifier || include.conditional) ||
@@ -294,6 +299,11 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
     }
 
     for (const constructor of scan.constructors) check(constructor, 0);
-    if (/\.\s*[A-Za-z_]/.test(clean)) checkSwizzles();
+    if (hasSwizzles) checkSwizzles();
+    if (functionBodies.length) issues.push(...hlslExpressionShapeIssues(clean, active.offset, functionBodies, (start, end) => {
+        const value = valueAt(start, end, 0);
+        return value && !value.rank ? value.shape : undefined;
+    }, ({start, end}) => overlaps(current.uncertain, start, end) || overlaps(macroArguments, start, end) ||
+        macros.size > 0 && hlslTokens(clean.slice(start - active.offset, end - active.offset)).some(token => macros.has(token[0]))));
     return issues.sort((left, right) => left.start - right.start);
 }
