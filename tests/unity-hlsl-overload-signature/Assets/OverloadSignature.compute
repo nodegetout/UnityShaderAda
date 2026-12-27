@@ -1,0 +1,15 @@
+#pragma kernel ObserveOverload
+#include "OverloadSignatures.hlsl"
+
+RWStructuredBuffer<uint> Output;
+
+[numthreads(1, 1, 1)]
+void ObserveOverload(uint3 id : SV_DispatchThreadID) {
+    Output[0] = (uint)SelectTone(float2(1, 2));
+    Output[1] = (uint)SelectTone(1.0f);
+    Output[2] = (uint)SelectTone(1u);
+    Output[3] = (uint)SelectPartial(float2(1, 2), 0.5f);
+    Output[4] = (uint)(SelectWithDefault(1.0f) * 100);
+    Output[5] = (uint)(SelectWithDefault(float2(1, 2)) * 100);
+    Output[6] = (uint)(SelectWithDefault(1.0f, 0.5f) * 100);
+}
