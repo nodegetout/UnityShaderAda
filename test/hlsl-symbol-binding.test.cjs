@@ -313,3 +313,29 @@ test('inherits the namespace at a header include site without leaking declaratio
         assert.ok(proven.has(at(repeated.source, 'ScopeB::Tone', 'Tone')));
     }
 });
+
+test('reports the exact unresolved operand in a namespace without losing its bound sibling', async () => {
+    const workspace = fixture(['namespace ScopeA { float Tone; float Read() { return Tone + MissingValue; } }']);
+    const {source} = workspace;
+    const graph = await build(workspace);
+    const missing = at(source, 'Tone + MissingValue', 'MissingValue');
+    assert.deepEqual(graph.unresolved.map(({file, name, start, end}) => ({file, name, start, end})), [
+        {file: program, name: 'MissingValue', start: missing, end: missing + 'MissingValue'.length}
+    ]);
+    assert.deepEqual(binding(graph, source, 'return Tone + MissingValue', 'Tone'),
+        ['variable', program, at(source, 'float Tone;', 'Tone')]);
+});
+
+test('guards qualified references when their namespace token is replaced by a macro', async () => {
+    const workspace = fixture([
+        'namespace ScopeA { float Tone; }',
+        'namespace ScopeB { float Tone; }',
+        '#define ScopeA ScopeB',
+        'float Read() { return ScopeA::Tone; }'
+    ]);
+    const graph = await build(workspace);
+    const {source} = workspace;
+    assert.equal(binding(graph, source, 'ScopeA::Tone', 'Tone'), undefined);
+    const definition = at(source, 'namespace ScopeA { float Tone; }', 'Tone');
+    assert.equal(indexHlslSymbol([graph], program, definition, 'ToneRenamed').safe, false);
+});
