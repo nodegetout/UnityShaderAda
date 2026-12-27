@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.81.0 HLSL 命名空间中的全局变量和类型
+
+HLSL 支持按命名空间补全、跳转、查找引用和重命名全局变量、结构体及 `typedef`。绑定覆盖嵌套及重开的命名空间和跨 include 引用，并区分同名的其他命名空间与局部变量。当前作用域的未解析操作数继续使用同一符号图诊断。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-namespace-binding/README.md)
+
 ### 0.80.0 Shader 源码文档注释
 
 在受支持的声明上方键入 `///` 或 `//*`，VS Code 会生成 XML 或 Doxygen 文档注释，并把光标放在说明行。函数模板包含参数和非 `void` 返回值。悬停和签名帮助可读取已有注释中的说明、参数及返回值，ShaderLab 属性和普通宏也可显示源码文档。
