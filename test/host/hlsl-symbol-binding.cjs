@@ -166,5 +166,17 @@ exports.run = async () => {
         assert.equal(await doc.save(), true);
         assert.equal(readFileSync(doc.uri.fsPath, 'utf8'), doc.getText());
     }
+    const unresolved = await open('UnresolvedBinding.compute');
+    await vscode.window.showTextDocument(unresolved);
+    const unknownRange = tokenRange(unresolved, 'KnownBinding + MissingBinding', 'MissingBinding');
+    const diagnostics = () => vscode.languages.getDiagnostics(unresolved.uri)
+        .filter(diagnostic => diagnostic.code === 'hlsl-unresolved-symbol');
+    const deadline = Date.now() + 8000;
+    while (!diagnostics().length && Date.now() < deadline) await delay(100);
+    const issues = diagnostics();
+    assert.deepEqual(issues.map(issue => locationKey(unresolved.uri, issue.range)),
+        [locationKey(unresolved.uri, unknownRange)], 'Only the unknown operand should be marked');
+    assert.equal(issues[0].severity, vscode.DiagnosticSeverity.Warning);
+    assert.equal(unresolved.isDirty, false);
     console.log('ADA_CHECK HLSL global/type/macro definitions and references, exact cross-file rename, and scoped shadows');
 };

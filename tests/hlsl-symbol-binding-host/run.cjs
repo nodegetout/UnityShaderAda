@@ -12,6 +12,8 @@ async function main() {
     const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'ada-hlsl-symbol-binding-')));
     try {
         cpSync(join(__dirname, '../unity-hlsl-symbol-binding/Assets'), join(workspace, 'Assets'), {recursive: true});
+        copyFileSync(join(__dirname, 'Assets', 'UnresolvedBinding.compute'),
+            join(workspace, 'Assets', 'UnresolvedBinding.compute'));
         mkdirSync(join(workspace, 'ProjectSettings'));
         mkdirSync(join(workspace, 'Packages'));
         writeFileSync(join(workspace, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
