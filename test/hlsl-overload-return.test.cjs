@@ -1,0 +1,114 @@
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {test} = require('node:test');
+const {hlslProgramCalls, hlslPrograms} = require('../out/hlslFunctionIndex');
+
+async function analyze(declarations, body) {
+    const root = path.resolve('fixture', 'overload-return');
+    const file = path.join(root, 'Probe.compute');
+    const header = path.join(root, 'Calls.hlsl');
+    const text = ['// 🎨 UTF-16 offsets', '#include "Calls.hlsl"', ...body].join('\r\n');
+    const sources = new Map([[file, text], [header, declarations.join('\r\n')]]);
+    const segment = {offset: 0, text};
+    const result = await hlslProgramCalls(file, segment, {
+        programs: hlslPrograms(file, text),
+        async read(name) {
+            const source = sources.get(name);
+            return source === undefined ? undefined : {file: name, text: source, version: null};
+        },
+        async resolve(from, specifier) {
+            const name = path.resolve(path.dirname(from), specifier);
+            return sources.has(name) ? name : undefined;
+        },
+        cancelled: () => false,
+        editorIncludes: false,
+    });
+    assert.ok(result);
+    function offset(call) {
+        const start = text.indexOf(call);
+        assert.notEqual(start, -1, call);
+        const name = /[A-Za-z_]\w*$/.exec(call.slice(0, call.indexOf('(')))?.[0];
+        assert.ok(name, call);
+        return start + call.lastIndexOf(name, call.indexOf('('));
+    }
+    return {...result, header, text, offset};
+}
+
+test('resolves qualified exact, uniquely converted, and writable output calls to their declarations', async () => {
+    const result = await analyze([
+        'struct ScalarPayload { float tone; };',
+        'struct VectorPayload { float2 tint; };',
+        'struct OutputPayload { float outputTone; };',
+        'namespace Scope {',
+        'ScalarPayload Build(float value) { ScalarPayload p; p.tone = value; return p; }',
+        'VectorPayload Build(float2 value) { VectorPayload p; p.tint = value; return p; }',
+        'VectorPayload Convert(float2 value) { return Build(value); }',
+        'ScalarPayload Convert(float4 value) { return Build(value.x); }',
+        'ScalarPayload Observe(in float value) { return Build(value); }',
+        'OutputPayload Observe(out float2 value) { OutputPayload p; value = 0; p.outputTone = 1; return p; }',
+        '}',
+    ], [
+        'float Read() {',
+        '    float2 writable = float2(0, 0);',
+        '    return Scope::Build(1.0f).tone + Scope::Build(float2(1, 2)).tint.y',
+        '        + Scope::Convert(int2(1, 2)).tint.y + Scope::Observe(writable).outputTone;',
+        '}',
+    ]);
+    for (const [call, returnType, parameter, qualifier] of [
+        ['Scope::Build(1.0f)', 'ScalarPayload', 'float', undefined],
+        ['Scope::Build(float2(1, 2))', 'VectorPayload', 'float2', undefined],
+        ['Scope::Convert(int2(1, 2))', 'VectorPayload', 'float2', undefined],
+        ['Scope::Observe(writable)', 'OutputPayload', 'float2', 'out'],
+    ]) {
+        const selected = result.returns.get(result.offset(call));
+        assert.equal(selected?.source.file, result.header, call);
+        assert.equal(selected.token.returnType, returnType, call);
+        assert.equal(selected.token.parameters[0].type, parameter, call);
+        if (qualifier) assert.equal(selected.token.parameters[0].qualifier, qualifier, call);
+    }
+    assert.deepEqual(result.issues, []);
+    assert.equal(result.invalid.size, 0);
+});
+
+test('highlights the whole qualified call for wrong arity and the unique bad argument for a type mismatch', async () => {
+    const result = await analyze([
+        'namespace Scope { namespace Inner {',
+        'float Build(float value, float4 shape) { return value + shape.x; }',
+        '} }',
+    ], [
+        'float Read() {',
+        '    float wrongArity = ::Scope::Inner::Build(1.0f);',
+        '    return Scope::Inner::Build(1.0f, float2(1, 2));',
+        '}',
+    ]);
+    const cases = [
+        ['::Scope::Inner::Build(1.0f)', '::Scope::Inner::Build(1.0f)'],
+        ['Scope::Inner::Build(1.0f, float2(1, 2))', 'float2(1, 2)'],
+    ];
+    assert.deepEqual(result.issues.map(({code, start, end}) => [code, result.text.slice(start, end)]),
+        cases.map(([, span]) => ['hlsl-no-matching-overload', span]));
+    assert.deepEqual([...result.invalid], cases.map(([call]) => result.offset(call)));
+    assert.equal(result.returns.size, 0);
+});
+
+test('marks crossed rankings ambiguous and leaves macro arguments unresolved without diagnostics', async () => {
+    const result = await analyze([
+        'namespace Scope {',
+        'float Pair(float left, uint right) { return left + right; }',
+        'float2 Pair(uint left, float right) { return float2(left, right); }',
+        '}',
+    ], [
+        '#define INPUT 1.0f',
+        'float Read() {',
+        '    float ambiguous = Scope::Pair(1.0f, 2.0f);',
+        '    return Scope::Pair(INPUT, 2.0f);',
+        '}',
+    ]);
+    const ambiguous = result.offset('Scope::Pair(1.0f, 2.0f)');
+    const macro = result.offset('Scope::Pair(INPUT, 2.0f)');
+    assert.deepEqual(result.issues.map(({code, start, end}) => [code, start, end]),
+        [['hlsl-ambiguous-overload', ambiguous, ambiguous + 'Pair'.length]]);
+    assert.deepEqual([...result.invalid], [ambiguous]);
+    assert.equal(result.returns.has(ambiguous), false);
+    assert.equal(result.returns.has(macro), false);
+});

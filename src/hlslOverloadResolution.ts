@@ -49,16 +49,18 @@ function conversion(type: string | undefined, target: Parameter, storage?: strin
 }
 
 /** Preserve incomparable overloads. A better conversion on one argument cannot outweigh a worse one on another. */
-export function bestHlslOverloads<T extends Overload>(candidates: readonly T[], types: readonly (string | undefined)[],
-    partial = false, writable?: readonly (string | undefined)[]): T[] {
-    const viable = candidates.flatMap(candidate => {
+export function rankHlslOverloads<T extends Overload>(candidates: readonly T[], types: readonly (string | undefined)[],
+    partial = false, writable?: readonly (string | undefined)[], vectorTemporaries?: readonly boolean[]) {
+    const matchingArity = candidates.flatMap(candidate => {
         if (candidate.parameters.length < types.length || !partial &&
             candidate.parameters.slice(types.length).some(parameter => !parameter.hasDefault)) return [];
-        const ranks = types.map((type, index) => conversion(type, candidate.parameters[index], writable?.[index]));
-        if (ranks.includes('incompatible')) return [];
+        // Unity prunes an out candidate for a vector constructor temporary.
+        const ranks = types.map((type, index) => vectorTemporaries?.[index] && candidate.parameters[index].qualifier === 'out'
+            ? 'incompatible' as const : conversion(type, candidate.parameters[index], writable?.[index]));
         return [{candidate, ranks}];
     });
-    return viable.filter(({candidate, ranks}) => !viable.some(other => {
+    const viable = matchingArity.filter(({ranks}) => !ranks.includes('incompatible'));
+    const best = viable.filter(({candidate, ranks}) => !viable.some(other => {
         let better = false;
         for (const [index, rank] of ranks.entries()) {
             const alternative = other.ranks[index];
@@ -73,5 +75,16 @@ export function bestHlslOverloads<T extends Overload>(candidates: readonly T[], 
             better ||= alternative < rank;
         }
         return better;
-    })).map(({candidate}) => candidate);
+    }));
+    const failures = !best.length && matchingArity.length ? types.flatMap((_, index) =>
+        matchingArity.every(({ranks}) => ranks[index] === 'incompatible') ? [index] : []) : [];
+    return {matches: best.map(({candidate}) => candidate),
+        ambiguous: best.length > 1 && best.every(({ranks}) => ranks.every(rank => typeof rank === 'number')),
+        badArgument: failures.length === 1 ? failures[0] : undefined,
+        reason: best.length ? undefined : matchingArity.length ? 'conversion' as const : 'arity' as const};
+}
+
+export function bestHlslOverloads<T extends Overload>(candidates: readonly T[], types: readonly (string | undefined)[],
+    partial = false, writable?: readonly (string | undefined)[]): T[] {
+    return rankHlslOverloads(candidates, types, partial, writable).matches;
 }

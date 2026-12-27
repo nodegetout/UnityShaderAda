@@ -36,6 +36,7 @@ export interface HlslFunctionCall extends Occurrence {
     qualified: boolean;
     namespace?: string;
     namespaceQualifier?: string;
+    calleeStart?: number;
     close: number;
 }
 
@@ -268,7 +269,7 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
 
         const prefix = source.slice(tokens[statement]?.index, tokens[i].index);
         const namePrefix = prefix.replace(/\[[^\]]*\]/g, '').trim();
-        const returnType = /^(?:[A-Za-z_]\w*\s+)*[A-Za-z_]\w*(?:\s*::\s*\w+)*(?:\s*<[^;{}()]+>)?(?:\s+[A-Za-z_]\w*\s*::)?$/;
+        const returnType = /^(?:[A-Za-z_]\w*\s+)*(?:::\s*)?[A-Za-z_]\w*(?:\s*::\s*\w+)*(?:\s*<[^;{}()]+>)?(?:\s+[A-Za-z_]\w*\s*::)?$/;
         const functionLike = i > statement && returnType.test(namePrefix) && !controls.test(namePrefix);
         if (functionLike && ['{', ';'].includes(word(after))) {
             const parameters = arguments_.map(([first, last]) =>
@@ -286,7 +287,8 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
                     ...(namespace && qualifier === undefined && !scopes.includes('body') ? {namespace} : {}),
                     ...(semantic ? {semantic: true} : {}), ...(prefix.includes('[') ? {attributed: true} : {}),
                     ...(/\b(?:extern|export)\b/.test(namePrefix) ? {external: true} : {}),
-                    ...(identifier.test(type) ? {returnType: type} : {}),
+                    ...(/^(?:::)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*(?:<[^;{}()]+>)?$/.test(type.replace(/\s+/g, '')) ?
+                        {returnType: type.replace(/\s+/g, '')} : {}),
                     ...(typeStart === undefined ? {} : {returnTypeRange: {start: typeStart, end: typeStart + type.length}}),
                     ...(definition ? {definition} : {}), prototype: word(after) === ';'});
                 continue;
@@ -295,8 +297,11 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
             continue;
         }
 
+        const qualifierTokens = qualifier === undefined ? 0 : qualifier.split('::').filter(Boolean).length * 2 +
+            Number(qualifier.startsWith('::'));
         calls.push({...occurrence, close: closingOffset, arguments: argumentRanges(), list: list(),
-            ...(namespace ? {namespace} : {}), ...(qualifier !== undefined ? {namespaceQualifier: qualifier} : {})});
+            ...(namespace ? {namespace} : {}), ...(qualifier !== undefined ?
+                {namespaceQualifier: qualifier, calleeStart: segment.offset + tokens[i - qualifierTokens].index} : {})});
     }
     return {declarations, calls, constructors, entries: parsed.entries, includes: parsed.includes, macroNames: [...parsed.macroNames],
         uncertainNames: [...parsed.uncertainNames], balanced};

@@ -18,7 +18,7 @@ import { activeHlslCallSite, cleanHlsl, hlslSignatures, hlslTokens, HlslSignatur
 import { hlslActiveSignature } from './hlslSignatureSelection';
 import { hlslMemberAccess, hlslMethodAt, HlslMemberAccess } from './hlslMembers';
 import { hlslImplicitAccess } from './hlslMethodFields';
-import { bindHlslMember, HlslMemberSource, type HlslMemberTypeResolver } from './hlslMemberBindings';
+import { bindHlslMember, HlslMemberSource, type HlslCallTypeResolver, type HlslMemberTypeResolver } from './hlslMemberBindings';
 import { hlslSwizzleCompletions } from './hlslNumericTypes';
 import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
@@ -38,7 +38,8 @@ import { shaderReferences, shaderReferenceCompletion } from './shaderReferences'
 import { computeKernelContexts, computeKernels, isKernelCompletion } from './computeKernels';
 import { findLocalBinding, isHlslIdentifierForRename, renameLocalBinding, visibleSourceSymbols } from './sourceSymbols';
 import { hlslRefactorContext, HlslSource } from './hlslRefactorMacros';
-import { hlslFunctionSelection, hlslPrograms, hlslReturnTypeSelection, hlslSignatureSelection, indexHlslFunction, partialHlslFunctionSelection } from './hlslFunctionIndex';
+import { hlslFunctionSelection, hlslProgramCalls, hlslPrograms, hlslReturnTypeSelection, hlslSignatureSelection, indexHlslFunction,
+    partialHlslFunctionSelection, type FunctionOccurrence } from './hlslFunctionIndex';
 import { hlslChangeSignature } from './hlslChangeSignature';
 import type { HlslArgumentConfiguration } from './hlslAddParameter';
 import type { HlslSignaturePlan } from './hlslSignaturePlan';
@@ -1050,7 +1051,7 @@ async function shaderReferenceMatches(request: ShaderRefactorRequest, token: Can
 }
 
 async function hlslRefactorWorkspace(doc: TextDocument, segment: Segment, offset: number,
-    token: CancellationToken, wholeProject: boolean) {
+    token: CancellationToken, wholeProject: boolean, localOnly = false) {
     const source = doc.getText();
     const version = doc.version;
     const env = await environment(doc);
@@ -1098,7 +1099,7 @@ async function hlslRefactorWorkspace(doc: TextDocument, segment: Segment, offset
     } else if (!wholeProject && !computeOrRay && selectedPasses.has(doc.uri)) {
         const pass = await currentPass(doc, offset);
         if (pass) programs = [pass];
-    } else if (env.version && (wholeProject || !computeOrRay)) {
+    } else if (!localOnly && env.version && (wholeProject || !computeOrRay)) {
         const suffix = /\.(?:shader|compute|raytrace)$/i;
         const files = new Set(await Promise.all((await unityProjectFiles(root, env.editorIncludes, suffix)).map(canonical)));
         for (const name of open.keys()) if (isUnityProjectSource(root, name) && suffix.test(name)) files.add(name);
@@ -2136,8 +2137,8 @@ async function hlslCandidates(doc: TextDocument, segments: Segment[],
 }
 
 async function hlslMemberTypeResolver(doc: TextDocument, offset: number, sources: HlslMemberSource[],
-    token: CancellationToken): Promise<HlslMemberTypeResolver | undefined> {
-    if (!sources.some(source => /\btypedef\b/.test(source.text))) return;
+    token: CancellationToken, includeDeclaredTypes = false): Promise<HlslMemberTypeResolver | undefined> {
+    if (!includeDeclaredTypes && !sources.some(source => /\btypedef\b/.test(source.text))) return;
     const graphs = await currentHlslSymbolGraphs(doc, offset, token);
     if (!graphs.length || token.isCancellationRequested) return;
     return (source, position, spelling) => {
@@ -2151,18 +2152,36 @@ async function hlslMemberTypeResolver(doc: TextDocument, offset: number, sources
     };
 }
 
+function hlslCallReturn(winner: FunctionOccurrence | undefined, sources: readonly HlslMemberSource[],
+    resolveType?: HlslMemberTypeResolver) {
+    if (winner?.kind !== 'declaration' || !winner.token.returnType) return;
+    const type = winner.token.returnType;
+    const position = winner.token.returnTypeRange?.start ?? winner.token.start;
+    const uri = pathToFileURL(winner.source.file).href;
+    const source = sources.find(segment => segment.uri === uri &&
+        segment.offset <= position && position < segment.offset + segment.text.length);
+    return source && resolveType?.(source, position, type) || {type};
+}
+
 async function hlslMemberBinding(doc: TextDocument, program: Segment[], evaluated: Awaited<ReturnType<typeof preview>>,
     access: HlslMemberAccess, token: CancellationToken, includeNumericReceiver = false) {
     if (!doc.uri.startsWith('file:')) return;
     const version = doc.version;
-    const candidates = await hlslCandidates(doc, program, evaluated, token, {requireComplete: true});
+    const [candidates, callable] = await Promise.all([
+        hlslCandidates(doc, program, evaluated, token, {requireComplete: true}),
+        access.receiverCall ? functionShaderBinding(doc, access.receiverOffset, token, false, undefined, undefined, evaluated?.analysis) : undefined
+    ]);
     if (token.isCancellationRequested || doc.version !== version || !candidates.length) return;
     const view = evaluated?.analysis.active;
     const macros = macroDeclarations(candidates);
     for (const name of view?.cursorMacros?.keys() ?? []) macros.add(name);
-    const resolveType = await hlslMemberTypeResolver(doc, access.receiverOffset, candidates, token);
+    if (callable?.index.issue) return;
+    const winner = callable && !callable.index.ambiguous && callable.index.occurrences.some(item =>
+        item.source.file === callable.file && item.token.start === access.receiverOffset) ? callable.index.definition : undefined;
+    const resolveType = await hlslMemberTypeResolver(doc, access.receiverOffset, candidates, token, Boolean(winner));
     if (token.isCancellationRequested || doc.version !== version) return;
-    return bindHlslMember(program, doc.uri, candidates, access, macros, includeNumericReceiver, resolveType);
+    const returned = hlslCallReturn(winner, candidates, resolveType);
+    return bindHlslMember(program, doc.uri, candidates, access, macros, includeNumericReceiver, resolveType, () => returned);
 }
 
 connection.onSignatureHelp(async (request, token) => {
@@ -2287,11 +2306,21 @@ async function unusedLocalsInScope(doc: TextDocument, scopes: Segment[], token: 
 }
 
 function hlslExpressionDiagnostics(program: Segment[], active: HlslMemberSource, sources: HlslMemberSource[],
-    macros?: ReadonlySet<string>, resolveType?: HlslMemberTypeResolver) {
+    macros?: ReadonlySet<string>, resolveType?: HlslMemberTypeResolver, resolveCall?: HlslCallTypeResolver) {
     return [
         ...hlslOutputArgumentIssues(program, active, sources, macros).map(issue => ({...issue, code: 'hlsl-output-argument'})),
-        ...hlslNumericIssues(program, active, sources, macros, resolveType),
+        ...hlslNumericIssues(program, active, sources, macros, resolveType, resolveCall),
     ];
+}
+
+async function hlslCallsInScope(doc: TextDocument, active: Segment, token: CancellationToken, projection?: VariantAnalysis) {
+    const workspace = await hlslRefactorWorkspace(doc, active, active.offset, token, false, true);
+    return workspace && hlslProgramCalls(workspace.file, active, {...workspace.inputs, projection});
+}
+
+function hlslCallTypes(calls: Awaited<ReturnType<typeof hlslCallsInScope>>, sources: HlslMemberSource[],
+    resolveType?: HlslMemberTypeResolver): HlslCallTypeResolver | undefined {
+    if (calls) return offset => calls.invalid.has(offset) ? null : hlslCallReturn(calls.returns.get(offset), sources, resolveType);
 }
 
 async function expressionDiagnosticsInScope(doc: TextDocument, scopes: Segment[], token: CancellationToken,
@@ -2302,17 +2331,19 @@ async function expressionDiagnosticsInScope(doc: TextDocument, scopes: Segment[]
         const file = path.normalize(fileURLToPath(doc.uri));
         const views = selected.analysis.sources.filter(source => source.file === file);
         if (views.some(view => view.originalText !== doc.getText())) return [];
-        const sources = await hlslCandidates(doc, scopes, selected, token, {requireComplete: true});
-        const resolveType = await hlslMemberTypeResolver(doc, active.offset, sources, token);
+        const [sources, calls] = await Promise.all([hlslCandidates(doc, scopes, selected, token, {requireComplete: true}),
+            hlslCallsInScope(doc, active, token, selected.analysis)]);
+        const resolveType = await hlslMemberTypeResolver(doc, active.offset, sources, token, Boolean(calls?.returns.size));
+        const resolveCall = hlslCallTypes(calls, sources, resolveType);
         const copies = views.flatMap(view => view.segments.filter(segment => segment.offset === active.offset &&
             segment.text.length === active.text.length).map(segment => {
             const program = [segment, ...view.segments.filter(other => other !== segment)];
             const candidate = sources.find(source => source.uri === doc.uri && source.offset === segment.offset &&
                 source.text === segment.text && source.uncertain === view.uncertain);
             return {inactive: view.inactive, issues: candidate ?
-                hlslExpressionDiagnostics(program, candidate, sources, selected.analysis.macroNames, resolveType) : []};
+                hlslExpressionDiagnostics(program, candidate, sources, selected.analysis.macroNames, resolveType, resolveCall) : []};
         }));
-        return agreedVariantIssues(copies, issue => `${issue.code}/${issue.start}/${issue.end}/${issue.message}`);
+        return [...agreedVariantIssues(copies, issue => `${issue.code}/${issue.start}/${issue.end}/${issue.message}`), ...(calls?.issues ?? [])];
     }
     if (isShaderLab(doc) && !/^(?:CG|HLSL)PROGRAM\b/.test(active.text)) return [];
     const cg = /^CGPROGRAM\b/.test(active.text);
@@ -2322,8 +2353,10 @@ async function expressionDiagnosticsInScope(doc: TextDocument, scopes: Segment[]
     const sources = await hlslCandidates(doc, [...compiler, ...scopes], undefined, token, {requireComplete: true});
     const candidate = sources.find(source => source.uri === doc.uri && source.offset === active.offset);
     if (!candidate || token.isCancellationRequested) return [];
-    const resolveType = await hlslMemberTypeResolver(doc, active.offset, sources, token);
-    const issues = hlslExpressionDiagnostics(scopes, candidate, sources, undefined, resolveType);
+    const calls = await hlslCallsInScope(doc, active, token);
+    const resolveType = await hlslMemberTypeResolver(doc, active.offset, sources, token, Boolean(calls?.returns.size));
+    const resolveCall = hlslCallTypes(calls, sources, resolveType);
+    const issues = [...hlslExpressionDiagnostics(scopes, candidate, sources, undefined, resolveType, resolveCall), ...(calls?.issues ?? [])];
     const file = fileURLToPath(doc.uri);
     if (issues.length && /\.(?:cginc|hlsli?|hlslinc)$/i.test(file)) {
         // An including program can add overloads or macros. Diagnose an
@@ -2519,7 +2552,9 @@ connection.languages.diagnostics.on(async (request, token) => {
                     data: {version, contextRevision}});
             }
             for (const issue of expressions) {
-                items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
+                const overloadError = issue.code === 'hlsl-no-matching-overload' || issue.code === 'hlsl-ambiguous-overload';
+                items.push({range: sourceRange(doc, issue), severity: overloadError ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+                    source: 'UnityShaderAda',
                     code: issue.code, message: issue.message});
             }
         }

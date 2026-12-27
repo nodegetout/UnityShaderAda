@@ -15,12 +15,13 @@ export interface HlslMemberSource extends Segment {
     structs?: readonly HlslStruct[];
 }
 
-interface MemberType {
+export interface HlslMemberType {
     type: string;
     declaration?: {uri: string; name: string; start: number};
 }
 
-export type HlslMemberTypeResolver = (source: HlslMemberSource, offset: number, type: string) => MemberType | undefined;
+export type HlslMemberTypeResolver = (source: HlslMemberSource, offset: number, type: string) => HlslMemberType | undefined;
+export type HlslCallTypeResolver = (offset: number) => HlslMemberType | null | undefined;
 
 const functionBindings = new WeakMap<HlslMemberSource, ReturnType<typeof scanHlslFunctionBindings>>();
 
@@ -82,7 +83,7 @@ function fieldElementType(type: string, indices: number): string | undefined {
 function callReceiverType(active: HlslMemberSource, sources: readonly HlslMemberSource[], access: HlslMemberAccess,
     isUncertain: (source: HlslMemberSource, offset: number) => boolean,
     valueAt: (name: string, offset: number) => SourceSymbol | undefined, macros: ReadonlySet<string>,
-    readType: (source: HlslMemberSource, offset: number, type: string) => MemberType) {
+    readType: (source: HlslMemberSource, offset: number, type: string) => HlslMemberType) {
     const name = access.receiver;
     const call = functionsIn(active).calls.find(item => item.start === access.receiverOffset && item.name === name);
     if (!call || call.qualified || isUncertain(active, call.start)) return;
@@ -123,7 +124,8 @@ function callReceiverType(active: HlslMemberSource, sources: readonly HlslMember
 }
 
 export function bindHlslMember(program: readonly Segment[], uri: string, sources: readonly HlslMemberSource[],
-    access: HlslMemberAccess, macros: ReadonlySet<string>, includeNumericReceiver = false, resolveType?: HlslMemberTypeResolver) {
+    access: HlslMemberAccess, macros: ReadonlySet<string>, includeNumericReceiver = false, resolveType?: HlslMemberTypeResolver,
+    resolveCall?: HlslCallTypeResolver) {
     if (macros.has(access.receiver)) return;
     const ranges = new Map<HlslMemberSource, readonly Span[]>();
     const conditionalRanges = (source: HlslMemberSource) => {
@@ -165,12 +167,14 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
         return type ? {...resolved, type} : undefined;
     }
 
-    let receiverType: MemberType | undefined;
+    let receiverType: HlslMemberType | undefined;
     const owner = method && !method.method.static && access.receiverOffset > method.method.body ? method.owner : undefined;
     if (access.receiverCall) {
         if (methodLocal(access.receiver, access.receiverOffset)?.value || visible(program, access.receiver, access.receiverOffset)?.value ||
             includedValues(access.receiver).length) return;
-        if (active) receiverType = callReceiverType(active, sources, access, isUncertain,
+        const returned = resolveCall?.(access.receiverOffset);
+        if (returned === null) return;
+        if (active) receiverType = returned ?? callReceiverType(active, sources, access, isUncertain,
             (name, offset) => valueAt(name, offset)?.symbol, macros, readType);
     } else if (access.receiver === 'this') {
         if (active && owner && !access.receiverIndices) receiverType = readType(active, access.receiverOffset, owner.type);
@@ -192,7 +196,7 @@ export function bindHlslMember(program: readonly Segment[], uri: string, sources
     }
     if (!receiverType) return;
 
-    function membersOf({type, declaration: nominal}: MemberType) {
+    function membersOf({type, declaration: nominal}: HlslMemberType) {
         if (!nominal && (!identifier.test(type) || macros.has(type))) return;
         if (includeNumericReceiver && numeric.test(type) && /^[xyzwrgba]{0,4}$/.test(access.prefix))
             return {type, uri: '', fields: []};

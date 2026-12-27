@@ -1,5 +1,5 @@
 import {hlslCallArityMatches, scanHlslDirectives, scanHlslFunctionBindings, type HlslConstructorCall} from './hlslFunctionBindings';
-import {bindHlslMember, type HlslMemberSource, type HlslMemberTypeResolver} from './hlslMemberBindings';
+import {bindHlslMember, type HlslCallTypeResolver, type HlslMemberSource, type HlslMemberTypeResolver} from './hlslMemberBindings';
 import {hlslMemberAccess, hlslMethodAt, hlslStructs, type HlslStructMethod} from './hlslMembers';
 import {hlslNumericLiteral, hlslNumericShape, hlslSwizzle, type HlslNumericShape} from './hlslNumericTypes';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
@@ -43,7 +43,7 @@ type NumericIssue = ComponentIssue | ExpressionShapeIssue;
 
 export function hlslNumericIssues(program: readonly Segment[], active: HlslMemberSource,
     sources: readonly HlslMemberSource[], inheritedMacros: ReadonlySet<string> = new Set(),
-    resolveType?: HlslMemberTypeResolver): NumericIssue[] {
+    resolveType?: HlslMemberTypeResolver, resolveCall?: HlslCallTypeResolver): NumericIssue[] {
     const scan = scanHlslFunctionBindings(active);
     if (!scan.balanced) return [];
     const clean = cleanHlsl(active.text, true);
@@ -59,7 +59,7 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
     const macros = new Set([...inheritedMacros, ...groups.flatMap(group => group.parsed.macroNames)]);
     const macroArguments = [...scan.calls, ...scan.constructors].filter(call => macros.has(call.name)).flatMap(call => call.arguments);
     const constructed = new Map(scan.constructors.map(call => [call.start, call]));
-    const calls = new Map(scan.calls.map(call => [call.start, call]));
+    const calls = new Map(scan.calls.map(call => [call.calleeStart ?? call.start, call]));
     const known = new Map<number, HlslNumericShape | undefined>();
     const issues: NumericIssue[] = [];
     const visibleSymbol = hlslVisibleSymbolLookup(program);
@@ -124,7 +124,10 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
 
     function functionShape(start: number, end: number) {
         const call = calls.get(start);
-        if (!call || call.close !== end || call.qualified || call.conditional) return;
+        if (!call || call.close !== end || call.conditional) return;
+        const resolved = resolveCall?.(call.start);
+        if (resolved !== undefined) return resolved && typedValue(resolved.type, macros) || undefined;
+        if (call.qualified) return;
         const method = hlslMethodAt(active, start, structs);
         if (method?.owner.unparsedMembers || method?.owner.methods?.some(candidate => candidate.name === call.name)) return;
         const named = groups.filter(({source}) => source.text.includes(call.name));
@@ -194,8 +197,8 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
                 return;
             }
             const access = hlslMemberAccess(active, end);
-            if (access?.receiverOffset !== start) return;
-            const binding = bindHlslMember(program, active.uri, sources, access, macros, false, resolveType);
+            if (!access || (access.receiverStart ?? access.receiverOffset) !== start) return;
+            const binding = bindHlslMember(program, active.uri, sources, access, macros, false, resolveType, resolveCall);
             const field = binding?.fields.find(field => field.name === last[0]);
             const owner = field && sources.find(source => source.uri === binding?.uri &&
                 source.offset <= field.start && field.start < source.offset + source.text.length);
@@ -229,7 +232,8 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
         const tokens = hlslTokens(clean);
         const closers = new Map<number, number>();
         const openers = new Map<number, number>();
-        const callStarts = new Map([...scan.calls, ...scan.constructors].map(call => [call.close, call.start]));
+        const callStarts = new Map([...scan.constructors.map(call => [call.close, call.start] as const),
+            ...scan.calls.map(call => [call.close, call.calleeStart ?? call.start] as const)]);
         const stack: number[] = [];
         const expected: Record<string, string> = {'(': ')', '[': ']', '{': '}'};
         for (const [index, token] of tokens.entries()) {
@@ -299,10 +303,10 @@ export function hlslNumericIssues(program: readonly Segment[], active: HlslMembe
             if (base === undefined || overlaps(current!.uncertain, base, end) || overlaps(macroArguments, base, end)) continue;
             const value = valueAt(base, active.offset + dot.index, 0);
             if (!value) {
-                if (!resolveType) continue;
+                if (!resolveType && !resolveCall) continue;
                 const access = hlslMemberAccess(active, end);
-                const binding = access?.receiverOffset === base ?
-                    bindHlslMember(program, active.uri, sources, access, macros, false, resolveType) : undefined;
+                const binding = access && (access.receiverStart ?? access.receiverOffset) === base ?
+                    bindHlslMember(program, active.uri, sources, access, macros, false, resolveType, resolveCall) : undefined;
                 if (binding?.complete && !binding.fields.some(field => field.name === selector[0]))
                     issues.push({start, end, code: 'hlsl-unknown-member', message: `Type '${binding.type}' has no field '${selector[0]}'.`});
                 continue;
