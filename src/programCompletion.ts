@@ -14,7 +14,7 @@ export interface ProgramCompletion {
 }
 
 export function programCompletion(source: string, segments: Segment[], offset: number,
-    variant?: {macros?: ReadonlyMap<string, string>; keywords: string[]}): ProgramCompletion {
+    variant?: {macros?: ReadonlyMap<string, string>; keywords: string[]; dependencies?: Segment[]}): ProgramCompletion {
     const [active, ...shared] = variant ? segments : segments.map(segment => ({
         offset: segment.offset,
         text: source.slice(segment.offset, segment.offset + segment.text.length)
@@ -34,7 +34,8 @@ export function programCompletion(source: string, segments: Segment[], offset: n
 
     const items = new Map<string, ProgramItem>();
     if (!condition && !undef) {
-        for (const item of visibleSourceSymbols([active, ...shared], offset)) items.set(item.name, item);
+        for (const item of visibleSourceSymbols([active, ...(variant?.dependencies ?? []), ...shared], offset))
+            items.set(item.name, item);
     }
     const sharedSources = shared.map(segment => segment.text);
     const activePrefix = active.text.slice(0, offset - active.offset);

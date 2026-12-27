@@ -1761,7 +1761,11 @@ connection.onCompletion(async (request, token) => {
             label: field.name, kind: CompletionItemKind.Field, detail: field.type, textEdit: TextEdit.replace(range, field.name)
         })) ?? [];
     }
-    const variant = view && evaluated ? {macros: view.cursorMacros, keywords: evaluated.keywords} : undefined;
+    const variant = view && evaluated ? {
+        macros: view.cursorMacros,
+        keywords: evaluated.keywords,
+        dependencies: evaluated.analysis.sources.filter(file => file !== view).flatMap(file => file.segments)
+    } : undefined;
     if (isCompute(doc)) {
         if (isKernelCompletion(source, offset)) {
             return visibleSourceSymbols(embedded, offset, true).map(item => ({
