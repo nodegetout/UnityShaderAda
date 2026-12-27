@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
-    Location, Range, DocumentSymbol, SymbolKind, CompletionItemKind, DiagnosticSeverity, DiagnosticTag,
+    Location, Range, CompletionItemKind, DiagnosticSeverity, DiagnosticTag,
     DocumentDiagnosticReportKind, CancellationToken, DidChangeWatchedFilesNotification,
     Position, TextDocumentEdit, TextEdit, ResponseError, ErrorCodes, LSPErrorCodes, FormattingOptions, MarkupKind, InsertTextFormat,
     SemanticTokensBuilder, SemanticTokenTypes, SemanticTokenModifiers, Diagnostic, CodeAction, CodeActionKind, CodeActionTriggerKind,
@@ -57,6 +57,8 @@ import { shaderLabDocumentation } from './shaderLabDocumentation';
 import { renderStateCompletion } from './shaderRenderStateCompletion';
 import { createHdrpDeprecationNotifier, hdrpDeprecatedNotification } from './hdrpNotice';
 import { shaderOutline } from './outline';
+import { shaderSourceSuffix } from './shaderSymbols';
+import { findWorkspaceShaderSymbols, invalidateShaderSymbolCatalog, workspaceShaderSymbols } from './shaderSymbolCatalog';
 import { formatShader, ShaderPreprocessorStyle } from './shaderFormat';
 import { shaderDelimiterIssues } from './shaderDelimiterDiagnostics';
 import { inactiveInAllSyntaxCopies, variantDelimiterIssues, variantSyntaxCopies,
@@ -67,7 +69,7 @@ import { readPipelineContext } from './pipeline';
 import { canCheckStaticEntries, shaderProgramEntries } from './entries';
 import { agreedMissingEntries, variantEntryStates, type EntryLocation, type EntryState } from './variantEntryDiagnostics';
 import { compatibilityIssues } from './compatibility';
-import { enclosingWorkspace, findUnityProject, readEditorVersion } from './editor';
+import { enclosingWorkspace, findUnityProject, readEditorVersion, workspaceProjectFilesRequest } from './editor';
 import { unityVersionMacro } from './unityVersionMacro';
 import { completeInclude } from './includeCompletion';
 import { configuredIncludePaths, resolveInclude } from './includes';
@@ -94,6 +96,8 @@ const extractLocalKind = CodeActionKind.RefactorExtract + '.variable';
 const changeSignatureKind = CodeActionKind.RefactorRewrite + '.signature';
 
 let workspaceRoots: string[] = [];
+let supportsWorkspaceFolders = false;
+let workspaceProjectDiscovery: {expires: number; projects: Promise<{root: string; version: string}[]>} | undefined;
 let supportsWatchers = false;
 let supportsDiagnosticRefresh = false;
 let supportsCodeLensRefresh = false;
@@ -109,6 +113,7 @@ const semanticKinds = {
 };
 const semanticLegend = {tokenTypes: Object.values(semanticKinds), tokenModifiers: [SemanticTokenModifiers.defaultLibrary]};
 connection.onInitialize(params => {
+    supportsWorkspaceFolders = params.capabilities.workspace?.workspaceFolders === true;
     supportsWatchers = params.capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration === true;
     supportsDiagnosticRefresh = params.capabilities.workspace?.diagnostics?.refreshSupport === true;
     supportsCodeLensRefresh = params.capabilities.workspace?.codeLens?.refreshSupport === true;
@@ -116,6 +121,7 @@ connection.onInitialize(params => {
     workspaceRoots = folders.filter(uri => uri.startsWith('file:')).map(uri => fileURLToPath(uri));
     return {
         capabilities: {
+            workspace: supportsWorkspaceFolders ? {workspaceFolders: {supported: true, changeNotifications: true}} : undefined,
             textDocumentSync: TextDocumentSyncKind.Incremental,
             definitionProvider: true, documentSymbolProvider: true, workspaceSymbolProvider: true, foldingRangeProvider: true,
             referencesProvider: true, renameProvider: {prepareProvider: true}, codeLensProvider: {},
@@ -178,12 +184,15 @@ async function environment(doc: TextDocument, passFile?: string) {
         {scopeUri, section: 'unityShaderAda.editorIncludes'},
         {scopeUri, section: 'unityShaderAda.includeSearchPaths'}
     ]);
-    let editorIncludes = typeof configured === 'string' && configured ? configured : undefined;
-    if (!editorIncludes && version) {
-        if (process.platform === 'darwin') editorIncludes = await macEditorIncludes(version);
-        if (process.platform === 'win32') editorIncludes = await windowsEditorIncludes(version);
-    }
+    const editorIncludes = await editorIncludeDirectory(configured, version);
     return {root, version, editorIncludes, includePaths: configuredIncludePaths(customPaths, version ? root : workspaceRoot ?? directory)};
+}
+
+async function editorIncludeDirectory(configured: unknown, version?: string) {
+    if (typeof configured === 'string' && configured) return configured;
+    if (!version) return;
+    if (process.platform === 'darwin') return macEditorIncludes(version);
+    if (process.platform === 'win32') return windowsEditorIncludes(version);
 }
 
 async function loadDocument(file: string) {
@@ -623,37 +632,74 @@ async function shaderDeclarationLocation(declaration: LocatedShader) {
 }
 
 connection.onDidChangeWatchedFiles(event => {
-    if (event.changes.some(change => /\.shader$|\/Packages\/(?:manifest|packages-lock)\.json$/i.test(change.uri)))
+    const topologyChanged = event.changes.some(change => /\/ProjectSettings\/ProjectVersion\.txt$/i.test(change.uri));
+    const packageChanged = event.changes.some(change => /\/Packages\/(?:manifest|packages-lock)\.json$/i.test(change.uri));
+    if (topologyChanged) workspaceProjectDiscovery = undefined;
+    if (topologyChanged || packageChanged || event.changes.some(change => /\.shader$/i.test(change.uri))) {
         invalidateShaderCatalog();
+    }
+    if (topologyChanged || packageChanged || event.changes.some(change => shaderSourceSuffix.test(change.uri))) {
+        invalidateShaderSymbolCatalog();
+    }
     branchLensContextChanged();
 });
 connection.onDidChangeConfiguration(diagnosticContextChanged);
 connection.onInitialized(async () => {
+    if (supportsWorkspaceFolders) {
+        connection.workspace.onDidChangeWorkspaceFolders(({added, removed}) => {
+            const dropped = new Set(removed.filter(folder => folder.uri.startsWith('file:')).map(folder => fileURLToPath(folder.uri)));
+            const incoming = added.filter(folder => folder.uri.startsWith('file:')).map(folder => fileURLToPath(folder.uri));
+            workspaceRoots = [...new Set([...workspaceRoots.filter(root => !dropped.has(root)), ...incoming])];
+            workspaceProjectDiscovery = undefined;
+            invalidateShaderCatalog();
+            invalidateShaderSymbolCatalog();
+            diagnosticContextChanged();
+        });
+    }
     if (supportsWatchers) {
         await connection.client.register(DidChangeWatchedFilesNotification.type, {
             watchers: [{globPattern: '**/*.{shader,compute,raytrace,hlsl,hlsli,hlslinc,cginc}'},
-                {globPattern: '**/Packages/{manifest,packages-lock}.json'}]
+                {globPattern: '**/Packages/{manifest,packages-lock}.json'},
+                {globPattern: '**/ProjectSettings/ProjectVersion.txt'}]
         });
     }
 });
-connection.onWorkspaceSymbol(async ({query}, token) => {
-    const results = [];
-    const filter = query.toLowerCase();
-    for (const root of workspaceRoots) {
-        if (token.isCancellationRequested) break;
-        const version = await readEditorVersion(root).catch(() => undefined);
-        if (!version) continue;
-        const includesRoot = process.platform === 'darwin' ? await macEditorIncludes(version)
-            : process.platform === 'win32' ? await windowsEditorIncludes(version) : undefined;
-        for (const declaration of await projectShaders(root, includesRoot)) {
-            if (token.isCancellationRequested || results.length >= 400) return results;
-            if (!declaration.name.toLowerCase().includes(filter)) continue;
-            const location = await shaderDeclarationLocation(declaration);
-            if (location) results.push({name: declaration.name,
-                kind: declaration.kind === 'pass' ? SymbolKind.Method : SymbolKind.Namespace, location});
-        }
+
+async function discoverWorkspaceProjects(folders: readonly string[]) {
+    const markerUris = await connection.sendRequest<string[]>(workspaceProjectFilesRequest, {}).catch(() => []);
+    const roots = new Set(folders);
+    for (const uri of markerUris) {
+        if (!uri.startsWith('file:')) continue;
+        const root = path.dirname(path.dirname(fileURLToPath(uri)));
+        if (enclosingWorkspace(root, folders)) roots.add(root);
     }
-    return results;
+    const projects = await Promise.all([...roots].sort().map(async root => {
+        const version = await readEditorVersion(root).catch(() => undefined);
+        return version ? [{root, version}] : [];
+    }));
+    return projects.flat();
+}
+
+connection.onWorkspaceSymbol(async ({query}, token) => {
+    if (!workspaceRoots.length || token.isCancellationRequested) return [];
+    if (!workspaceProjectDiscovery || workspaceProjectDiscovery.expires <= Date.now()) {
+        workspaceProjectDiscovery = {expires: Date.now() + 30_000, projects: discoverWorkspaceProjects(workspaceRoots)};
+    }
+    const discovery = workspaceProjectDiscovery;
+    const projects = await discovery.projects;
+    if (token.isCancellationRequested || workspaceProjectDiscovery !== discovery) return [];
+    const symbols = await Promise.all(projects.map(async ({root, version}) => {
+        const configured = await connection.workspace.getConfiguration({
+            scopeUri: pathToFileURL(root).href, section: 'unityShaderAda.editorIncludes'
+        });
+        const editorIncludes = await editorIncludeDirectory(configured, version);
+        if (token.isCancellationRequested) return [];
+        return workspaceShaderSymbols(root, editorIncludes, () => documents.all()
+            .filter(document => document.uri.startsWith('file:'))
+            .map(document => ({file: fileURLToPath(document.uri), document})));
+    }));
+    return token.isCancellationRequested || workspaceProjectDiscovery !== discovery ? []
+        : findWorkspaceShaderSymbols(symbols.flat(), query);
 });
 
 async function target(doc: TextDocument, offset: number, token: CancellationToken) {
@@ -1433,11 +1479,7 @@ connection.onDocumentSymbol(request => {
     const doc = documents.get(request.textDocument.uri);
     if (!doc) return [];
     if (isShaderLab(doc)) return shaderOutline(doc);
-    if (!isCompute(doc)) return [];
-    return computeKernels(doc.getText()).map(kernel => {
-        const range = at(doc, kernel.offset, kernel.name.length).range;
-        return DocumentSymbol.create(kernel.name, 'Compute kernel', SymbolKind.Function, range, range);
-    });
+    return doc.languageId === 'hlsl' ? shaderOutline(doc, path.extname(fileURLToPath(doc.uri))) : [];
 });
 connection.onFoldingRanges(request => {
     const doc = documents.get(request.textDocument.uri);

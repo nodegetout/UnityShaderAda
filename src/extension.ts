@@ -9,6 +9,7 @@ import { setupVariantEditor } from './variantEditor';
 import { setupRenderDocFrameView } from './renderDocFrameView';
 import { hdrpDeprecatedNotification } from './hdrpNotice';
 import { setupHlslArgumentEditor } from './hlslArgumentEditor';
+import { workspaceProjectFilesRequest } from './editor';
 
 let client: LanguageClient | undefined;
 
@@ -27,6 +28,11 @@ export async function activate(context: vscode.ExtensionContext) {
         void vscode.window.showWarningMessage(
             'Unity 7 has deprecated HDRP. This project configures HDRP in Graphics or Quality settings: ' + projectRoot
         );
+    }));
+    context.subscriptions.push(client.onRequest(workspaceProjectFilesRequest, async (_params, token) => {
+        const files = await vscode.workspace.findFiles('**/ProjectSettings/ProjectVersion.txt',
+            '**/{Library,Temp,Logs,node_modules,.git}/**', undefined, token);
+        return files.filter(file => file.scheme === 'file').map(file => file.toString());
     }));
     await client.start();
     setupHlslArgumentEditor(context, client);

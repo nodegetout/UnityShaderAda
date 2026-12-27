@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
+export const workspaceProjectFilesRequest = 'unityShaderAda/workspaceProjectFiles';
+
 export async function readEditorVersion(projectRoot: string): Promise<string | undefined> {
   const versionFile = join(projectRoot, 'ProjectSettings', 'ProjectVersion.txt');
 
