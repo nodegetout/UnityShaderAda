@@ -1,0 +1,19 @@
+# Unity macro operators on Metal
+
+One temporary Built-in Shader per case compiles a named Pass. It renders green when its preprocessing check succeeds or red when the check takes the false branch. The runner asserts the center pixel. Each command requires Metal.
+
+```sh
+node tests/unity-macro-operators/run.cjs /path/to/Unity2022 2022.3.62f3 -noUpm
+node tests/unity-macro-operators/run.cjs /path/to/Unity67 6000.7.1f1
+node tests/unity-macro-operators/run.cjs /path/to/Unity7 7000.0.0b2
+```
+
+Run the paste assets alone with `ADA_MACRO_OPERATORS_GROUP=paste`, or the computed include assets alone with `ADA_MACRO_OPERATORS_GROUP=include`.
+
+All three listed Editor versions produced the same readbacks.
+
+- Direct `RAW_CAT(BASE, _flag)` resolves to `expanded_flag` with value 22. The comparison against literal-paste `BASE_flag` with value 11 takes the false branch. The two-stage wrapper also resolves to 22.
+- A macro in the right operand expands before joining. A pasted predicate name is rescanned and invoked. Multi-token operands `1 + 2` and `0 * 2` join into `1 + 20 * 2`, yielding 41. An empty left or right argument preserves the nonempty side in the tested wrapper.
+- Ordinary quoted include, an object macro expanding to a quoted relative path, and direct stringification of a relative path all read the expected header. Direct stringification of `AliasSource.hlsl` preserves the literal filename and selects the red header. A two-stage stringification wrapper expands `AliasSource` to `Other` and selects the green header.
+
+These observations cover fixed-arity macro operators and project-local includes in Built-in graphics programs.
