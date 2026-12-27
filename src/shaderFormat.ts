@@ -1,7 +1,7 @@
-export type ShaderBraceStyle = 'preserve' | 'allman';
+export type ShaderBraceStyle = 'preserve' | 'allman' | 'attach';
 export type ShaderPreprocessorStyle = 'hierarchy' | 'followCode' | 'flushLeft' | 'preservePreprocessor';
 
-interface FormatOptions {
+export interface FormatOptions {
     tabSize: number;
     insertSpaces: boolean;
     shaderlab: boolean;
@@ -12,12 +12,17 @@ interface FormatOptions {
     includeFile?: boolean;
     preprocessorStyle?: ShaderPreprocessorStyle;
     braceStyle?: ShaderBraceStyle;
+    spaceAroundAssignment?: boolean;
+    trimTrailingWhitespace?: boolean;
+    insertFinalNewline?: boolean;
+    newline?: '\n' | '\r\n';
 }
 
 interface LexicalState {
     blockComment: boolean;
     quote: string;
     lineComment: boolean;
+    hasComment?: boolean;
     lastOpeningBrace?: number;
 }
 
@@ -35,9 +40,11 @@ function codeOnLine(line: string, state: LexicalState, keepQuoteToken: boolean):
             if (char === '\\') index++;
             else if (char === state.quote) state.quote = '';
         } else if (char === '/' && next === '/') {
+            state.hasComment = true;
             state.lineComment = true;
             break;
         } else if (char === '/' && next === '*') {
+            state.hasComment = true;
             state.blockComment = true;
             index++;
             code += ' ';
@@ -66,10 +73,13 @@ function* shaderLines(lines: readonly string[], keepQuoteToken = false) {
         const preserve = state.blockComment || Boolean(state.quote) || continuation;
         const continued = continuation;
         state.lastOpeningBrace = undefined;
+        state.hasComment = false;
         const code = state.lineComment ? '' : codeOnLine(line, state, keepQuoteToken);
-        continuation = line.endsWith('\\');
+        continuation = /\\[ \t]*$/.test(line);
+        const lineComment = state.lineComment;
         state.lineComment &&= continuation;
-        yield {index, line, code, preserve, continued, continuation, openingBrace: state.lastOpeningBrace};
+        yield {index, line, code, preserve, continued, continuation, openingBrace: state.lastOpeningBrace,
+            hasComment: state.hasComment, lineComment, openQuote: Boolean(state.quote)};
     }
 }
 
@@ -167,6 +177,50 @@ function splitAllmanBraces(lines: readonly string[], startLine: number, endLine:
     return formatted;
 }
 
+const attachableHeader = /^(?:Shader[ \t]+@|SubShader|Pass|GrabPass|Properties|Tags|Stencil|else|do|(?:namespace|struct|class|interface|cbuffer|tbuffer)[ \t]+[A-Za-z_]\w*|(?:else[ \t]+)?(?:if|for|while|switch)[ \t]*\(.*\)|[\w:<> ,\t]+[ \t]+\w+[ \t]*\([^{}]*\)(?:[ \t]*:[ \t]*\w+)?)$/;
+
+function attachBraces(lines: readonly string[], startLine: number, endLine: number): string[] {
+    const formatted: string[] = [];
+    let previousHeader = false;
+    for (const row of shaderLines(lines, true)) {
+        const {index, line, code, preserve, continuation} = row;
+        const lineNumber = index / 2;
+        if (lineNumber > startLine && lineNumber <= endLine && !preserve && !continuation && code === '{' && previousHeader) {
+            formatted.pop();
+            formatted[formatted.length - 1] = formatted.at(-1)!.replace(/[ \t]+$/, '') + ' ' + line.trimStart();
+        } else {
+            formatted.push(line);
+        }
+        if (lines[index + 1] !== undefined) formatted.push(lines[index + 1]);
+        previousHeader = !preserve && !continuation && !row.lineComment && attachableHeader.test(code);
+    }
+    return formatted;
+}
+
+const assignmentOperator = /^(?:=|[-+*/%&|^]=|<<=|>>=)$/;
+// Recognize combined tokens before inspecting '='. Retain comments and literals as opaque tokens.
+const spacingTokens = /\/\/.*|\/\*.*?(?:\*\/|$)|"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|<<=|>>=|==|<=|>=|!=|[-+*/%&|^]=|[A-Za-z_]\w*|[^\s]/g;
+
+function spaceAssignments(line: string, initialDepth: number): string {
+    const tokens = [...line.matchAll(spacingTokens)];
+    let depth = initialDepth;
+    let last = 0;
+    let result = '';
+    for (let index = 0; index < tokens.length; index++) {
+        const token = tokens[index];
+        if (token[0] === '(' || token[0] === '[') depth++;
+        if (token[0] === ')' || token[0] === ']') depth = Math.max(0, depth - 1);
+        if (depth || !assignmentOperator.test(token[0]) || !tokens[index - 1] || !tokens[index + 1]) continue;
+        const previous = tokens[index - 1];
+        const next = tokens[index + 1];
+        if (previous.index < last || previous[0].startsWith('/*') || next[0].startsWith('/')) continue;
+        const start = previous.index + previous[0].length;
+        result += line.slice(last, start) + ' ' + token[0] + ' ';
+        last = next.index;
+    }
+    return result + line.slice(last);
+}
+
 /** Format indentation and optionally opening braces. Line bounds are zero-based and inclusive in the input. */
 export function formatShader(source: string, options: FormatOptions): string {
     const tabSize = Number.isFinite(options.tabSize) ? Math.min(16, Math.max(1, Math.floor(options.tabSize))) : 4;
@@ -175,15 +229,17 @@ export function formatShader(source: string, options: FormatOptions): string {
     const originalLines = source.split(/(\r\n|\n|\r)/);
     const startLine = options.startLine ?? 0;
     const endLine = options.endLine ?? Number.POSITIVE_INFINITY;
-    const lines = options.braceStyle === 'allman' ? splitAllmanBraces(originalLines, startLine, endLine) : originalLines;
+    const lines = options.braceStyle === 'allman' ? splitAllmanBraces(originalLines, startLine, endLine) :
+        options.braceStyle === 'attach' ? attachBraces(originalLines, startLine, endLine) : originalLines;
     const addedLines = (lines.length - originalLines.length) / 2;
     const cbufferLines = options.indentCbuffer ? cbufferIndentation(lines, options.shaderlab) : undefined;
     const guardOpening = preprocessorStyle === 'hierarchy' && options.includeFile && !options.shaderlab
         && options.indentIncludeGuard === false ? includeGuardOpening(lines) : undefined;
-    const conditions: {base: number; branches: number[]; hasElse: boolean; includeGuard: boolean}[] = [];
+    const conditions: {base: number; expressionBase: number; branches: number[]; hasElse: boolean; includeGuard: boolean}[] = [];
     let depth = 0;
+    let expressionDepth = 0;
     let program: {end: string; base: number} | undefined;
-    for (const {index, line, code, preserve, continued} of shaderLines(lines)) {
+    for (const {index, line, code, preserve, continued, continuation, hasComment, openQuote} of shaderLines(lines)) {
         const lineNumber = index / 2;
         if (continued) continue;
 
@@ -201,6 +257,7 @@ export function formatShader(source: string, options: FormatOptions): string {
                 condition.hasElse = true;
             }
             depth = condition.base;
+            expressionDepth = condition.expressionBase;
         }
 
         const closesProgram = program && new RegExp('^' + program.end + '\\b').test(code);
@@ -212,16 +269,26 @@ export function formatShader(source: string, options: FormatOptions): string {
         const lineDepth = Math.max(0, (closesProgram && program ? program.base : depth - leadingClosers) + ppDepth + cbufferDepth);
         const preserveDirective = directive && preprocessorStyle === 'preservePreprocessor';
         const leftmostDirective = directive && preprocessorStyle === 'flushLeft';
-        if (!preserve && !preserveDirective && line.trim() && lineNumber >= startLine
-            && lineNumber <= endLine + addedLines) {
-            lines[index] = indent.repeat(leftmostDirective ? 0 : lineDepth) + line.replace(/^[ \t]+/, '');
+        if (!preserve && lineNumber >= startLine && lineNumber <= endLine + addedLines) {
+            let result = line;
+            if (!preserveDirective && line.trim()) result = indent.repeat(leftmostDirective ? 0 : lineDepth) + line.replace(/^[ \t]+/, '');
+            if (!directive && !continuation && !openQuote) {
+                if (options.spaceAroundAssignment && (!options.shaderlab || program)) result = spaceAssignments(result, expressionDepth);
+                if (options.trimTrailingWhitespace && !hasComment) result = result.replace(/[ \t]+$/, '');
+            }
+            lines[index] = result;
         }
 
-        if (nested) conditions.push({base: depth, branches: [], hasElse: false, includeGuard: index === guardOpening});
+        if (nested) conditions.push({base: depth, expressionBase: expressionDepth, branches: [], hasElse: false, includeGuard: index === guardOpening});
         if (closesCondition && condition && condition.branches.every(value => value === condition.branches[0])) {
             depth = condition.branches[0];
         }
         if (directive) continue;
+        if (options.spaceAroundAssignment && (!options.shaderlab || program) && !continuation) {
+            for (const [token] of code.matchAll(/[()[\]]/g)) {
+                expressionDepth = Math.max(0, expressionDepth + ('(['.includes(token) ? 1 : -1));
+            }
+        }
         const tokens = options.shaderlab ? shaderLabTokens : /[{}]/g;
         for (const [token] of code.matchAll(tokens)) {
             if (token === '{') depth++;
@@ -229,11 +296,18 @@ export function formatShader(source: string, options: FormatOptions): string {
             else if (token === program?.end) {
                 depth = program.base;
                 program = undefined;
+                expressionDepth = 0;
             } else if (!program && token !== 'ENDCG' && token !== 'ENDHLSL') {
                 program = {end: token.startsWith('CG') ? 'ENDCG' : 'ENDHLSL', base: depth};
                 depth++;
             }
         }
     }
-    return lines.join('');
+    const formatted = lines.join('');
+    if (startLine !== 0 || Number.isFinite(endLine) || !formatted || options.insertFinalNewline === undefined) return formatted;
+    const ending = /(?:\r\n|\n|\r)+$/;
+    const content = formatted.replace(ending, '');
+    if (/\\[ \t]*$/.test(content)) return formatted;
+    if (!options.insertFinalNewline) return content;
+    return ending.test(formatted) ? formatted : formatted + (options.newline ?? '\n');
 }

@@ -8,7 +8,7 @@ export function shaderOutline(document: TextDocument, extension = '.shader'): Do
     const roots: DocumentSymbol[] = [];
     const symbols = new Map<Region, DocumentSymbol>();
     const source = document.getText();
-    const blocks = extension === '.shader' ? regions(source) : [];
+    const blocks = extension.toLowerCase() === '.shader' ? regions(source) : [];
     const parents = new Map<number, DocumentSymbol>();
     for (const region of blocks) {
         const start = document.positionAt(region.start);
@@ -32,9 +32,9 @@ export function shaderOutline(document: TextDocument, extension = '.shader'): Do
         const selection = Range.create(document.positionAt(declaration.start), document.positionAt(declaration.end));
         const extent = declaration.extent;
         const range = extent ? Range.create(document.positionAt(extent.start), document.positionAt(extent.end)) : selection;
-        const symbol = DocumentSymbol.create(declaration.name, declaration.kind === 'kernel' ? 'Compute kernel' : undefined,
+        const symbol = DocumentSymbol.create(declaration.name, declaration.kind === 'kernel' ? 'Compute kernel' : declaration.detail,
             shaderSymbolKinds[declaration.kind], range, selection, []);
-        if (declaration.kind === 'struct') parents.set(declaration.start, symbol);
+        if (declaration.kind === 'struct' || declaration.kind === 'namespace') parents.set(declaration.start, symbol);
         const parent = declaration.parentStart === undefined ? undefined : parents.get(declaration.parentStart);
         (parent?.children ?? roots).push(symbol);
     }
