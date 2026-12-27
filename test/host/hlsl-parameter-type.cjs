@@ -22,7 +22,7 @@ const sourceChanges = new Map([
     ]],
 ]);
 
-async function actions(doc, anchor, selected) {
+async function actions(doc, anchor, selected, expectedTitle) {
     await vscode.window.showTextDocument(doc);
     const offset = doc.getText().indexOf(anchor);
     const inner = anchor.indexOf(selected);
@@ -31,8 +31,9 @@ async function actions(doc, anchor, selected) {
     const range = new vscode.Range(caret, caret);
     const deadline = Date.now() + 8000;
     for (let attempt = 1; ; attempt++) {
+        let offered;
         try {
-            return (await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, range, kind)) ?? [];
+            offered = (await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, range, kind)) ?? [];
         } catch (error) {
             const cancelled = error instanceof vscode.CancellationError ||
                 (error?.name === 'Canceled' && error?.message === 'Canceled') ||
@@ -41,14 +42,18 @@ async function actions(doc, anchor, selected) {
             if (attempt >= 4 || Date.now() >= deadline) {
                 throw new Error('Change Parameter Type canceled at ' + doc.fileName + ' [' + anchor + ']', {cause: error});
             }
-            await delay(125 * attempt);
         }
+        if (offered?.some(action => action.title === expectedTitle && action.edit)) return offered;
+        if (attempt >= 4 || Date.now() >= deadline) {
+            assert.fail('Expected ' + expectedTitle + ' at ' + doc.fileName + ' [' + anchor + ']; offered: ' +
+                (offered ?? []).map(action => action.title).join(', '));
+        }
+        await delay(125 * attempt);
     }
 }
 
 async function migrate(doc, anchor, selected) {
-    const action = (await actions(doc, anchor, selected)).find(item => item.title === title);
-    assert.ok(action?.edit, title + ' at ' + doc.fileName + ' [' + anchor + ']');
+    const action = (await actions(doc, anchor, selected, title)).find(item => item.title === title && item.edit);
     assert.equal(action.kind?.value, kind);
     return action.edit;
 }
@@ -91,7 +96,9 @@ exports.run = async () => {
         assert.equal(readFileSync(doc.uri.fsPath, 'utf8'), expected, name);
     }
 
-    const unsafe = await actions(collision, 'float Collision(int amount)', 'amount');
+    // The same cursor must offer uint before absence of the colliding float action is meaningful.
+    const usable = "Change parameter 'amount' type to 'uint'";
+    const unsafe = await actions(collision, 'float Collision(int amount)', 'amount', usable);
     assert.ok(!unsafe.some(item => item.title === title && item.edit), 'An existing float overload must block this migration');
     assert.equal(collision.isDirty, false);
     console.log('ADA_CHECK HLSL parameter-type migration from prototype, definition and call, preserving overloads and original integer body');
