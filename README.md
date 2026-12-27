@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.85.0 限定函数的重载绑定
+
+命名空间中的函数声明和调用共用一套重载绑定，覆盖签名提示、F12、引用和重命名。能够确定的数值转换参与排序，已知有歧义的调用保留候选，并阻止影响这些调用的重命名。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-qualified-overloads/README.md)
+
 ### 0.84.0 HLSL 重载签名提示
 
 VS Code 依据可确定的实参类型和默认参数选中对应的源码重载。调用未写完时可利用已输入的参数，调用完整时会检查后续参数。宏别名、未选的图形 API 或不明确的实参使类型无法确定时，签名帮助保留原有候选和参数文档。
