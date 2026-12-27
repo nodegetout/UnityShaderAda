@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import { ShaderPassContext } from './passContexts';
-import { analyzePreprocessor, unknownMacro } from './preprocessor';
+import {analyzePreprocessor, unknownMacro, type PreprocessorObserver} from './preprocessor';
 import { Segment, withoutComments } from './shader';
 import {isRendererPragma, type RendererPragma} from './shaderRenderer';
 import { isCompilerVariantMacro, resolvesVariantMacro, VariantEnvironment, variantEnvironmentMacros } from './variantEnvironment';
@@ -45,6 +45,7 @@ export async function analyzeVariant(
     environment: VariantEnvironment = {},
     prelude: readonly string[] = [],
     legacyOrdinaryPragmas?: (file: string) => boolean,
+    observe?: (source: VariantSource, segment: Segment, ...args: Parameters<PreprocessorObserver>) => void,
 ): Promise<VariantAnalysis> {
     const sources: VariantSource[] = [];
     const macroNames = new Set<string>();
@@ -96,7 +97,7 @@ export async function analyzeVariant(
                 return visit(target, text, [{text, offset: 0}], includeMacros, pragmas && forwardsPragmas);
             }, capture, pragmas ? (text, possible) => {
                 if (isRendererPragma(text)) rendererPragmas.push({text, possible});
-            } : undefined);
+            } : undefined, false, observe ? (line, macros) => observe(result, segment, line, macros) : undefined);
             macros = parsed.macros;
             complete &&= parsed.complete;
             for (const name of parsed.macroNames) macroNames.add(name);

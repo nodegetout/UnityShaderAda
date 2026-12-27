@@ -55,7 +55,7 @@ interface LocalProbe {
 
 function readSymbols(segment: Segment, offset: number, global: Map<string, SourceSymbol>,
     local: Map<string, SourceSymbol>, functionsOnly: boolean, probe?: LocalProbe,
-    tokens = tokenize(segment), closing = closingTokens(tokens)) {
+    tokens = tokenize(segment), closing = closingTokens(tokens), collect?: (token: Token, kind: 'variable' | 'type', detail: string) => void) {
     const word = (index: number) => tokens[index]?.text ?? '';
     const skipTo = (from: number, limit: number, stops: string[]) => {
         let index = from;
@@ -109,6 +109,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
             probe.declaration = name;
             probe.kind = kind;
         }
+        if (table === global && type !== 'void') collect?.(name, 'variable', type);
         if (!functionsOnly && name.end < offset && type !== 'void') {
             const previous = table.get(name.text)?.value;
             const ambiguous = previous?.segmentOffset === segment.offset && previous.scopeStart === scopeStart;
@@ -165,6 +166,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                 const alias = nameAfterType(index + 1, limit);
                 if (alias && !functionsOnly && tokens[alias.index].end < offset) {
                     const name = word(alias.index);
+                    if (table === global) collect?.(tokens[alias.index], 'type', 'typedef ' + alias.type);
                     table.set(name, {name, kind: 'type', detail: 'typedef ' + alias.type});
                 }
                 index = skipTo(index + 1, limit, [';']) + 1;
@@ -174,8 +176,10 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
             if (token === 'struct' || token === 'cbuffer' || token === 'tbuffer') {
                 const name = tokens[index + 1];
                 const body = skipTo(index + 1, limit, ['{', ';']);
-                if (token === 'struct' && name && identifier.test(name.text) && name.end < offset && !functionsOnly)
+                if (token === 'struct' && name && identifier.test(name.text) && name.end < offset && !functionsOnly) {
+                    if (table === global) collect?.(name, 'type', 'struct');
                     table.set(name.text, {name: name.text, kind: 'type', detail: 'struct'});
+                }
                 if (word(body) !== '{') {
                     index = body + 1;
                     continue;
@@ -256,6 +260,14 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
     }
 
     scan(0, tokens.length, 'global');
+}
+
+export function hlslGlobalDeclarations(segment: Segment) {
+    const declarations: {name: string; start: number; end: number; kind: 'variable' | 'type'; detail: string}[] = [];
+    readSymbols(segment, segment.offset + segment.text.length + 1, new Map(), new Map(), false,
+        undefined, undefined, undefined, (token, kind, detail) => declarations.push({name: token.text, start: token.start,
+            end: token.end, kind, detail}));
+    return declarations;
 }
 
 // Shared blocks precede the active program. Scope lookup gives local declarations

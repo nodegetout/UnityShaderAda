@@ -99,12 +99,24 @@ interface Frame {
     seenElse: boolean;
 }
 
+export interface PreprocessorLine {
+    start: number;
+    end: number;
+    text: string;
+    kind?: string;
+    argumentStart?: number;
+    active: Truth;
+    continued: boolean;
+}
+
+export type PreprocessorObserver = (line: PreprocessorLine, macros: ReadonlyMap<string, string>) => void;
+
 export async function analyzePreprocessor(source: string, initial: ReadonlyMap<string,string>,
     include?: (specifier: string, offset: number, macros: ReadonlyMap<string,string>, pragmas: boolean,
         computed?: {start: number; end: number}) => Promise<ReadonlyMap<string,string> | undefined>,
     captureOffset?: number,
     onPragma?: (text: string, possible: boolean) => void,
-    discoverPragmaIncludes = false) {
+    discoverPragmaIncludes = false, observe?: PreprocessorObserver) {
     let macros = new Map(initial);
     const macroNames = new Set(macros.keys());
     const frames: Frame[] = [];
@@ -143,6 +155,16 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
         if (kind === 'pragma' && active !== false) onPragma?.(code, active === undefined);
         const frame = frames.at(-1);
         const previous = active;
+        if (observe) {
+            const eligible = kind === 'elif' && frame ? and(frame.parent, frame.remaining) : active;
+            const position = raw ? logical.indexOf(code) + code.length - argument.length : undefined;
+            let physical = position;
+            if (physical !== undefined) {
+                for (const splice of continuations) if (physical >= splice.index) physical += splice[0].length;
+            }
+            observe({start, end, text: seen.slice(start, end), kind, argumentStart: physical === undefined ? undefined : start + physical,
+                active: eligible, continued: continuations.length > 0}, kind === 'elif' && frame ? frame.macros : macros);
+        }
         let control = false;
         if (kind === 'if' || kind === 'ifdef' || kind === 'ifndef') {
             const condition = kind === 'if' ? evaluate(argument, macros, discoverPragmaIncludes) :
