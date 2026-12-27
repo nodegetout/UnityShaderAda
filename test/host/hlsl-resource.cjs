@@ -86,7 +86,9 @@ async function expectSignature(doc, anchor, positionToken, argument, expectedLab
 
 async function replaceCompletion(doc, anchor, token, expected, excluded = [], within = 0) {
     const range = tokenRange(doc, anchor, token);
-    const items = await complete(doc, range.start.translate(0, within), expected, excluded);
+    const unprefixed = await complete(doc, range.start, expected, excluded);
+    const items = within === 0 ? unprefixed
+        : await complete(doc, range.start.translate(0, within), [token], excluded);
     const selected = items.find(item => label(item) === token);
     const replacement = selected?.range instanceof vscode.Range ? selected.range : selected?.range?.replacing;
     assert.ok(replacement?.isEqual(range), 'Replace complete terminal token in ' + anchor);
