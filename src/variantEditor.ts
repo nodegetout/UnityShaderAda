@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { LanguageClient } from 'vscode-languageclient/node';
-import { configureInactiveBranchCommand, PassOption, ShaderLocation, VariantBranchLocation, VariantSelection,
-    VariantState, VariantTargetSelection, variantRequests } from './variantProtocol';
+import { configureInactiveBranchCommand, setVariantKeywordCommand, PassOption, ShaderLocation, VariantBranchLocation,
+    VariantKeywordChange, VariantSelection, VariantState, VariantTargetSelection, variantRequests } from './variantProtocol';
 import { graphicsApis, platformClasses, shaderStages } from './variantEnvironment';
 import type { VariantCombinationCount } from './variantCombinations';
 import { selectUnityMaterialCommand, selectUnityMaterialVariant } from './unityMaterialVariant';
@@ -47,6 +47,13 @@ function describeCombinations(count: VariantCombinationCount) {
 
 export function setupVariantEditor(context: vscode.ExtensionContext, client: LanguageClient) {
     const shade = vscode.window.createTextEditorDecorationType({opacity: '0.48', isWholeLine: true});
+    const keywordStyles = {
+        enabled: vscode.window.createTextEditorDecorationType({fontWeight: 'bold', textDecoration: 'underline'}),
+        implicit: vscode.window.createTextEditorDecorationType({textDecoration: 'underline dotted'}),
+        disabled: vscode.window.createTextEditorDecorationType({opacity: '0.72'}),
+        suppressed: vscode.window.createTextEditorDecorationType({textDecoration: 'line-through'}),
+        stripped: vscode.window.createTextEditorDecorationType({opacity: '0.55', textDecoration: 'line-through'})
+    };
     const passStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 21);
     const variantStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 20);
     passStatus.command = selectPassCommand;
@@ -71,6 +78,10 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             if (request !== current || vscode.window.activeTextEditor !== editor || current.token.isCancellationRequested) return;
             editor.setDecorations(shade, state.inactive.map(range => new vscode.Range(
                 range.start.line, range.start.character, range.end.line, range.end.character)));
+            for (const [status, style] of Object.entries(keywordStyles)) {
+                editor.setDecorations(style, (state.keywords ?? []).filter(keyword => keyword.status === status).map(({range}) =>
+                    new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character)));
+            }
             if (isComputeDocument(editor.document)) {
                 passStatus.command = selectComputeKernelCommand;
                 passStatus.text = '$(symbol-method) Kernel: ' + (state.pass?.kernelName ?? 'All');
@@ -93,8 +104,10 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                     state.target?.stage && stageLabels[state.target.stage]].filter(Boolean);
                 const label = state.incomplete ? 'Partial' : state.analyzing ? selected.join(', ') || 'Default' : 'Static';
                 const stripped = state.groups.some(group => group.stripped);
+                const suppressed = Object.values(state.suppressedKeywords ?? {}).some(keywords => keywords.length);
                 variantStatus.text = '$(symbol-keyword) Variant: ' + label +
                     (stripped ? ' · Stripped' : '') +
+                    (suppressed ? ' · Suppressed' : '') +
                     (target.length ? ' · ' + target.join(' / ') : '');
                 const tooltip = state.incomplete
                     ? 'Some variant directives could not be evaluated. The editor keeps all source branches visible.'
@@ -128,7 +141,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
         return editor && {document: editor.document, target: location(editor)};
     }
 
-    context.subscriptions.push(shade, passStatus, variantStatus,
+    context.subscriptions.push(shade, ...Object.values(keywordStyles), passStatus, variantStatus,
         vscode.window.onDidChangeActiveTextEditor(schedule),
         vscode.window.onDidChangeTextEditorSelection(event => {
             if (event.textEditor === vscode.window.activeTextEditor) schedule();
@@ -137,6 +150,12 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             if (['shaderlab', 'UnityShader', 'hlsl'].includes(event.document.languageId)) schedule();
         }),
         {dispose() { if (timer) clearTimeout(timer); request?.cancel(); request?.dispose(); }},
+        vscode.commands.registerCommand(setVariantKeywordCommand, async (selection: VariantKeywordChange) => {
+            if (!selection || !commandTarget(selection)) return false;
+            const applied = await client.sendRequest<boolean>(variantRequests.setKeyword, selection);
+            if (applied) schedule();
+            return applied;
+        }),
         vscode.commands.registerCommand(selectPassCommand, async (selection?: {id?: string}) => {
             const editor = shaderEditor(vscode.window.activeTextEditor);
             if (!editor || editor.document.languageId !== 'hlsl') return;
@@ -218,11 +237,13 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                     const location = origin && vscode.workspace.asRelativePath(vscode.Uri.parse(origin.uri)) +
                         (origin.line === undefined ? '' : ':' + (origin.line + 1));
                     const stripped = group.removedKeywords.length ? 'Stripped: ' + group.removedKeywords.join(', ') : undefined;
+                    const suppressed = state.suppressedKeywords?.[group.id];
                     return {
                         label: '#pragma ' + group.pragma + ' ' + [...group.keywords, ...group.removedKeywords].join(' '),
                         description: group.stripped ? 'No compiled choice'
                             : state.selections[group.id] || (group.allowsNone ? '(none)' : group.keywords[0]),
-                        detail: [location, stripped].filter(Boolean).join(' · '),
+                        detail: [location, stripped, suppressed?.length ? 'Suppressed: ' + suppressed.join(', ') : undefined]
+                            .filter(Boolean).join(' · '),
                         groupId: group.id
                     };
                 })

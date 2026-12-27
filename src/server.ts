@@ -41,11 +41,13 @@ import { configureHlslArgumentsCommand, hlslArgumentRequests, type HlslArgumentC
     type HlslArgumentRequest, type HlslArgumentResult } from './hlslArgumentProtocol';
 import { analyzeVariant, inactiveVariantDirectives } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
-import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros } from './variantGroups';
+import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros, variantGroupState,
+    VariantSelections } from './variantGroups';
 import { countVariantCombinations } from './variantCombinations';
 import { readPassVariantGroups } from './variantPragmaIncludes';
-import { configureInactiveBranchCommand, variantRequests, ShaderLocation, VariantBranchLocation, VariantSelection,
-    VariantState, VariantTargetSelection } from './variantProtocol';
+import { configureInactiveBranchCommand, setVariantKeywordCommand, variantRequests, ShaderLocation, VariantBranchLocation,
+    VariantKeywordChange, VariantSelection, VariantState, VariantTargetSelection } from './variantProtocol';
+import { variantKeywordGroups, variantKeywordStatus, variantKeywordTokens } from './variantKeywordTokens';
 import { graphicsApis, platformClasses, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
 import { unknownMacro } from './preprocessor';
@@ -195,7 +197,7 @@ function at(doc: TextDocument, offset: number, length: number) {
 const passOptions = new Map<string, Map<string, ShaderPassContext>>();
 const selectedPasses = new Map<string, ShaderPassContext>();
 const selectedComputeKernels = new Map<string, string>();
-const variantSelections = new Map<string, Record<string, string> | null>();
+const variantSelections = new Map<string, VariantSelections | null>();
 const variantTargets = new Map<string, VariantEnvironment>();
 
 const readSource = async (file: string) => (await loadDocument(file))?.getText();
@@ -243,6 +245,47 @@ async function requestedPass(doc: TextDocument, request: ShaderLocation) {
     if (request.version !== undefined && doc.version !== request.version) return;
     if (request.passId !== undefined && pass?.id !== request.passId) return;
     return pass;
+}
+
+function keywordSegments(doc: TextDocument, pass: ShaderPassContext) {
+    const text = doc.getText();
+    return isShaderLab(doc) ? pass.segments.map(segment => ({
+        text: text.slice(segment.offset, segment.offset + segment.text.length), offset: segment.offset
+    })) : [{text, offset: 0}];
+}
+
+async function keywordActions(doc: TextDocument, start: number, end: number, token: CancellationToken): Promise<CodeAction[]> {
+    if (!doc.uri.startsWith('file:') || (!isShaderLab(doc) && doc.languageId !== 'hlsl')) return [];
+    const text = doc.getText();
+    const version = doc.version;
+    const pos = doc.positionAt(start);
+    // The declaration or reference must be part of a preprocessor directive.
+    const directive = variantKeywordTokens([{text, offset: 0}]).find(word => word.start <= start && end <= word.end);
+    if (!directive) return [];
+    const pass = await currentPass(doc, start);
+    const contexts = pass ? [pass] : isShaderLab(doc) ? shaderPasses(fileURLToPath(doc.uri), text).filter(context =>
+        context.segments.some(segment => segment.offset <= start && end <= segment.offset + segment.text.length)) : [];
+    const actions: CodeAction[] = [];
+    for (const context of contexts) {
+        const catalog = await variantCatalog(doc, context, token);
+        if (doc.version !== version || token.isCancellationRequested) return [];
+        if (catalog.incomplete) continue;
+        const groups = variantKeywordGroups(directive, catalog.groups).filter(group => group.keywords.includes(directive.name));
+        const selections = variantSelections.get(context.id) ?? {};
+        for (const group of groups) {
+            const enable = !variantGroupState(group, selections[group.id]).enabled.includes(directive.name);
+            const title = `${enable ? 'Enable' : 'Disable'} shader keyword '${directive.name}'` +
+                (groups.length > 1 ? ' · ' + group.pragma + ' ' + group.keywords.join(' ') : '') +
+                (contexts.length > 1 ? ' · ' + context.label : '');
+            const change: VariantKeywordChange = {
+                uri: doc.uri, position: pass ? pos : doc.positionAt(context.offset), version, passId: context.id,
+                groupId: group.id, keyword: directive.name, enable
+            };
+            actions.push({title, kind: CodeActionKind.QuickFix,
+                command: {title, command: setVariantKeywordCommand, arguments: [change]}});
+        }
+    }
+    return actions;
 }
 
 function isPreviewEnabled(doc: TextDocument, pass: ShaderPassContext) {
@@ -391,9 +434,14 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
     const catalog = await variantCatalog(doc, pass, token);
     const remembered = variantSelections.get(pass.id) ?? {};
     const selections: Record<string, string> = {};
+    const suppressedKeywords: Record<string, string[]> = {};
     for (const group of catalog.groups) {
         const choice = remembered[group.id];
-        if (group.keywords.includes(choice) || (group.allowsNone && choice === '')) selections[group.id] = choice;
+        if (choice === undefined) continue;
+        const state = variantGroupState(group, choice);
+        if (state.active && !state.implicit) selections[group.id] = state.active;
+        else if (group.allowsNone) selections[group.id] = '';
+        if (state.suppressed.length) suppressedKeywords[group.id] = state.suppressed;
     }
     const analyzed = isPreviewEnabled(doc, pass) ? await previewInPass(doc, offset, token, pass, catalog) : undefined;
     if (request.version !== undefined && (doc.version !== version || branchLensRevision !== revision || token.isCancellationRequested))
@@ -407,7 +455,30 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
         inactive: (analyzed?.analysis.active?.inactive ?? []).map(range =>
             Range.create(doc.positionAt(range.start), doc.positionAt(range.end))),
         inactiveBranches: request.passId && analyzed ? inactiveVariantDirectives(analyzed.analysis).map(offset => doc.positionAt(offset)) : undefined,
+        keywords: analyzed ? variantKeywordTokens(keywordSegments(doc, pass)).flatMap(keyword => {
+            const status = variantKeywordStatus(keyword, catalog.groups, remembered);
+            return status ? [{range: sourceRange(doc, keyword), status}] : [];
+        }) : undefined,
+        suppressedKeywords,
     };
+});
+
+connection.onRequest(variantRequests.setKeyword, async (request: VariantKeywordChange, token) => {
+    const doc = documents.get(request.uri);
+    if (!doc || !Number.isInteger(request.version) || !request.passId || typeof request.enable !== 'boolean') return false;
+    const pass = await requestedPass(doc, request);
+    if (!pass) return false;
+    const catalog = await variantCatalog(doc, pass, token);
+    if (catalog.incomplete || token.isCancellationRequested || !await requestedPass(doc, request)) return false;
+    const group = catalog.groups.find(candidate => candidate.id === request.groupId && candidate.keywords.includes(request.keyword));
+    if (!group) return false;
+    const selections = variantSelections.get(pass.id) ?? {};
+    const enabled = new Set(variantGroupState(group, selections[group.id]).enabled);
+    if (request.enable) enabled.add(request.keyword);
+    else enabled.delete(request.keyword);
+    variantSelections.set(pass.id, {...selections, [group.id]: [...enabled]});
+    diagnosticContextChanged();
+    return true;
 });
 
 connection.onRequest(variantRequests.selectVariant, async (request: ShaderLocation & VariantSelection, token) => {
@@ -1821,6 +1892,7 @@ connection.onCodeAction(async (request, token) => {
         }
     }
     if (only && !only.includes(CodeActionKind.QuickFix)) return actions;
+    if (invoked) actions.push(...await keywordActions(doc, startOffset, endOffset, token));
     const unused = new Map<number, ReturnType<typeof unusedLocalsInScope>>();
     for (const diagnostic of request.context.diagnostics) {
         if (token.isCancellationRequested) return [];

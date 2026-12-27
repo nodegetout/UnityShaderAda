@@ -2,8 +2,10 @@ import type { Position, Range } from 'vscode-languageserver-types';
 import type { FilteredVariantGroup } from './variantGroups';
 import type { VariantCombinationCount } from './variantCombinations';
 import type { GraphicsApi, PlatformClass, ShaderStage, VariantEnvironment } from './variantEnvironment';
+import type { VariantKeywordStatus } from './variantKeywordTokens';
 
 export const configureInactiveBranchCommand = 'unityShaderAda.configureInactiveBranch';
+export const setVariantKeywordCommand = 'unityShaderAda.setVariantKeyword';
 
 export const variantRequests = {
     passes: 'unityShaderAda/passContexts',
@@ -14,6 +16,7 @@ export const variantRequests = {
     selectVariant: 'unityShaderAda/selectVariant',
     selectTarget: 'unityShaderAda/selectVariantTarget',
     selectMaterial: 'unityShaderAda/selectMaterialVariant',
+    setKeyword: 'unityShaderAda/setVariantKeyword',
 };
 
 export interface ShaderLocation {
@@ -35,6 +38,14 @@ export interface VariantSelection {
     keyword?: string;
 }
 
+export interface VariantKeywordChange extends ShaderLocation {
+    version: number;
+    passId: string;
+    groupId: string;
+    keyword: string;
+    enable: boolean;
+}
+
 export interface PassOption {
     id: string;
     label: string;
@@ -54,6 +65,8 @@ export interface VariantState {
     reachable: boolean;
     inactive: Range[];
     inactiveBranches?: Position[];
+    keywords?: {range: Range; status: VariantKeywordStatus}[];
+    suppressedKeywords?: Record<string, string[]>;
     target?: VariantEnvironment;
 }
 

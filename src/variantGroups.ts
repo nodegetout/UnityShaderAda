@@ -12,6 +12,8 @@ export interface FilteredVariantGroup extends VariantGroup {
     stripped: boolean;
 }
 
+export type VariantSelections = Readonly<Record<string, string | readonly string[]>>;
+
 const keywordName = /^[A-Za-z_]\w*$/;
 const emptyKeyword = /^_+$/;
 const variantPragma = /^(?:shader_feature|multi_compile)(?:_local)?(?:_(?:vertex|fragment|hull|domain|geometry|raytracing))?$/;
@@ -93,12 +95,17 @@ export function applyVariantSkips(groups: readonly VariantGroup[], skippedKeywor
     });
 }
 
-export function selectedVariantMacros(groups: readonly VariantGroup[],
-    selections: Readonly<Record<string, string>>): Map<string, string> {
+export function variantGroupState(group: VariantGroup, selection?: string | readonly string[]) {
+    const requested = new Set(typeof selection === 'string' ? [selection] : selection);
+    const enabled = group.keywords.filter(keyword => requested.has(keyword));
+    const active = enabled[0] ?? (group.allowsNone ? undefined : group.keywords[0]);
+    return {active, enabled, implicit: active !== undefined && !enabled.length, suppressed: enabled.slice(1)};
+}
+
+export function selectedVariantMacros(groups: readonly VariantGroup[], selections: VariantSelections): Map<string, string> {
     const macros = new Map<string, string>();
     for (const group of groups) {
-        const selection = selections[group.id];
-        const keyword = group.keywords.includes(selection) ? selection : group.allowsNone ? '' : group.keywords[0];
+        const keyword = variantGroupState(group, selections[group.id]).active;
         if (keyword) macros.set(keyword, '1');
     }
     return macros;
