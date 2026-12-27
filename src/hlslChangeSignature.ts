@@ -1,7 +1,7 @@
 import {hlslIntrinsic} from './hlslBuiltinReference';
 import {indexHlslFunction, type FunctionOccurrence, type HlslFunctionIndexInputs,
     type HlslFunctionSelection} from './hlslFunctionIndex';
-import {hlslAddParameter} from './hlslAddParameter';
+import {hlslAddParameter, type HlslArgumentConfiguration} from './hlslAddParameter';
 import {hlslSignatureArguments} from './hlslSignatureArgument';
 import {collectSignatureEdits, hasEditableSignature, sameSignatureBindings, signatureSlotRemoval,
     type EditableSignature, type HlslSignaturePlan, type SignatureReplacement} from './hlslSignaturePlan';
@@ -95,7 +95,8 @@ function removeParameter(occurrence: FunctionOccurrence, index: number): Signatu
 }
 
 export async function hlslChangeSignature(sel: HlslFunctionSelection, index: number, file: string,
-    inputs: HlslFunctionIndexInputs, fallback?: HlslFunctionIndexInputs): Promise<HlslSignaturePlan[]> {
+    inputs: HlslFunctionIndexInputs, fallback?: HlslFunctionIndexInputs,
+    configure?: (configuration: HlslArgumentConfiguration) => void): Promise<HlslSignaturePlan[]> {
     if (sel.occurrence.kind === 'entry' || hlslIntrinsic(sel.name) || specialFunctions.test(sel.name)) return [];
     const primary = {...inputs, signature: true};
     let input = primary;
@@ -105,7 +106,7 @@ export async function hlslChangeSignature(sel: HlslFunctionSelection, index: num
         bound = await indexHlslFunction(sel, file, input);
     }
     if (!bound && sel.occurrence.kind === 'call' && !input.cancelled())
-        return hlslAddParameter(sel, index, file, primary, input === primary ? undefined : input);
+        return hlslAddParameter(sel, index, file, primary, input === primary ? undefined : input, configure);
     if (!bound || bound.ambiguous || !bound.safe || bound.definition.kind !== 'declaration' || input.cancelled() ||
         bound.occurrences.some(occurrence => occurrence.kind === 'entry')) return [];
     const parameters = bound.definition.token.parameters;

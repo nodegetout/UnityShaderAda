@@ -1,6 +1,7 @@
 import {hlslExpressionTokens, parseHlslExpression, type HlslExpression} from './hlslExpression';
-import {hlslNumericShape} from './hlslNumericTypes';
-import type {Segment} from './shader';
+import {hlslNumericExpressionEvaluator} from './hlslNumericExpression';
+import {hlslNumericShape, type HlslNumericShape} from './hlslNumericTypes';
+import {withoutComments, type Segment} from './shader';
 import {cleanHlsl} from './hlslSignatures';
 import {hlslLocalProbe, hlslVisibleSymbolLookup} from './sourceSymbols';
 
@@ -10,6 +11,17 @@ interface Argument {
 }
 
 const stableNumeric = /^(?:bool|int|uint|float|double)(?:[2-4](?:x[2-4])?)?$/;
+
+function sameShape(left: HlslNumericShape, right: HlslNumericShape) {
+    return left.kind === right.kind && left.rows === right.rows && left.columns === right.columns;
+}
+
+function canCast(source: HlslNumericShape, destination: HlslNumericShape) {
+    if (source.kind === 'scalar' || sameShape(source, destination)) return true;
+    if (source.kind === 'vector')
+        return destination.kind === 'scalar' || destination.kind === 'vector' && destination.columns <= source.columns;
+    return destination.kind === 'matrix' && destination.rows <= source.rows && destination.columns <= source.columns;
+}
 
 /** Cross-backend evidence for an exact overload match. */
 export function hlslStableSignatureType(type: string, macros: ReadonlySet<string>) {
@@ -32,16 +44,16 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         return parseHlslExpression(tokens, 0, tokens.length);
     }
 
-    function numericLocal(node: HlslExpression) {
-        const binding = probe(node.text, node.start);
+    function numericLocal(node: HlslExpression, position = node.start) {
+        const binding = probe(node.text, position);
         if (!binding.declaration || !binding.function) return;
         const {start, end} = binding.function;
         if (!volatileFunctions.has(start))
             volatileFunctions.set(start, /\bvolatile\b/.test(clean.slice(start - offset, end - offset)));
         if (volatileFunctions.get(start)) return;
-        const symbol = lookup(node.text, node.start);
+        const symbol = lookup(node.text, position);
         if (symbol?.value && !symbol.value.ambiguous && symbol.value.arrayRank >= 0 &&
-            !macros.has(symbol.detail) && hlslNumericShape(symbol.detail)) return symbol;
+            !(symbol.detail.match(/\w+/g) ?? []).some(name => macros.has(name)) && hlslNumericShape(symbol.detail)) return symbol;
     }
 
     function pure(node: HlslExpression, locals: boolean): boolean {
@@ -94,6 +106,23 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
             const type = node && suggest(node);
             if (!node || !type || !hlslStableSignatureType(type, macros)) return;
             return {type, name: node.kind === 'name' ? node.text : undefined, constant: pure(node, false)};
+        },
+        configuredValue(raw: string, position: number, type: string) {
+            const value = raw.trim();
+            const destination = hlslNumericShape(type);
+            if (!destination || macros.has(type) || !value || value.length > 2048 ||
+                /[\r\n#\\]/.test(value) || withoutComments(value) !== value) return;
+            const tokens = hlslExpressionTokens(value, 0);
+            if (tokens.some(token => macros.has(token.text))) return;
+            const node = parseHlslExpression(tokens, 0, tokens.length);
+            if (!node) return;
+            const evaluate = hlslNumericExpressionEvaluator(reference => {
+                const symbol = numericLocal(reference, position);
+                return symbol?.value && {type: symbol.detail, rank: symbol.value.arrayRank};
+            }, new Set(), canCast);
+            const produced = evaluate(node);
+            if (!produced || produced.rank || !sameShape(produced.shape, destination)) return;
+            return produced.fixed && produced.type === type ? value : `(${type})(${value})`;
         }
     };
 }

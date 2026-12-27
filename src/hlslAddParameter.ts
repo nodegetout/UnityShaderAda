@@ -5,9 +5,20 @@ import {collectSignatureEdits, hasEditableSignature, sameSignatureBindings, sign
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
 import {withoutComments} from './shader';
 import {isHlslIdentifierForRename} from './sourceSymbols';
+import type {SourceSnapshot} from './shaderRefactorIndex';
 
 const whitespace = /^[ \t\r\n]*/;
 const lineBreak = /[\r\n]/;
+
+export interface HlslArgumentConfiguration {
+    name: string;
+    functionName: string;
+    type: string;
+    sources: SourceSnapshot[];
+    sites: {source: SourceSnapshot; start: number; end: number; suggested: string}[];
+    configure(values: readonly string[]): Promise<
+        {plan: HlslSignaturePlan} | {message: string; site?: number}>;
+}
 
 function insertItem(occurrence: EditableSignature, index: number, item: string): SignatureReplacement | undefined {
     const {text} = occurrence.source;
@@ -46,7 +57,8 @@ function sameSite(occurrence: FunctionOccurrence, file: string, start: number) {
 }
 
 export async function hlslAddParameter(sel: HlslFunctionSelection, index: number, file: string,
-    primary: HlslFunctionIndexInputs, fallback?: HlslFunctionIndexInputs): Promise<HlslSignaturePlan[]> {
+    primary: HlslFunctionIndexInputs, fallback?: HlslFunctionIndexInputs,
+    configure?: (configuration: HlslArgumentConfiguration) => void): Promise<HlslSignaturePlan[]> {
     if (sel.occurrence.kind !== 'call' || primary.cancelled()) return [];
     const source = await primary.read(file);
     const extra = sel.occurrence.token.arguments[index];
@@ -105,15 +117,17 @@ export async function hlslAddParameter(sel: HlslFunctionSelection, index: number
     const base = proposal.name && isHlslIdentifierForRename(proposal.name) ? proposal.name : 'newParameter';
     let name = base;
     for (let suffix = 2; forbidden.has(name); suffix++) name = base + String(suffix);
-    const parameter = `${proposal.type} ${name}`;
+    const {type} = proposal;
+    const parameter = `${type} ${name}`;
     const otherValue = proposal.constant ? cleanHlsl(source.text.slice(extra.start, extra.end), true).trim().replace(/\s+/g, ' ') :
         `(${proposal.type})0`;
 
-    function planEdits(optional: FunctionOccurrence | undefined) {
+    function planEdits(optional: FunctionOccurrence | undefined, values?: ReadonlyMap<FunctionOccurrence, string>) {
         const edits = collectSignatureEdits(baseline, occurrence => {
             if (!hasEditableSignature(occurrence)) return;
             if (occurrence.kind === 'call' && (optional || sameSite(occurrence, file, sel.offset))) return [];
-            const item = occurrence.kind === 'call' ? otherValue : occurrence === optional ? `${parameter} = ${otherValue}` : parameter;
+            const item = occurrence.kind === 'call' ? values?.get(occurrence) ?? otherValue :
+                occurrence === optional ? `${parameter} = ${otherValue}` : parameter;
             // A portable value in the initiating call can expand differently at
             // another caller or in the header that will hold its default.
             if (hlslTokens(item).some(token => occurrence.macros.has(token[0]))) return;
@@ -138,7 +152,53 @@ export async function hlslAddParameter(sel: HlslFunctionSelection, index: number
     const declarations = baseline.occurrences.filter(item => item.kind === 'declaration');
     const priorDefaults = declarations.filter(item => item.token.parameters.slice(0, index).some(param => param.hasDefault));
     const plans: HlslSignaturePlan[] = [];
+    function makeConfiguration() {
+        const callers = baseline.occurrences.filter(occurrence =>
+            occurrence.kind === 'call' && !sameSite(occurrence, file, sel.offset))
+            .sort((left, right) => left.source.file.localeCompare(right.source.file) || left.token.start - right.token.start);
+        if (!callers.length) return;
+        const sites: HlslArgumentConfiguration['sites'] = [];
+        for (const caller of callers) {
+            if (caller.kind !== 'call' || !hasEditableSignature(caller) || caller.token.arguments.length < index) return;
+            const reader = hlslSignatureArguments(caller.segment, caller.macros);
+            const desired = reader.configuredValue(otherValue, caller.token.start, type) ??
+                reader.configuredValue(`(${type})0`, caller.token.start, type);
+            if (!desired) return;
+            sites.push({
+                source: caller.source.file === file ? originalSource : caller.source,
+                start: originalOffset(caller.source.file, caller.token.start),
+                end: originalOffset(caller.source.file, caller.token.close),
+                suggested: desired
+            });
+        }
+        if (!planEdits(undefined, new Map(callers.map((caller, at) => [caller, sites[at].suggested])))) return;
+        const sources = new Map([[file, originalSource]]);
+        for (const occurrence of baseline.occurrences)
+            if (!sources.has(occurrence.source.file)) sources.set(occurrence.source.file, occurrence.source);
+        return {
+            name, functionName: sel.name, type, sources: [...sources.values()], sites,
+            async configure(values: readonly string[]) {
+                if (values.length !== callers.length) return {message: 'Provide one value for each call.'};
+                const checked = new Map<FunctionOccurrence, string>();
+                for (const [site, caller] of callers.entries()) {
+                    if (!hasEditableSignature(caller)) return {message: 'The call cannot be edited.', site};
+                    const value = hlslSignatureArguments(caller.segment, caller.macros)
+                        .configuredValue(values[site], caller.token.start, type);
+                    if (!value) return {message: `Enter a side-effect-free ${type} expression in scope at this call.`, site};
+                    checked.set(caller, value);
+                }
+                const edits = planEdits(undefined, checked);
+                if (!edits || !await sameSignatureBindings(sel, file, input, baseline, edits, originalOffset))
+                    return {message: 'These values do not preserve the existing overload bindings.'};
+                return {plan: {title: `Add parameter '${name}' with configured arguments`, files: [...edits.values()]}};
+            }
+        } satisfies HlslArgumentConfiguration;
+    }
     if (!priorDefaults.length) {
+        if (configure) {
+            const configuration = makeConfiguration();
+            if (configuration) configure(configuration);
+        }
         const required = planEdits(undefined);
         if (required && await sameSignatureBindings(sel, file, input, baseline, required, originalOffset))
             plans.push({

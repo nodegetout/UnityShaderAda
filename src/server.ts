@@ -1,4 +1,5 @@
 import { readFile, realpath } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -33,6 +34,10 @@ import { findLocalBinding, isHlslIdentifierForRename, renameLocalBinding, visibl
 import { hlslRefactorContext, HlslSource } from './hlslRefactorMacros';
 import { hlslFunctionSelection, hlslPrograms, hlslSignatureSelection, indexHlslFunction } from './hlslFunctionIndex';
 import { hlslChangeSignature } from './hlslChangeSignature';
+import type { HlslArgumentConfiguration } from './hlslAddParameter';
+import type { HlslSignaturePlan } from './hlslSignaturePlan';
+import { configureHlslArgumentsCommand, hlslArgumentRequests, type HlslArgumentChoices, type HlslArgumentOrigin,
+    type HlslArgumentRequest, type HlslArgumentResult } from './hlslArgumentProtocol';
 import { analyzeVariant } from './variantAnalysis';
 import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
 import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros } from './variantGroups';
@@ -808,33 +813,102 @@ async function functionShaderBinding(doc: TextDocument, offset: number, token: C
     return {...workspace, selection, index};
 }
 
-async function signatureActions(doc: TextDocument, start: number, end: number, token: CancellationToken): Promise<CodeAction[]> {
+async function analyzeSignatureActions(doc: TextDocument, start: number, end: number, token: CancellationToken) {
     const segment = refactorSegment(doc, start);
     const selected = segment && hlslSignatureSelection(segment, start);
-    if (!segment || !selected) return [];
+    if (!segment || !selected) return;
     const {selection, parameter} = selected;
-    if (end > selection.occurrence.token.list.slots[parameter].end) return [];
+    if (end > selection.occurrence.token.list.slots[parameter].end) return;
     const workspace = await hlslRefactorWorkspace(doc, segment, start, token, true);
-    if (!workspace) return [];
+    if (!workspace) return;
     const {file, inputs, standaloneInclude, activePrograms} = workspace;
+    let configuration: HlslArgumentConfiguration | undefined;
     const plans = await hlslChangeSignature(selection, parameter, file, inputs,
-        standaloneInclude ? {...inputs, programs: activePrograms} : undefined);
-    if (!plans.length || token.isCancellationRequested) return [];
+        standaloneInclude ? {...inputs, programs: activePrograms} : undefined, value => {configuration = value;});
+    if (token.isCancellationRequested) return;
+    return {workspace, plans, configuration};
+}
+
+type SignatureWorkspace = NonNullable<Awaited<ReturnType<typeof hlslRefactorWorkspace>>>;
+
+function signatureEdit(workspace: SignatureWorkspace, plan: HlslSignaturePlan) {
+    return {documentChanges: plan.files.map(item => {
+        const document = workspace.document(item.source);
+        return TextDocumentEdit.create({uri: workspace.uri(item.source), version: item.source.version},
+            item.replacements.map(edit => TextEdit.replace(sourceRange(document, edit), edit.text)));
+    })};
+}
+
+function argumentChoices(workspace: SignatureWorkspace, configuration: HlslArgumentConfiguration): HlslArgumentChoices {
+    const sites = configuration.sites.map(site => ({
+        uri: workspace.uri(site.source),
+        position: workspace.document(site.source).positionAt(site.start),
+        call: site.source.text.slice(site.start, site.end).replace(/\s+/g, ' ').slice(0, 180),
+        suggested: site.suggested
+    }));
+    const fingerprint = createHash('sha256').update(JSON.stringify([
+        configuration.name, configuration.functionName, configuration.type, sites,
+        configuration.sources.map(source => [source.file, source.text]).sort(([left], [right]) => left.localeCompare(right))
+    ])).digest('hex');
+    return {fingerprint, name: configuration.name, functionName: configuration.functionName, type: configuration.type, sites};
+}
+
+async function signatureActions(doc: TextDocument, start: number, end: number, token: CancellationToken): Promise<CodeAction[]> {
+    const analysis = await analyzeSignatureActions(doc, start, end, token);
+    if (!analysis) return [];
+    const {workspace, plans, configuration} = analysis;
+    if (!plans.length && !configuration) return [];
     const editable = new Set<string>();
-    for (const name of new Set(plans.flatMap(plan => plan.files.map(edit => edit.source.file)))) {
+    const files = [...plans.flatMap(plan => plan.files.map(edit => edit.source.file)),
+        ...(configuration?.sources.map(source => source.file) ?? [])];
+    for (const name of new Set(files)) {
         if (token.isCancellationRequested) return [];
         if (await canRenameShaderSource(workspace.root, name)) editable.add(name);
     }
     if (!await workspace.unchanged()) return [];
-    return plans.filter(plan => plan.files.every(item => editable.has(item.source.file))).map(plan => ({
-        title: plan.title, kind: changeSignatureKind,
-        edit: {documentChanges: plan.files.map(item => {
-            const document = workspace.document(item.source);
-            return TextDocumentEdit.create({uri: workspace.uri(item.source), version: item.source.version},
-                item.replacements.map(edit => TextEdit.replace(sourceRange(document, edit), edit.text)));
-        })}
+    const actions: CodeAction[] = plans.filter(plan => plan.files.every(item => editable.has(item.source.file))).map(plan => ({
+        title: plan.title, kind: changeSignatureKind, edit: signatureEdit(workspace, plan)
     }));
+    if (configuration?.sources.every(source => editable.has(source.file))) {
+        const title = `Configure arguments for '${configuration.name}'`;
+        actions.push({title, kind: changeSignatureKind,
+            command: {title, command: configureHlslArgumentsCommand,
+                arguments: [{uri: doc.uri, version: doc.version, position: doc.positionAt(start)} satisfies HlslArgumentOrigin]}});
+    }
+    return actions;
 }
+
+async function freshArgumentConfiguration(origin: HlslArgumentOrigin, token: CancellationToken) {
+    if (typeof origin?.uri !== 'string' || !Position.is(origin.position) || !Number.isInteger(origin.version)) return;
+    const doc = documents.get(origin.uri);
+    if (!doc || doc.version !== origin.version) return;
+    const offset = doc.offsetAt(origin.position);
+    const data = await analyzeSignatureActions(doc, offset, offset, token);
+    if (!data?.configuration) return;
+    const {workspace, configuration} = data;
+    for (const source of configuration.sources) {
+        if (token.isCancellationRequested || !await canRenameShaderSource(workspace.root, source.file)) return;
+    }
+    if (await workspace.unchanged()) return {workspace, configuration, choices: argumentChoices(workspace, configuration)};
+}
+
+connection.onRequest(hlslArgumentRequests.prepare, async (origin: HlslArgumentOrigin, token) =>
+    (await freshArgumentConfiguration(origin, token))?.choices ?? null);
+
+connection.onRequest(hlslArgumentRequests.configure, async (request: HlslArgumentRequest, token): Promise<HlslArgumentResult> => {
+    const stale = {message: 'The source changed. Run Configure Arguments from the call again.', stale: true as const};
+    if (!request || !Array.isArray(request.values) || !request.values.every(value => typeof value === 'string'))
+        return {message: 'Provide one expression for each call.'};
+    const data = await freshArgumentConfiguration(request.origin, token);
+    if (!data || data.choices.fingerprint !== request.fingerprint) return stale;
+    const result = await data.configuration.configure(request.values);
+    if (!('plan' in result)) return result;
+    if (token.isCancellationRequested || !await data.workspace.unchanged()) return stale;
+    return {edit: signatureEdit(data.workspace, result.plan), sources: data.configuration.sources.map(source => ({
+        uri: data.workspace.uri(source), version: source.version,
+        digest: createHash('sha256').update(source.text).digest('hex')
+    }))};
+});
 
 async function fieldShaderBinding(doc: TextDocument, offset: number, token: CancellationToken, newName?: string) {
     const segment = refactorSegment(doc, offset);
