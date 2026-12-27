@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import {scanHlslFunctionBindings} from './hlslFunctionBindings';
 import {hlslImplicitAccess} from './hlslMethodFields';
+import {hlslMacroReplacementBindings} from './hlslMacroReplacementBindings';
 import {hlslMethodAt, hlslStructs} from './hlslMembers';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
 import {hlslGlobalDeclarations, hlslLocalProbe} from './sourceSymbols';
@@ -11,12 +12,14 @@ import type {Segment} from './shader';
 import {analyzeVariant, type VariantSource} from './variantAnalysis';
 import type {VariantEnvironment} from './variantEnvironment';
 
-interface Site {
+export interface HlslGraphSite {
     file: string;
     name: string;
     start: number;
     end: number;
 }
+
+type Site = HlslGraphSite;
 
 export interface HlslGraphDeclaration extends Site {
     kind: 'variable' | 'type' | 'macro';
@@ -110,6 +113,7 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
     const pendingIncludes = new Map<string, {file: string; specifier: string}>();
     const macroChanges: {name: string; order: number; symbol?: HlslGraphDeclaration}[] = [];
     const activeMacros = new Map<string, HlslGraphDeclaration>();
+    const replacements = hlslMacroReplacementBindings();
     const globals = new Map<string, VisibleDeclaration[]>();
     const unresolved: Site[] = [];
     let order = 0;
@@ -157,38 +161,47 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
                     uncertain.push(site);
                 }
                 macroChanges.push({name, order: line.order, symbol});
-                // The replacement list is evaluated at each expansion. A raw
-                // name there cannot be retargeted from its definition site alone.
                 const parameters = new Set((head[1] ?? '').split(',').map(name => name.trim()));
-                for (const token of tokens) if (token.start >= start + head[0].length && !parameters.has(token.name)) blocked.add(token.name);
+                const body = tokens.filter(token => token.start >= start + head[0].length && !parameters.has(token.name));
+                if (symbol) replacements.define(symbol, body.map(token => ({...toSite(token),
+                    call: /^\s*\(/.test(line.text.slice(token.end - line.start))})), operand.slice(head[0].length).includes('#'));
+                else for (const token of body) blocked.add(token.name);
                 return;
             }
             if (line.kind && !preprocessorOperands.has(line.kind)) return;
+            let opaqueArgumentEnd = 0;
             for (const [index, token] of tokens.entries()) {
                 const site = toSite(token);
                 names.add(site.name);
                 const value = macros.get(site.name);
                 const definition = activeMacros.get(site.name);
                 if (line.kind) sites.push(site);
-                if (line.active === undefined || value === unknownMacro || line.continued) {
-                    if (line.kind || definition || value === unknownMacro) uncertain.push(site);
-                    continue;
-                }
-                if (!definition || value === undefined) continue;
                 const checkDefined = line.kind === 'ifdef' || line.kind === 'ifndef' || line.kind === 'undef' ||
                     tokens[index - 1]?.name === 'defined';
                 const suffix = source.originalText.slice(site.end);
                 const invocation = /^\s*\(/.test(suffix);
-                if (checkDefined || !isFunctionMacro(value) || invocation) occurrences.push({...site, declaration: definition});
-                if (invocation && isFunctionMacro(value) && value.includes('#')) {
+                if (site.start < opaqueArgumentEnd) {
+                    blocked.add(site.name);
+                    if (definition && value !== undefined) uncertain.push(site);
+                    continue;
+                }
+                if (!checkDefined && invocation && isFunctionMacro(value) && value?.includes('#')) {
                     const tail = cleanHlsl(suffix.slice(0, 4096));
                     let depth = 0;
                     for (const argument of hlslTokens(tail)) {
                         if (argument[0] === '(') depth++;
-                        else if (argument[0] === ')') { if (--depth === 0) break; }
-                        else if (identifier.test(argument[0])) blocked.add(argument[0]);
+                        else if (argument[0] === ')' && --depth === 0) {
+                            opaqueArgumentEnd = site.end + argument.index! + 1;
+                            break;
+                        }
                     }
+                    if (depth) opaqueArgumentEnd = site.end + tail.length;
                 }
+                const certain = line.active === true && value !== unknownMacro && !line.continued;
+                if (!certain && (line.kind || definition || value === unknownMacro)) uncertain.push(site);
+                if (!definition || value === undefined || isFunctionMacro(value) && !invocation && !checkDefined) continue;
+                if (certain) occurrences.push({...site, declaration: definition});
+                if (!checkDefined) replacements.expand(definition, macros, activeMacros, certain);
             }
             if (line.kind === 'undef' && tokens[0]) {
                 const name = tokens[0].name;
@@ -196,6 +209,8 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
                 macroChanges.push({name, order: line.order});
             }
         });
+
+    replacements.finish(occurrences, sites, uncertain, blocked);
 
     const chunks: {source: VariantSource; unit: Unit; segment: Segment}[] = [];
     for (const source of analysis.sources) {
@@ -321,7 +336,8 @@ export function hlslGraphOccurrence(graph: HlslSymbolGraph, file: string, offset
 export function indexHlslSymbol(graphs: readonly HlslSymbolGraph[], file: string, offset: number, newName?: string,
     preferred?: HlslGraphOccurrence) {
     const choices = graphs.map(graph => hlslGraphOccurrence(graph, file, offset)).filter(site => site !== undefined);
-    const chosen = preferred ?? (new Set(choices.map(site => siteKey(site.declaration))).size === 1 ? choices[0] : undefined);
+    const chosen = preferred ?? (new Set(choices.map(site => siteKey(site.declaration))).size === 1 && !graphs.some(graph =>
+        graph.uncertain.some(site => site.file === path.normalize(file) && site.start <= offset && offset <= site.end)) ? choices[0] : undefined);
     if (!chosen || chosen.declaration.local) return;
     const identity = siteKey(chosen.declaration);
     const occurrences = new Map<string, HlslGraphOccurrence>();

@@ -787,7 +787,9 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
     const segments = view?.segments ?? visibleSegments(source, offset, isShader);
     if (!segments.length) return;
     const symbolGraphs = await currentHlslSymbolGraphs(doc, offset, token);
-    const symbol = unambiguousHlslSite(symbolGraphs, fileURLToPath(doc.uri), offset);
+    const direct = unambiguousHlslSite(symbolGraphs, fileURLToPath(doc.uri), offset);
+    const symbol = direct ?? (hlslMacroReplacementAt(doc, offset)
+        ? (await projectHlslSymbolBinding(doc, offset, token))?.selection : undefined);
     if (symbol) {
         const declaration = await loadDocument(symbol.declaration.file);
         if (declaration && !token.isCancellationRequested)
@@ -1156,18 +1158,27 @@ function unambiguousHlslSite(graphs: readonly HlslSymbolGraph[], file: string, o
         binding.declaration.start === first.declaration.start) ? first : undefined;
 }
 
+function hlslMacroReplacementAt(doc: TextDocument, offset: number) {
+    const cursor = doc.positionAt(offset);
+    const start = doc.offsetAt(Position.create(cursor.line, 0));
+    const text = doc.getText().slice(start, offset);
+    const directive = /^[ \t]*#[ \t]*define[ \t]+[A-Za-z_]\w*(?:\([^()\r\n]*\))?\s*/.exec(text);
+    return Boolean(directive && directive[0].length < text.length &&
+        (!text.slice(directive[0].length).trimStart().startsWith('(') || directive[0].trimEnd().endsWith(')')));
+}
+
 async function projectHlslSymbolBinding(doc: TextDocument, offset: number, token: CancellationToken, newName?: string) {
     const segment = refactorSegment(doc, offset);
     if (!segment) return;
     const file = fileURLToPath(doc.uri);
     const selection = unambiguousHlslSite(await currentHlslSymbolGraphs(doc, offset, token), file, offset);
-    if (!selection || selection.declaration.local || token.isCancellationRequested) return;
+    if (selection?.declaration.local || !selection && !hlslMacroReplacementAt(doc, offset) || token.isCancellationRequested) return;
     const workspace = await hlslRefactorWorkspace(doc, segment, offset, token, true);
     if (!workspace) return;
     const {read, resolve, cancelled} = workspace.inputs;
-    const canonicalSelection = await read(selection.declaration.file);
-    if (!canonicalSelection) return;
-    const preferred = {...selection, declaration: {...selection.declaration, file: canonicalSelection.file}};
+    const canonicalSelection = selection && await read(selection.declaration.file);
+    const preferred = selection && canonicalSelection &&
+        {...selection, declaration: {...selection.declaration, file: canonicalSelection.file}};
     const graphs: HlslSymbolGraph[] = [];
     for (const program of workspace.inputs.programs) {
         if (cancelled()) return;
@@ -1197,15 +1208,15 @@ async function projectHlslSymbolBinding(doc: TextDocument, offset: number, token
             declaration: occurrence.file === occurrence.declaration.file && occurrence.start === occurrence.declaration.start});
     }
     let materialProperty = false;
-    if (selection.declaration.kind === 'variable') for (const graph of index.related) {
+    if (index.chosen.declaration.kind === 'variable') for (const graph of index.related) {
         if (!/\.shader$/i.test(graph.root)) continue;
         const root = await read(graph.root);
-        if (root && shaderSourceSymbols(root.text, '.shader').some(symbol => symbol.kind === 'property' && symbol.name === selection.name)) {
+        if (root && shaderSourceSymbols(root.text, '.shader').some(symbol => symbol.kind === 'property' && symbol.name === index.chosen.name)) {
             materialProperty = true;
             break;
         }
     }
-    return {...workspace, selection, occurrences, safe: index.safe, conflict: index.conflict, materialProperty};
+    return {...workspace, selection: index.chosen, occurrences, safe: index.safe, conflict: index.conflict, materialProperty};
 }
 
 async function functionShaderBinding(doc: TextDocument, offset: number, token: CancellationToken, wholeProject: boolean,
