@@ -1,0 +1,24 @@
+//! ADA_LIVE;ADA_LEVEL:2
+#pragma kernel LiveKernelA KERNEL_A=1
+#pragma kernel LiveKernelB KERNEL_B=1
+#include "LiveCommentMacros.hlsl"
+
+#if defined(KERNEL_A)
+static const uint KernelATone = 30;
+uint ReadKernelTone() { return KernelATone; }
+#elif defined(KERNEL_B)
+static const uint KernelBTone = 40;
+uint ReadKernelTone() { return KernelBTone; }
+#endif
+
+RWStructuredBuffer<uint> Output;
+
+[numthreads(1, 1, 1)]
+void LiveKernelA(uint3 id : SV_DispatchThreadID) {
+    Output[id.x] = ReadKernelTone() + (uint)ReadLiveTone();
+}
+
+[numthreads(1, 1, 1)]
+void LiveKernelB(uint3 id : SV_DispatchThreadID) {
+    Output[id.x] = ReadKernelTone() + (uint)ReadLiveTone();
+}
