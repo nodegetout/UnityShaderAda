@@ -78,7 +78,31 @@ try {
     mkdirSync(join(assets, 'Editor'), {recursive: true});
     writeFileSync(join(project, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
     writeFileSync(join(project, 'Packages', 'manifest.json'), '{"dependencies":{}}\n');
-    writeFileSync(join(project, 'MacroOperatorCases.json'), JSON.stringify({names: Object.keys(cases)}));
+    const testCompute = group !== 'include';
+    writeFileSync(join(project, 'MacroOperatorCases.json'), JSON.stringify({names: Object.keys(cases), testCompute}));
+    if (testCompute) {
+        writeFileSync(join(assets, 'PasteOperators.compute'), `#pragma kernel LiteralProfile BASE=literal
+#pragma kernel ExpandedProfile BASE=expanded
+#define RAW_CAT(left, right) left ## right
+#define CAT(left, right) RAW_CAT(left, right)
+#define BASE_flag 99
+#define literal_flag 11
+#define expanded_flag 22
+#if RAW_CAT(BASE, _flag) == 11 && CAT(BASE, _flag) == 11
+#define RESULT 11
+#elif RAW_CAT(BASE, _flag) == 22 && CAT(BASE, _flag) == 22
+#define RESULT 22
+#else
+#define RESULT 0
+#endif
+
+RWStructuredBuffer<uint> Output;
+[numthreads(1, 1, 1)]
+void LiteralProfile(uint3 threadID : SV_DispatchThreadID) { Output[threadID.x] = RESULT; }
+[numthreads(1, 1, 1)]
+void ExpandedProfile(uint3 threadID : SV_DispatchThreadID) { Output[threadID.x] = RESULT; }
+`);
+    }
     writeFileSync(join(assets, 'Relative.hlsl'), '#define RESULT 1\n');
     writeFileSync(join(assets, 'AliasSource.hlsl'), '#define RESULT 0\n');
     writeFileSync(join(assets, 'Other.hlsl'), '#define RESULT 1\n');
@@ -98,6 +122,8 @@ try {
 
     const lines = readFileSync(log, 'utf8').split(/\r?\n/);
     const expected = ['UNITY_MACRO_OPERATORS_DEVICE ' + version + ' Metal', 'UNITY_MACRO_OPERATORS_PASS ' + version];
+    if (testCompute) expected.push('UNITY_MACRO_OPERATORS_COMPUTE LiteralProfile value=11',
+        'UNITY_MACRO_OPERATORS_COMPUTE ExpandedProfile value=22');
     for (const marker of expected) {
         if (!lines.includes(marker)) throw new Error('Missing expected Unity result: ' + marker);
     }

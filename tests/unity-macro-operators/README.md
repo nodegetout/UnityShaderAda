@@ -16,4 +16,4 @@ All three listed Editor versions produced the same readbacks.
 - A macro in the right operand expands before joining. A pasted predicate name is rescanned and invoked. Multi-token operands `1 + 2` and `0 * 2` join into `1 + 20 * 2`, yielding 41. An empty left or right argument preserves the nonempty side in the tested wrapper.
 - Ordinary quoted include, an object macro expanding to a quoted relative path, and direct stringification of a relative path all read the expected header. Direct stringification of `AliasSource.hlsl` preserves the literal filename and selects the red header. A two-stage stringification wrapper expands `AliasSource` to `Other` and selects the green header.
 
-These observations cover fixed-arity macro operators and project-local includes in Built-in graphics programs.
+The paste group also dispatches `LiteralProfile` and `ExpandedProfile` kernels with distinct `BASE` pragma values. Both the direct paste and the wrapper must select the same branch for each kernel. The GPU buffer reads `11` and `22`, respectively. The include observations apply to project-local headers in Built-in graphics programs.

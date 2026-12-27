@@ -10,6 +10,7 @@ public static class MacroOperatorSmoke
     private sealed class Matrix
     {
         public string[] names;
+        public bool testCompute;
     }
 
     public static void Run()
@@ -26,6 +27,14 @@ public static class MacroOperatorSmoke
             Debug.Log("UNITY_MACRO_OPERATORS_DEVICE " + Application.unityVersion + " " + SystemInfo.graphicsDeviceType);
             foreach (string name in matrix.names)
                 Debug.Log("UNITY_MACRO_OPERATORS_CASE " + name + " " + Observe(name));
+            if (matrix.testCompute)
+            {
+                var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/PasteOperators.compute");
+                if (shader == null || !SystemInfo.supportsComputeShaders)
+                    throw new InvalidOperationException("Expected an imported Compute shader and a compute-capable device.");
+                ReadCompute(shader, "LiteralProfile", 11);
+                ReadCompute(shader, "ExpandedProfile", 22);
+            }
             Debug.Log("UNITY_MACRO_OPERATORS_PASS " + Application.unityVersion);
             EditorApplication.Exit(0);
         }
@@ -34,6 +43,22 @@ public static class MacroOperatorSmoke
             Debug.LogException(error);
             EditorApplication.Exit(1);
         }
+    }
+
+    private static void ReadCompute(ComputeShader shader, string name, uint expected)
+    {
+        int kernel = shader.FindKernel(name);
+        var values = new[] { uint.MaxValue };
+        using (var buffer = new ComputeBuffer(1, sizeof(uint)))
+        {
+            buffer.SetData(values);
+            shader.SetBuffer(kernel, "Output", buffer);
+            shader.Dispatch(kernel, 1, 1, 1);
+            buffer.GetData(values);
+        }
+        if (values[0] != expected)
+            throw new InvalidOperationException($"Expected {name} to write {expected}, got {values[0]}.");
+        Debug.Log($"UNITY_MACRO_OPERATORS_COMPUTE {name} value={values[0]}");
     }
 
     private static string Observe(string name)
