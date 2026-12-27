@@ -25,6 +25,8 @@
 
 资源编辑沿用原 B 的三项检查，即方法或成员补全、签名提示、错误定位。JetBrains 的 Unity Shader 文档描述语义提示和诊断场景。具体资源 API 以同夹具中可复现的 Rider 行为为对照证据。
 
+[Rider 实际诊断对照和 B 阶段剩余检查](rider-resource-acceptance.md)
+
 | 比较场景 | 当前证据和验收判定 |
 | --- | --- |
 | `Texture2D`／`Texture2DArray` 的 `Sample`、`SampleLevel`、`SampleGrad`、`Load` | 已有 Unity 原生与 VS Code 夹具。逐项比较方法候选、当前参数、返回分量和错误实参。 [纹理采样夹具](../tests/unity-hlsl-texture-sampling/README.md) |
