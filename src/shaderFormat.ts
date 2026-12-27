@@ -83,14 +83,15 @@ function includeGuardOpening(lines: readonly string[]) {
 
     let depth = 1;
     for (const row of rows.slice(2)) {
-        const directive = directiveName.exec(row.code)?.[1];
-        if (!directive) {
+        const match = directiveName.exec(row.code);
+        if (!match) {
             if (row.code.startsWith('#')) return;
             continue;
         }
+        const directive = match[1];
         if (ifDirectives.has(directive)) depth++;
-        if (depth === 1 && (directive === 'else' || directive === 'elif' ||
-            (directive === 'undef' && row.code.split(/[ \t]+/).at(-1) === initial[1]))) return;
+        if (depth === 1 && (directive === 'else' || directive === 'elif')) return;
+        if (directive === 'undef' && /^\w+/.exec(row.code.slice(match[0].length).trim())?.[0] === initial[1]) return;
         if (directive === 'endif' && --depth === 0) {
             return row === rows.at(-1) && !row.continuation && /^#[ \t]*endif$/.test(row.code) ? opening.index : undefined;
         }
