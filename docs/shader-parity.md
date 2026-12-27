@@ -734,3 +734,13 @@ C# 常量标识符、插值表达式和完整符号绑定仍待验收。
 扩展目前优先处理可直接追踪的宏替换列表。依赖参数生成的标记，以及命名空间、枚举和通用类型诊断仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-macro-replacement-symbols/README.md)
+
+## 0.80.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 源码文档注释 | 隔离 VS Code 插入触发字符形成 `///` 和 `//*`，验证光标落点、函数参数及返回值、全局变量和结构体字段。行末内联注释保留正常键入行为。XML 和 Doxygen 函数文档覆盖跨 include 悬停和签名提示。ShaderLab 属性与普通 HLSL 函数宏覆盖注释生成和悬停。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 编译 VS Code 保存的头文件，均读回 `RGBA(64,255,0,255)`。 |
+| 命名空间与枚举实机基线 | 这三版 Metal Editor 接受夹具中的命名空间限定类型、变量和函数，以及对限定结构体的 `typedef`。同一夹具的普通 `enum`、`enum class`、`enum struct`、命名空间别名和 C++ `using` 型别别名分别触发编译错误。编辑器的命名空间绑定仍待实现。 |
+
+[文档注释复现](../tests/unity-hlsl-doc-generation/README.md) · [命名类型实机夹具](../tests/unity-hlsl-named-types/README.md)

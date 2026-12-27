@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.80.0 Shader 源码文档注释
+
+在受支持的声明上方键入 `///` 或 `//*`，VS Code 会生成 XML 或 Doxygen 文档注释，并把光标放在说明行。函数模板包含参数和非 `void` 返回值。悬停和签名帮助可读取已有注释中的说明、参数及返回值，ShaderLab 属性和普通宏也可显示源码文档。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-doc-generation/README.md)
+
 ### 0.79.0 HLSL 宏替换列表的符号绑定
 
 `#define` 替换列表中的宏名称按实际调用位置绑定。对象式别名和嵌套转发可跳转到调用时可见的定义，引用和重命名使用同一绑定。同一片段在不同调用处绑定不同定义，或涉及依赖原始拼写的字符串化和标记拼接时，保留不确定状态。
