@@ -3,7 +3,7 @@ const path = require('node:path');
 const {test} = require('node:test');
 const {hlslFunctionSelection, partialHlslFunctionSelection, hlslPrograms, indexHlslFunction} = require('../out/hlslFunctionIndex');
 
-async function fixture(body, partial = true) {
+async function fixture(body, partial = true, options = {}) {
     const main = path.resolve('fixture', 'Main.compute');
     const header = path.resolve('fixture', 'Mix.hlsl');
     const definitions = [
@@ -23,18 +23,19 @@ async function fixture(body, partial = true) {
     const programs = hlslPrograms(main, source);
     const select = partial ? partialHlslFunctionSelection : hlslFunctionSelection;
     const chosen = select(segment, caret);
+    if (options.protected && !chosen) return;
     assert.ok(chosen);
     const result = await indexHlslFunction(chosen, main, {
         programs,
         async read(file) { return snapshots.get(file); },
         async resolve(_from, specifier) { return specifier === 'Mix.hlsl' ? header : undefined; },
         cancelled: () => false,
-        includeCandidates: true,
+        includeCandidates: options.includeCandidates ?? true,
         editorIncludes: false
-    });
+    }, options.newName);
     assert.equal(snapshots.get(main).text, source);
     assert.equal(programs[0].segments[0].text, source);
-    assert.ok(result);
+    if (!options.protected) assert.ok(result);
     return result;
 }
 
@@ -57,4 +58,15 @@ test('preserves visible overloads for an unknown argument and keeps complete cal
     assert.equal(complete.ambiguous, false);
     assert.equal(complete.definition.token.parameters[0].type, 'float2');
     assert.deepEqual(firstTypes(complete), ['float', 'float2']);
+});
+
+test('does not prove macro-qualified or inactive prefixes or expose them to rename', async () => {
+    const macro = await fixture('#define TARGET First\nvoid Run(float local) { TARGET::Mix(local, |; }', true, {protected: true});
+    assert.ok(!macro?.active);
+    const inactive = await fixture(
+        'void Run(float2 local) {\n#if 0\nFirst::Mix(local, |;\n#endif\n}', true, {protected: true});
+    assert.ok(!inactive?.active);
+    const rename = await fixture('void Run(float2 local) { First::Mix(local, |; }', true,
+        {protected: true, includeCandidates: false, newName: 'RenamedMix'});
+    assert.equal(rename, undefined);
 });
