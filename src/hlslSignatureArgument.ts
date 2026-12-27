@@ -156,6 +156,15 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
             const node = expression(argument);
             return node && writable(node);
         },
+        vectorTemporary(argument: Argument) {
+            let node = expression(argument);
+            while (node?.kind === 'group') node = node.children[0];
+            return node?.kind === 'constructor' && hlslNumericShape(node.text)?.kind === 'vector';
+        },
+        macroArgument(argument: Argument) {
+            const raw = clean.slice(argument.start - offset, argument.end - offset);
+            return (raw.match(/[A-Za-z_]\w*/g) ?? []).some(name => macros.has(name));
+        },
         suggestedParameter(argument: Argument) {
             const node = expression(argument);
             const type = node && suggest(node);

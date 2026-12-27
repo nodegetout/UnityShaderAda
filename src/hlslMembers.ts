@@ -6,6 +6,7 @@ export interface HlslMemberAccess {
     receiverOffset: number;
     receiverIndices?: number;
     receiverCall?: true;
+    receiverStart?: number;
     parents?: {name: string; indices: number}[];
     prefix: string;
     start: number;
@@ -80,7 +81,7 @@ function receiverOpener(source: string, clean: string, tokens: Tokens, close: nu
 }
 
 function receiverPath(source: string, clean: string, tokens: Tokens, dot: number) {
-    const parts: {name: string; offset: number; indices: number; call?: true}[] = [];
+    const parts: {name: string; offset: number; indices: number; call?: true; start?: number}[] = [];
     let index = dot - 1;
     let nextOffset = tokens[dot].index;
     while (index >= 0 && parts.length < maxPathParts) {
@@ -108,6 +109,18 @@ function receiverPath(source: string, clean: string, tokens: Tokens, dot: number
             !horizontalSpace.test(source.slice(part.index + part[0].length, nextOffset))) return;
         parts.push({name: part[0], offset: part.index, indices: count, ...(call ? {call: true} : {})});
         const previous = tokens[index - 1];
+        if (previous?.[0] === '::' && call) {
+            let first = index;
+            while (tokens[first - 1]?.[0] === '::') {
+                first--;
+                const qualifier = tokens[first - 1];
+                if (!identifier.test(qualifier?.[0] ?? '') || reserved.test(qualifier[0])) break;
+                first--;
+            }
+            if (['.', '->'].includes(tokens[first - 1]?.[0] ?? '')) return;
+            parts[parts.length - 1].start = tokens[first].index;
+            return parts.reverse();
+        }
         if (previous?.[0] === '->' || previous?.[0] === '::' || (call && previous?.[0] === '.')) return;
         if (previous?.[0] !== '.') return parts.reverse();
         if (!horizontalSpace.test(source.slice(previous.index + 1, part.index))) return;
@@ -139,6 +152,7 @@ function memberAtDot(segment: Segment, clean: string, tokens: Tokens, dot: numbe
     if (!path) return;
     const [root, ...parents] = path;
     return {receiver: root.name, receiverOffset: segment.offset + root.offset,
+        ...(root.start === undefined ? {} : {receiverStart: segment.offset + root.start}),
         prefix: segment.text.slice(start, cursor), start: segment.offset + start, end: segment.offset + end,
         ...(root.indices ? {receiverIndices: root.indices} : {}),
         ...(root.call ? {receiverCall: true} : {}),
