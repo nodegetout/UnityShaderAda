@@ -54,12 +54,26 @@ exports.run = async () => {
     const editor = await vscode.window.showTextDocument(header);
     await vscode.extensions.getExtension('nodegetout.unity-shader-ada').activate();
 
-    await generate(editor, 'float GeneratedTone(float intensity, float bias)', '/',
-        text => /<summary>[\s\S]*<param name="intensity">[\s\S]*<param name="bias">[\s\S]*<returns>/.test(text));
-    await generate(editor, '    float weight;', '*',
-        text => /(?:@|\\)brief\b/.test(text));
-    await generate(editor, 'static const float GeneratedGain = 0.5;', '/',
-        text => /<summary>[\s\S]*<\/summary>/.test(text));
+    const xml = await generate(editor, 'float GeneratedTone(float intensity, float bias)', '/',
+        text => text.includes('<returns>'));
+    assert.equal(xml, [
+        '/// <summary>',
+        '/// ',
+        '/// </summary>',
+        '/// <param name="intensity"></param>',
+        '/// <param name="bias"></param>',
+        '/// <returns></returns>',
+        ''
+    ].join('\n'));
+    assert.equal(editor.selection.isEmpty, true);
+    assert.equal(header.lineAt(editor.selection.active.line).text, '/// ');
+    assert.equal(editor.selection.active.character, 4);
+
+    const field = await generate(editor, '    float weight;', '*', text => text.includes('@brief'));
+    assert.equal(field, ['    /**', '     * @brief ', '     */', ''].join('\n'));
+    const global = await generate(editor, 'static const float GeneratedGain = 0.5;', '/',
+        text => text.includes('</summary>'));
+    assert.equal(global, ['/// <summary>', '/// ', '/// </summary>', ''].join('\n'));
 
     const inlineBefore = header.getText();
     const inlineLine = header.positionAt(inlineBefore.indexOf('float InlineControl')).line;
