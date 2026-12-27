@@ -3,6 +3,7 @@ import {scanHlslFunctionBindings} from './hlslFunctionBindings';
 import {hlslImplicitAccess} from './hlslMethodFields';
 import {hlslMacroReplacementBindings} from './hlslMacroReplacementBindings';
 import {hlslMethodAt, hlslStructs} from './hlslMembers';
+import {hlslNamespaceQualifier, hlslNamespaceScopes} from './hlslNamespaces';
 import {cleanHlsl, hlslTokens} from './hlslSignatures';
 import {hlslGlobalDeclarations, hlslLocalProbe} from './sourceSymbols';
 import type {ShaderPassContext} from './passContexts';
@@ -62,7 +63,7 @@ export interface HlslSymbolGraph {
     macroNames: ReadonlySet<string>;
     possibleIncludes: ReadonlySet<string>;
     complete: boolean;
-    visibleAt(file: string, offset: number): HlslGraphDeclaration[];
+    visibleAt(file: string, offset: number, qualifier?: string): HlslGraphDeclaration[];
 }
 
 interface GraphOptions {
@@ -78,6 +79,7 @@ const workspaceMacro = /^(?:UNITY_|SHADER_|__)/;
 const binaryOperator = new Set(['+', '-', '*', '/', '%']);
 
 const siteKey = ({file, start}: Site) => file + '\0' + start;
+const qualifiedName = (scope: string, name: string) => scope ? scope + '::' + name : name;
 const activeBefore = (binding: VisibleDeclaration, order: number, offset: number) =>
     binding.order < order || binding.order === order && binding.symbol.start <= offset;
 
@@ -117,6 +119,7 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
     const activeMacros = new Map<string, HlslGraphDeclaration>();
     const replacements = hlslMacroReplacementBindings();
     const globals = new Map<string, VisibleDeclaration[]>();
+    const globalNames = new Set<string>();
     const unresolved: Site[] = [];
     let order = 0;
 
@@ -214,13 +217,20 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
 
     replacements.finish(occurrences, sites, uncertain, dormant, blocked);
 
-    const chunks: {source: VariantSource; unit: Unit; segment: Segment}[] = [];
+    const chunks: {source: VariantSource; unit: Unit; scopes: ReturnType<typeof hlslNamespaceScopes>}[] = [];
+    const namespaces = new Map<string, number>();
     for (const source of analysis.sources) {
         for (const segment of source.segments) {
             const unit = units.get(source)?.get(segment.offset);
             if (!unit || cancelled()) continue;
-            chunks.push({source, unit, segment});
-            for (const item of hlslGlobalDeclarations(segment)) {
+            const scopes = hlslNamespaceScopes(segment);
+            chunks.push({source, unit, scopes});
+            for (const scope of scopes) {
+                const where = lineAt(unit.lines, scope.segment.offset);
+                if (scope.path && where?.active === true)
+                    namespaces.set(scope.path, Math.min(namespaces.get(scope.path) ?? Infinity, where.order));
+            }
+            for (const {path, segment} of scopes) for (const item of hlslGlobalDeclarations(segment)) {
                 const where = lineAt(unit.lines, item.start);
                 if (!where) continue;
                 const site = {...item, file: source.file};
@@ -230,9 +240,11 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
                     continue;
                 }
                 const symbol = declare(site, item.kind, item.detail);
-                const entries = globals.get(item.name) ?? [];
+                const key = qualifiedName(path, item.name);
+                const entries = globals.get(key) ?? [];
                 entries.push({symbol, order: where.order});
-                globals.set(item.name, entries);
+                globals.set(key, entries);
+                globalNames.add(item.name);
             }
         }
     }
@@ -240,13 +252,35 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
     const macroNames = new Set(macroChanges.map(change => change.name));
     const macroSites = new Set(occurrences.filter(item => item.declaration.kind === 'macro').map(siteKey));
     const declaredSites = new Set(declarations.map(siteKey));
-    const definitionAt = (name: string, line: Line, offset: number) => {
+    const bindingsAt = (name: string, line: Line, offset: number) => {
         const matches = (globals.get(name) ?? []).filter(binding => activeBefore(binding, line.order, offset));
-        const unique = new Map(matches.map(({symbol}) => [siteKey(symbol), symbol]));
-        return unique.size === 1 ? unique.values().next().value : undefined;
+        return new Map(matches.map(({symbol}) => [siteKey(symbol), symbol]));
     };
-    for (const {source, unit, segment} of chunks) {
+    const scopeAt = (scopes: ReturnType<typeof hlslNamespaceScopes>, offset: number) => scopes.findLast(scope =>
+        scope.segment.offset <= offset && offset <= scope.segment.offset + scope.segment.text.length) ?? scopes[0];
+    const enclosing = (scope: string) => {
+        const parts = scope ? scope.split('::') : [];
+        return Array.from({length: parts.length + 1}, (_, depth) => parts.slice(0, parts.length - depth).join('::'));
+    };
+    const namespaceAt = (qualifier: string, scope: string, line: Line) => {
+        if (qualifier.startsWith('::')) {
+            const absolute = qualifier.slice(2);
+            return !absolute || (namespaces.get(absolute) ?? Infinity) <= line.order ? absolute : undefined;
+        }
+        return enclosing(scope).map(parent => qualifiedName(parent, qualifier)).find(name =>
+            (namespaces.get(name) ?? Infinity) <= line.order);
+    };
+    const definitionAt = (name: string, line: Line, offset: number, scope: string, qualifier?: string) => {
+        const namespace = qualifier === undefined ? undefined : namespaceAt(qualifier, scope, line);
+        const owners = qualifier === undefined ? enclosing(scope) : namespace === undefined ? [] : [namespace];
+        for (const owner of owners) {
+            const unique = bindingsAt(qualifiedName(owner, name), line, offset);
+            if (unique.size) return unique.size === 1 ? unique.values().next().value : undefined;
+        }
+    };
+    for (const {source, unit, scopes} of chunks) for (const scope of scopes) {
         if (cancelled()) break;
+        const {segment} = scope;
         const clean = cleanHlsl(segment.text);
         const tokens = hlslTokens(clean);
         const structs = hlslStructs(segment);
@@ -262,24 +296,27 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
             if (!identifier.test(token[0])) continue;
             const site = tokenSite(token);
             const where = lineAt(unit.lines, site.start);
-            if (!where || where.active === false || macroSites.has(siteKey(site)) || declaredSites.has(siteKey(site))) continue;
+            if (!where || where.active === false || scopeAt(scopes, site.start) !== scope ||
+                macroSites.has(siteKey(site)) || declaredSites.has(siteKey(site))) continue;
             const before = tokens[index - 1]?.[0];
             const after = tokens[index + 1]?.[0];
             if (before !== '.' && before !== '->') names.add(site.name);
-            if (before === '.' || before === '->' || before === '::' || after === '::' ||
+            if (before === '.' || before === '->' || before === 'namespace' || after === '::' ||
                 fields.has(site.start) || labels.has(site.start) || /^SV_/i.test(site.name)) continue;
             sites.push(site);
-            const definition = definitionAt(site.name, where, site.start);
+            const qualifier = hlslNamespaceQualifier(tokens, index);
+            const definition = definitionAt(site.name, where, site.start, scope.path, qualifier);
             if (where.active === undefined) {
                 uncertain.push(site);
                 continue;
             }
             const sibling = tokens[index - 2];
             const plainOperand = Boolean(sibling && binaryOperator.has(before) && [';', ')'].includes(after) &&
-                definitionAt(sibling[0], where, segment.offset + sibling.index!)?.kind === 'variable');
-            if (!definition && !plainOperand && !(globals.has(site.name) || activeMacros.has(site.name) || macroNames.has(site.name))) continue;
+                definitionAt(sibling[0], where, segment.offset + sibling.index!, scope.path,
+                    hlslNamespaceQualifier(tokens, index - 2))?.kind === 'variable');
+            if (!definition && !plainOperand && !(globalNames.has(site.name) || activeMacros.has(site.name) || macroNames.has(site.name))) continue;
             const local = probe(site.name, site.start);
-            if (local.declaration && !local.nonValue) {
+            if (qualifier === undefined && local.declaration && !local.nonValue) {
                 const declaration = {...local.declaration, file: site.file, name: site.name, kind: 'variable' as const,
                     detail: 'HLSL local', local: true as const};
                 occurrences.push({...site, declaration});
@@ -287,26 +324,30 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
             }
             if (definition?.kind === 'variable' && !local.nonValue && after !== '(') {
                 const method = hlslMethodAt(segment, site.start, structs);
-                if (method?.owner.fields.some(field => field.name === site.name) && hlslImplicitAccess(method, site.start)) continue;
+                if (qualifier === undefined && method?.owner.fields.some(field => field.name === site.name) && hlslImplicitAccess(method, site.start)) continue;
                 occurrences.push({...site, declaration: definition});
-            } else if (definition?.kind === 'type' && (local.nonValue || before === '(' || after === '(' || identifier.test(after ?? '') ||
+            } else if (definition?.kind === 'type' && (qualifier !== undefined || local.nonValue || before === '(' || after === '(' || identifier.test(after ?? '') ||
                 before === '<' || before === ',' || before === 'typedef' || before === 'struct')) {
                 occurrences.push({...site, declaration: definition});
             } else if (plainOperand && !definition && local.function && !functionNames.has(site.name) && !workspaceMacro.test(site.name) &&
-                !globals.has(site.name) && !macroNames.has(site.name)) unresolved.push(site);
+                !globalNames.has(site.name) && !macroNames.has(site.name)) unresolved.push(site);
         }
     }
 
-    function visibleAt(file: string, offset: number) {
+    function visibleAt(file: string, offset: number, qualifier?: string) {
         const candidates = chunks.filter(chunk => chunk.source.file === path.normalize(file))
-            .map(chunk => lineAt(chunk.unit.lines, offset)).filter(line => line !== undefined);
-        if (candidates.length !== 1 || candidates[0].active === false) return [];
-        const where = candidates[0];
+            .flatMap(chunk => {
+                const line = lineAt(chunk.unit.lines, offset);
+                return line ? [{line, scope: scopeAt(chunk.scopes, offset).path}] : [];
+            });
+        if (candidates.length !== 1 || candidates[0].line.active === false) return [];
+        const {line: where, scope} = candidates[0];
         const visible = new Map<string, HlslGraphDeclaration>();
-        for (const name of globals.keys()) {
-            const definition = definitionAt(name, where, offset);
+        for (const name of globalNames) {
+            const definition = definitionAt(name, where, offset, scope, qualifier);
             if (definition) visible.set(name, definition);
         }
+        if (qualifier !== undefined) return [...visible.values()];
         const macros = new Map<string, HlslGraphDeclaration>();
         for (const change of macroChanges) {
             if (change.order >= where.order) break;
@@ -322,7 +363,7 @@ export async function buildHlslSymbolGraph(pass: ShaderPassContext,
         const target = await resolve(file, specifier);
         if (target) possibleIncludes.add(path.normalize(target));
     }
-    const unsupported = chunks.some(({segment}) => /\b(?:namespace|enum|class|interface|using)\b/.test(cleanHlsl(segment.text)));
+    const unsupported = chunks.some(({scopes}) => /\b(?:namespace\s+\w+\s*=|enum\b|class\b|interface\b|using\b)/.test(cleanHlsl(scopes[0].segment.text)));
     return {root: path.normalize(pass.file), declarations, occurrences, sites, uncertain, dormant, blocked, names,
         macroNames: declaredMacros, possibleIncludes,
         unresolved: analysis.complete && !uncertain.length && !unsupported ? unresolved : [], complete: analysis.complete, visibleAt};

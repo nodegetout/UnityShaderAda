@@ -21,6 +21,7 @@ import { bindHlslMember, HlslMemberSource } from './hlslMemberBindings';
 import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import {hlslDocumentationAt} from './hlslDocumentation';
+import {hlslNamespaceCompletion} from './hlslNamespaces';
 import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
 import { variantArgumentContexts } from './variantArgumentDiagnostics';
@@ -1925,6 +1926,18 @@ connection.onCompletion(async (request, token) => {
         return binding?.fields.filter(field => field.name.startsWith(member.prefix)).map(field => ({
             label: field.name, kind: CompletionItemKind.Field, detail: field.type, textEdit: TextEdit.replace(range, field.name)
         })) ?? [];
+    }
+    const qualified = active && doc.uri.startsWith('file:') && hlslNamespaceCompletion(source, offset, active);
+    if (qualified) {
+        const file = fileURLToPath(doc.uri);
+        const graphs = await currentHlslSymbolGraphs(doc, offset, token);
+        if (token.isCancellationRequested) return [];
+        const lists = graphs.map(graph => graph.visibleAt(file, offset, qualified.qualifier));
+        const range = sourceRange(doc, qualified);
+        return (lists[0] ?? []).filter(item => item.name.startsWith(qualified.prefix) && lists.every(list =>
+            list.some(other => other.file === item.file && other.start === item.start))).map(item => ({label: item.name,
+            kind: item.kind === 'type' ? CompletionItemKind.Struct : CompletionItemKind.Variable,
+            detail: item.detail, textEdit: TextEdit.replace(range, item.name)}));
     }
     const variant = view && evaluated ? {
         macros: view.cursorMacros,
