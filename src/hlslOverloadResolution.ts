@@ -54,6 +54,7 @@ export function rankHlslOverloads<T extends Overload>(candidates: readonly T[], 
     const matchingArity = candidates.flatMap(candidate => {
         if (candidate.parameters.length < types.length || !partial &&
             candidate.parameters.slice(types.length).some(parameter => !parameter.hasDefault)) return [];
+        // Unity prunes an out candidate for a vector constructor temporary.
         const ranks = types.map((type, index) => vectorTemporaries?.[index] && candidate.parameters[index].qualifier === 'out'
             ? 'incompatible' as const : conversion(type, candidate.parameters[index], writable?.[index]));
         return [{candidate, ranks}];

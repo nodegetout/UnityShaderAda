@@ -850,3 +850,11 @@ Unity 2022.3.62f3、6.7.1f1、7.0.0b2 的 Metal Editor 对 36 个探针得出一
 Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 使用同源的 13 个探针。6 个合法用例通过 GPU 读回，7 个诊断用例的错误信息与文件行号一致。Unity 的 `ShaderMessage` 在这三版未返回列号，精确范围由 VS Code 宿主用源码标记验证。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-alias-members/README.md)
+
+## 0.92.0 验收进展
+
+重载返回值的成员补全与签名及 F12 共用重载绑定。隔离 VS Code 验证限定调用、向量隐式转换、可写 `out` 与向量构造临时值对返回类型的影响。静态错误分别定位到完整调用、唯一不兼容实参或歧义的函数名，未知参数类型和宏实参保留判断。
+
+Unity 2022.3.62f3、6.7.1f1、7.0.0b2 的 Metal Editor 使用 16 个同源探针，9 个合法用例的 GPU 读回结果一致，7 个错误用例的主诊断均定位到同一标记行。Unity 的 `ShaderMessage` 在这些用例未返回列号，VS Code 的字符范围由宿主测试验证。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-overload-return/README.md)

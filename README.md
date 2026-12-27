@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.92.0 HLSL 重载返回值与调用诊断
+
+调用的重载确定后，成员补全跟随对应的结构体返回值或向量宽度，支持命名空间限定调用。可以证明参数数量不符时，Problems 标记完整调用。可以定位到单个不兼容实参时，标记实参。重载歧义标记函数名。依赖未确定宏或参数类型的调用保留候选。
+
+[VS Code 与 Unity 复现](tests/unity-hlsl-overload-return/README.md)
+
 ### 0.91.0 HLSL 别名成员补全和错误定位
 
 通过 include 声明的结构体别名可以补全多层字段和已知函数返回值的成员。向量别名按底层向量的宽度建议可用分量。编辑器将不存在的字段、无效分量及重复写入定位到各自的成员标记，将无效的向量扩宽定位到赋值右侧。无法确定结构体成员时会保留判断。
