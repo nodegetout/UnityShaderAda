@@ -62,6 +62,40 @@ async function lenses(doc, expected, absent = []) {
     return output;
 }
 
+async function sharedBlockLenses(doc, expected) {
+    const branches = new Set(['EMBEDDED_ON', 'EMBEDDED_OFF'].map(tag => branchLine(doc, tag)));
+    const instanceKey = (line, passId) => line + ':' + passId;
+    const wanted = expected.map(([tag, pass]) => instanceKey(branchLine(doc, tag), pass.id)).sort();
+    const deadline = Date.now() + 10000;
+    let items;
+    let received;
+    do {
+        items = (await vscode.commands.executeCommand('vscode.executeCodeLensProvider', doc.uri, 100) ?? [])
+            .filter(item => item.command?.command === configure && branches.has(item.range.start.line));
+        received = items.map(item => instanceKey(item.range.start.line, item.command.arguments[0].passId)).sort();
+        if (JSON.stringify(received) === JSON.stringify(wanted)) break;
+        await delay(70);
+    } while (Date.now() < deadline);
+    assert.deepEqual(received, wanted, 'The shared block must show one lens for each inactive Pass');
+    const byPass = new Map();
+    for (const [tag, pass] of expected) {
+        const line = branchLine(doc, tag);
+        const lens = items.find(item => item.range.start.line === line && item.command.arguments[0].passId === pass.id);
+        assert.equal(lens.command.title, 'Inactive in ' + pass.label + ' · Configure variant');
+        assert.equal(lens.command.arguments.length, 1);
+        const [target] = lens.command.arguments;
+        assert.equal(target.uri, doc.uri.toString());
+        assert.equal(target.version, doc.version);
+        assert.equal(target.branch.line, line);
+        const contextOffset = doc.offsetAt(new vscode.Position(target.position.line, target.position.character));
+        const program = pass.segments[0];
+        assert.ok(contextOffset >= program.offset && contextOffset < program.offset + program.text.length,
+            'A shared-block lens must carry a position inside its program');
+        byPass.set(pass.id, lens);
+    }
+    return byPass;
+}
+
 function activate(lens, keyword) {
     return vscode.commands.executeCommand(lens.command.command, ...lens.command.arguments, {groupId, keyword});
 }
@@ -72,7 +106,8 @@ exports.run = async () => {
     const shader = await open('VariantBranchLens.shader');
     const include = await open('BranchLensShared.hlsl');
     const compute = await open('BranchLensCompute.compute');
-    const original = new Map([shader, include, compute].map(doc => [doc, readFileSync(doc.uri.fsPath)]));
+    const embedded = await open('EmbeddedBranchLens.shader');
+    const original = new Map([shader, include, compute, embedded].map(doc => [doc, readFileSync(doc.uri.fsPath)]));
     const extension = vscode.extensions.getExtension('nodegetout.unity-shader-ada');
     await extension.activate();
     const {shaderPasses} = require(join(extension.extensionPath, 'out/passContexts'));
@@ -121,6 +156,19 @@ exports.run = async () => {
     assert.equal(await command('selectComputeKernel', {name: 'CSMain'}), true);
     assert.equal(await command('selectVariant', {mode: 'default'}), true);
     await lenses(compute, [['COMPUTE_ON']], ['COMPUTE_OFF', 'UNKNOWN_ON', 'UNKNOWN_OFF']);
+
+    const embeddedEditor = await vscode.window.showTextDocument(embedded);
+    const embeddedPasses = new Map(shaderPasses(embedded.uri.fsPath, embedded.getText()).map(pass => [pass.passName, pass]));
+    const embeddedA = embeddedPasses.get('EmbeddedA');
+    const embeddedB = embeddedPasses.get('EmbeddedB');
+    assert.ok(embeddedA && embeddedB);
+    focus(embeddedEditor, 'EMBEDDED_A');
+    assert.equal(await command('selectVariant', {mode: 'default'}), true);
+    focus(embeddedEditor, 'EMBEDDED_B');
+    assert.equal(await command('selectVariant', {mode: 'default'}), true);
+    const embeddedLenses = await sharedBlockLenses(embedded, [['EMBEDDED_ON', embeddedA], ['EMBEDDED_ON', embeddedB]]);
+    assert.equal(await activate(embeddedLenses.get(embeddedA.id), 'FEATURE_ON'), true);
+    await sharedBlockLenses(embedded, [['EMBEDDED_OFF', embeddedA], ['EMBEDDED_ON', embeddedB]]);
 
     for (const [doc, bytes] of original) {
         assert.equal(doc.getText(), bytes.toString());
