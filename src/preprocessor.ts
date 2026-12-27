@@ -112,7 +112,7 @@ interface Frame {
 }
 
 export async function analyzePreprocessor(source: string, initial: ReadonlyMap<string,string>,
-    include?: (specifier: string, offset: number, macros: ReadonlyMap<string,string>) => Promise<ReadonlyMap<string,string> | undefined>,
+    include?: (specifier: string, offset: number, macros: ReadonlyMap<string,string>, pragmas: boolean) => Promise<ReadonlyMap<string,string> | undefined>,
     captureOffset?: number) {
     let macros = new Map(initial);
     const macroNames = new Set(macros.keys());
@@ -178,7 +178,7 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
         } else if (active !== false && include && (kind === 'include' || kind === 'include_with_pragmas')) {
             const locator = /^(?:"([^"]+)"|<([^>]+)>)$/.exec(argument);
             const result = active === true && locator &&
-                await include(locator[1] ?? locator[2], start + original.indexOf('#'), new Map(macros));
+                await include(locator[1] ?? locator[2], start + original.indexOf('#'), new Map(macros), kind === 'include_with_pragmas');
             if (result) macros = new Map(result);
             else complete = false;
         }

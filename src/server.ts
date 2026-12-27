@@ -63,7 +63,8 @@ import { inactiveInAllSyntaxCopies, variantDelimiterIssues, variantSyntaxCopies,
 import { shaderTagsFormattingEdits } from './shaderTagsFormatting';
 import { macEditorIncludes, windowsEditorIncludes } from './hub';
 import { readPipelineContext } from './pipeline';
-import { shaderEntries } from './entries';
+import { canCheckStaticEntries, shaderProgramEntries } from './entries';
+import { agreedMissingEntries, variantEntryStates, type EntryLocation, type EntryState } from './variantEntryDiagnostics';
 import { compatibilityIssues } from './compatibility';
 import { enclosingWorkspace, findUnityProject, readEditorVersion } from './editor';
 import { unityVersionMacro } from './unityVersionMacro';
@@ -2013,6 +2014,19 @@ connection.languages.diagnostics.on(async (request, token) => {
         const source = withoutComments(original);
         const file = path.normalize(fileURLToPath(doc.uri));
         const shaderlab = isShaderLab(doc);
+        const compute = isCompute(doc);
+        const resolve = (document: TextDocument, spec: string) =>
+            resolveInclude(spec, fileURLToPath(document.uri), env.root, env.editorIncludes, env.includePaths);
+        const entries: EntryState[] = [];
+        async function collectStaticEntries(locations: readonly EntryLocation[], scopes: Segment[]) {
+            const check = canCheckStaticEntries(scopes);
+            for (const entry of locations) {
+                if (token.isCancellationRequested) break;
+                const found = check && await findFunction(doc!, scopes, entry.name, resolve, token);
+                const state = !found || found.incomplete ? 'unknown' : found.location ? 'resolved' : 'missing';
+                entries.push({...entry, state});
+            }
+        }
         const programScopes = shaderlab ? shaderProgramScopes(original) : [];
         const diagnosticScopes = shaderlab ? programScopes : [{block: undefined, segments: [{text: original, offset: 0}]}];
         const syntax = new Map<number, VariantSyntaxCopy[] | null>();
@@ -2036,6 +2050,18 @@ connection.languages.diagnostics.on(async (request, token) => {
                 }
             }
             if (doc.version !== version || token.isCancellationRequested) break;
+            if (!block?.shared) {
+                const projected = variantEntryStates(preview?.analysis, file, original,
+                    compute ? 'compute' : 'shader', selectedComputeKernels.get(doc.uri));
+                if (projected) {
+                    entries.push(...projected);
+                } else if (shaderlab) {
+                    await collectStaticEntries(shaderProgramEntries(scopes), scopes);
+                } else if (compute) {
+                    const kernels = computeKernels(source).filter(({name, offset}) => source.startsWith(name, offset));
+                    await collectStaticEntries(kernels.map(({name, offset}) => ({name, start: offset, end: offset + name.length})), scopes);
+                }
+            }
             for (const issue of analysis?.locals ?? []) {
                 items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Hint, tags: [DiagnosticTag.Unnecessary],
                     source: 'UnityShaderAda', code: unusedLocalCode,
@@ -2066,39 +2092,10 @@ connection.languages.diagnostics.on(async (request, token) => {
             items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning,
                 source: 'UnityShaderAda', code: 'shader-delimiter', message: issue.message});
         }
-        if (isShaderLab(doc)) {
-            const resolve = (file: TextDocument, spec: string) =>
-                resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes, env.includePaths);
-            const results = new Map<number, boolean>();
-            for (const entry of shaderEntries(doc.getText())) {
-                if (token.isCancellationRequested) break;
-                const definition = await findFunction(doc, entry.visible, entry.name, resolve, token);
-                const missing = !definition.location && !definition.incomplete;
-                results.set(entry.offset, (results.get(entry.offset) ?? true) && missing);
-            }
-            for (const [offset, missing] of results) {
-                if (!missing || token.isCancellationRequested) continue;
-                const name = /^[A-Za-z_]\w*/.exec(source.slice(offset))![0];
-                items.push({
-                    range: at(doc, offset, name.length).range,
-                    severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
-                    message: 'Entry function not found in this program: ' + name
-                });
-            }
-        }
-        if (isCompute(doc) && !/^[ \t]*#[ \t]*(?:if|ifdef|ifndef|define)\b/m.test(source)) {
-            const resolve = (file: TextDocument, spec: string) =>
-                resolveInclude(spec, fileURLToPath(file.uri), env.root, env.editorIncludes, env.includePaths);
-            for (const kernel of computeKernels(source)) {
-                if (token.isCancellationRequested) break;
-                if (source.slice(kernel.offset, kernel.offset + kernel.name.length) !== kernel.name) continue;
-                const definition = await findFunction(doc, [{text: source, offset: 0}], kernel.name, resolve, token);
-                if (!definition.location && !definition.incomplete && !token.isCancellationRequested) items.push({
-                    range: at(doc, kernel.offset, kernel.name.length).range,
-                    severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
-                    message: 'Compute kernel function not found: ' + kernel.name
-                });
-            }
+        const entryWarning = compute ? 'Compute kernel function not found: ' : 'Entry function not found in this program: ';
+        for (const entry of agreedMissingEntries(entries)) {
+            items.push({range: sourceRange(doc, entry), severity: DiagnosticSeverity.Warning,
+                source: 'UnityShaderAda', message: entryWarning + entry.name});
         }
         const programs = isShaderLab(doc) ? programScopes.filter(scope => scope.block.name === 'HLSLPROGRAM')
             .map(scope => scope.segments) : isCompute(doc) ? [[{text: source, offset: 0}]] : [];
@@ -2128,6 +2125,9 @@ connection.languages.diagnostics.on(async (request, token) => {
                 items.push({range: at(doc, offset, spec.length).range, severity: DiagnosticSeverity.Warning,
                     source: 'UnityShaderAda', message: 'Include could not be resolved in the configured search paths: ' + spec});
             }
+        }
+        if (version !== doc.version) {
+            throw new ResponseError(LSPErrorCodes.ServerCancelled, 'Shader source changed during diagnostics.', {retriggerRequest: true});
         }
     }
     if (contextRevision !== diagnosticContextRevision)

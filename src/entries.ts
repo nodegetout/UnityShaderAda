@@ -1,19 +1,17 @@
 import { scanHlslDirectives } from './hlslFunctionBindings';
-import { regions, visibleSegments, Segment } from './shader';
+import { shaderProgramScopes, Segment } from './shader';
+
+export function canCheckStaticEntries(visible: readonly Segment[]) {
+    // A preprocessor branch or macro can supply an entry that we cannot verify yet.
+    return !visible.some(segment => /^[ \t]*#\s*(?:if(?:def|ndef)?|define)\b/m.test(segment.text));
+}
+
+export function shaderProgramEntries(visible: readonly Segment[]) {
+    return visible.flatMap(segment => scanHlslDirectives(segment).entries.filter(entry => entry.stage !== 'kernel'));
+}
 
 export function shaderEntries(source: string) {
-    const entries: { name: string; offset: number; visible: Segment[] }[] = [];
-    for (const region of regions(source)) {
-        if (!region.program || region.shared) continue;
-        const visible = visibleSegments(source, region.start, true);
-        // A preprocessor branch or macro can supply an entry that we cannot verify yet.
-        if (visible.some(segment => /^[ \t]*#\s*(?:if(?:def|ndef)?|define)\b/m.test(segment.text)))
-            continue;
-        for (const segment of visible) {
-            for (const entry of scanHlslDirectives(segment).entries) {
-                if (entry.stage !== 'kernel') entries.push({name: entry.name, offset: entry.start, visible});
-            }
-        }
-    }
-    return entries;
+    return shaderProgramScopes(source).flatMap(({block, segments: visible}) =>
+        !block.shared && canCheckStaticEntries(visible)
+            ? shaderProgramEntries(visible).map(entry => ({name: entry.name, offset: entry.start, visible})) : []);
 }

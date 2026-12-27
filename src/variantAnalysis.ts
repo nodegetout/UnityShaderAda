@@ -7,6 +7,7 @@ import { isCompilerVariantMacro, resolvesVariantMacro, VariantEnvironment, varia
 export interface VariantSource {
     file: string;
     originalText: string;
+    pragmas: boolean;
     segments: Segment[];
     inactive: {start: number; end: number}[];
     inactiveDirectives: number[];
@@ -51,11 +52,11 @@ export async function analyzeVariant(
     let remainingIncludes = 512;
     let complete = true;
 
-    async function visit(file: string, originalText: string, segments: Segment[], initialMacros: ReadonlyMap<string, string>) {
+    async function visit(file: string, originalText: string, segments: Segment[], initialMacros: ReadonlyMap<string, string>, pragmas: boolean) {
         if (cancelled()) return initialMacros;
         stack.add(file);
         const result: VariantSource = {
-            file, originalText, segments: [], inactive: [], inactiveDirectives: [], nestedInactiveDirectives: [], uncertain: []
+            file, originalText, pragmas, segments: [], inactive: [], inactiveDirectives: [], nestedInactiveDirectives: [], uncertain: []
         };
         sources.push(result);
         if (file === query && !active) active = result;
@@ -74,7 +75,7 @@ export async function analyzeVariant(
                 if (isCompilerVariantMacro(name) && !known.has(name) && !resolvesVariantMacro(name, environment))
                     known.set(name, unknownMacro);
             }
-            const parsed = await analyzePreprocessor(segment.text, known, async (specifier, _includeOffset, includeMacros) => {
+            const parsed = await analyzePreprocessor(segment.text, known, async (specifier, _includeOffset, includeMacros, includePragmas) => {
                 if (cancelled() || remainingIncludes <= 0 || stack.size >= 64) return;
                 const resolved = await resolve(file, specifier);
                 if (!resolved) return;
@@ -84,7 +85,7 @@ export async function analyzeVariant(
                 const text = textCache.get(target) ?? await read(target);
                 if (text === undefined) return;
                 textCache.set(target, text);
-                return visit(target, text, [{text, offset: 0}], includeMacros);
+                return visit(target, text, [{text, offset: 0}], includeMacros, pragmas && includePragmas);
             }, capture);
             macros = parsed.macros;
             complete &&= parsed.complete;
@@ -121,11 +122,11 @@ export async function analyzeVariant(
             continue;
         }
         textCache.set(target, text);
-        macros = await visit(target, text, [{text, offset: 0}], macros);
+        macros = await visit(target, text, [{text, offset: 0}], macros, false);
     }
     await visit(root, source, pass.segments.map(segment => ({
         offset: segment.offset,
         text: source.slice(segment.offset, segment.offset + segment.text.length)
-    })), macros);
+    })), macros, true);
     return {active, sources, macroNames, complete: complete && !cancelled()};
 }
