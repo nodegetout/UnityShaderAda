@@ -1,0 +1,27 @@
+#pragma kernel ShortKernel
+#pragma kernel FullKernel ARITY_FULL=1
+
+RWStructuredBuffer<float> Output;
+
+float KernelValue()
+{
+    return lerp(
+        0.0,
+        1.0
+        #if defined(ARITY_FULL)
+        , 0.5
+        #endif
+    );
+}
+
+[numthreads(1, 1, 1)]
+void ShortKernel(uint3 id : SV_DispatchThreadID)
+{
+    Output[id.x] = KernelValue();
+}
+
+[numthreads(1, 1, 1)]
+void FullKernel(uint3 id : SV_DispatchThreadID)
+{
+    Output[id.x] = KernelValue();
+}
