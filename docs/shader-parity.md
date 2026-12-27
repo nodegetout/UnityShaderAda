@@ -858,3 +858,9 @@ Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal Editor 使用同源的 13 个�
 Unity 2022.3.62f3、6.7.1f1、7.0.0b2 的 Metal Editor 使用 16 个同源探针，9 个合法用例的 GPU 读回结果一致，7 个错误用例的主诊断均定位到同一标记行。Unity 的 `ShaderMessage` 在这些用例未返回列号，VS Code 的字符范围由宿主测试验证。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-overload-return/README.md)
+
+## 0.93.0 验收进展
+
+Unity 实时编译保留手动命令，并增加默认关闭的工作区设置 `unityShaderAda.compileOnSave`。隔离宿主验证保存时传递当前 Pass 和变体、真实编译错误定位、修正后清除旧错误，以及连续保存只接收与最新版本匹配的结果。关掉设置后仍可手动编译。多 Pass 无法唯一匹配时会跳过自动编译，并在输出中提示定位到具体 Pass。
+
+[Unity 实时编译回传联测](../tests/unity-live-bridge/README.md)

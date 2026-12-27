@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.93.0 保存后在 Unity 编译 Shader Pass
+
+在 VS Code 工作区设置中启用 `unityShaderAda.compileOnSave`。保存 Unity 工程 `Assets` 内的 `.shader` 后，扩展会通过已有的 Unity Editor 桥编译光标所在的唯一命名 Pass。只有一个可用 Pass 时会直接编译。当前选择的变体关键字会随请求发送，Unity 的编译诊断显示在 Problems。快速连续保存时保留最新源码对应的结果。
+
+设置默认关闭。使用 Unity 6.7 或更新版本以及随扩展提供的可选 Unity Editor 包。**UnityShaderAda: Compile Shader Pass in Unity** 仍可手动触发。 [VS Code 与 Unity 复现](tests/unity-live-bridge/README.md)
+
 ### 0.92.0 HLSL 重载返回值与调用诊断
 
 调用的重载确定后，成员补全跟随对应的结构体返回值或向量宽度，支持命名空间限定调用。可以证明参数数量不符时，Problems 标记完整调用。可以定位到单个不兼容实参时，标记实参。重载歧义标记函数名。依赖未确定宏或参数类型的调用保留候选。
