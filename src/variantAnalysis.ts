@@ -10,6 +10,7 @@ export interface VariantSource {
     originalText: string;
     pragmas: boolean;
     segments: Segment[];
+    computedIncludes: {start: number; end: number; target: string}[];
     inactive: {start: number; end: number}[];
     inactiveDirectives: number[];
     nestedInactiveDirectives: number[];
@@ -60,7 +61,7 @@ export async function analyzeVariant(
         if (cancelled()) return initialMacros;
         stack.add(file);
         const result: VariantSource = {
-            file, originalText, pragmas, segments: [], inactive: [], inactiveDirectives: [], nestedInactiveDirectives: [], uncertain: []
+            file, originalText, pragmas, segments: [], computedIncludes: [], inactive: [], inactiveDirectives: [], nestedInactiveDirectives: [], uncertain: []
         };
         sources.push(result);
         if (file === query && !active) active = result;
@@ -79,7 +80,7 @@ export async function analyzeVariant(
                 if (isCompilerVariantMacro(name) && !known.has(name) && !resolvesVariantMacro(name, environment))
                     known.set(name, unknownMacro);
             }
-            const parsed = await analyzePreprocessor(segment.text, known, async (specifier, _includeOffset, includeMacros, includePragmas) => {
+            const parsed = await analyzePreprocessor(segment.text, known, async (specifier, _includeOffset, includeMacros, includePragmas, computed) => {
                 if (cancelled() || remainingIncludes <= 0 || stack.size >= 64) return;
                 const resolved = await resolve(file, specifier);
                 if (!resolved) return;
@@ -89,6 +90,8 @@ export async function analyzeVariant(
                 const text = textCache.get(target) ?? await read(target);
                 if (text === undefined) return;
                 textCache.set(target, text);
+                if (computed) result.computedIncludes.push({start: segment.offset + computed.start,
+                    end: segment.offset + computed.end, target});
                 const forwardsPragmas = includePragmas || legacyOrdinaryPragmas?.(target) === true;
                 return visit(target, text, [{text, offset: 0}], includeMacros, pragmas && forwardsPragmas);
             }, capture, pragmas ? (text, possible) => {

@@ -98,7 +98,8 @@ interface Frame {
 }
 
 export async function analyzePreprocessor(source: string, initial: ReadonlyMap<string,string>,
-    include?: (specifier: string, offset: number, macros: ReadonlyMap<string,string>, pragmas: boolean) => Promise<ReadonlyMap<string,string> | undefined>,
+    include?: (specifier: string, offset: number, macros: ReadonlyMap<string,string>, pragmas: boolean,
+        computed?: {start: number; end: number}) => Promise<ReadonlyMap<string,string> | undefined>,
     captureOffset?: number,
     onPragma?: (text: string, possible: boolean) => void) {
     let macros = new Map(initial);
@@ -124,12 +125,14 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
             macrosAtOffset = new Map(macros);
         let logical = '';
         let previousEnd = start;
-        for (const splice of original.matchAll(splices)) {
+        const continuations = [...original.matchAll(splices)];
+        for (const splice of continuations) {
             const at = start + splice.index;
             logical += seen.slice(previousEnd, at);
             previousEnd = at + splice[0].length;
         }
-        const code = (logical + seen.slice(previousEnd, end)).trim();
+        logical += seen.slice(previousEnd, end);
+        const code = logical.trim();
         const directive = /^#\s*([A-Za-z_]\w*)\b(.*)$/.exec(code);
         const [,kind,raw] = directive ?? [];
         const argument = raw?.trim() ?? '';
@@ -172,9 +175,27 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
                 else macros.set(name, macroDefinition(value));
             }
         } else if (active !== false && include && (kind === 'include' || kind === 'include_with_pragmas')) {
-            const locator = /^(?:"([^"]+)"|<([^>]+)>)$/.exec(argument);
-            const result = active === true && locator &&
-                await include(locator[1] ?? locator[2], start + original.indexOf('#'), new Map(macros), kind === 'include_with_pragmas');
+            const literal = /^(?:"([^"\r\n\0]+)"|<([^>\r\n\0]+)>)$/.exec(argument);
+            let specifier = literal?.[1] ?? literal?.[2];
+            let computed: {start: number; end: number} | undefined;
+            if (active === true && !literal && kind === 'include' && raw && argument) {
+                const tokens = expandPreprocessorTokens(argument, macros);
+                if (tokens?.length === 1) specifier = /^"([^"\r\n\0]+)"$/.exec(tokens[0])?.[1];
+                if (specifier) {
+                    const physicalOffset = (position: number) => {
+                        for (const splice of continuations) {
+                            if (position < splice.index) break;
+                            position += splice[0].length;
+                        }
+                        return start + position;
+                    };
+                    const codeStart = logical.indexOf(code);
+                    computed = {start: physicalOffset(codeStart + code.length - argument.length),
+                        end: physicalOffset(codeStart + code.length)};
+                }
+            }
+            const result = active === true && specifier && await include(specifier, seen.indexOf('#', start),
+                new Map(macros), kind === 'include_with_pragmas', computed);
             if (result) macros = new Map(result);
             else complete = false;
         }

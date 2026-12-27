@@ -787,6 +787,9 @@ async function target(doc: TextDocument, offset: number, token: CancellationToke
     const evaluated = await preview(doc, offset, token);
     const view = evaluated?.analysis.active;
     if (view?.inactive.some(range => offset >= range.start && offset < range.end)) return;
+    const computedInclude = view?.computedIncludes.find(include => include.start <= offset && offset <= include.end);
+    if (computedInclude && !token.isCancellationRequested)
+        return Location.create(pathToFileURL(computedInclude.target).href, Range.create(0, 0, 0, 0));
     const segments = view?.segments ?? visibleSegments(source, offset, isShader);
     if (!segments.length) return;
     const explicit = hlslMemberAccess(segments[0], offset);

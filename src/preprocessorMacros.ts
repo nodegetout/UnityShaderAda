@@ -5,6 +5,7 @@ const tokenPattern = /"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|0[xX][0-9a-fA-
 
 interface MacroToken {
     text: string;
+    spaceBefore?: boolean;
     hidden?: ReadonlySet<string>;
     uncertain?: boolean;
 }
@@ -14,8 +15,13 @@ interface FunctionMacro {
     replacement: string;
 }
 
-export function preprocessorTokens(text: string): string[] {
-    return text.match(tokenPattern) ?? [];
+function tokenize(text: string): MacroToken[] {
+    let end = 0;
+    return Array.from(text.matchAll(tokenPattern), match => {
+        const spaceBefore = match.index > end;
+        end = match.index + match[0].length;
+        return {text: match[0], spaceBefore};
+    });
 }
 
 export function isFunctionMacro(value: string | undefined) {
@@ -76,18 +82,41 @@ function hide(tokens: MacroToken[], names: ReadonlySet<string>) {
     }));
 }
 
-function substitute(body: string[], bindings: ReadonlyMap<string, MacroToken[]>, protectDefined: boolean) {
+function substitute(body: MacroToken[], bindings: ReadonlyMap<string, MacroToken[]>,
+    rawBindings: ReadonlyMap<string, MacroToken[]>, protectDefined: boolean) {
     if (body.length > tokenLimit) return;
-    const replacement: MacroToken[] = [];
-    const operand = (index: number) => bindings.get(body[index]) ?? [{text: body[index]}];
+    const operands: (MacroToken[] | undefined)[] = [];
+    let substitutedLength = 0;
     for (let index = 0; index < body.length; index++) {
-        if (body[index] === '##') return;
-        const part = [...operand(index)];
-        while (body[index + 1] === '##') {
+        const token = body[index];
+        if (token.text === '##') {
+            operands.push(undefined);
+        } else if (token.text === '#') {
+            const raw = rawBindings.get(body[++index]?.text);
+            if (protectDefined || !raw || raw.some(item => item.uncertain)) return;
+            // Direct stringification uses the original spelling; a forwarding
+            // macro can supply arguments that were expanded before the call.
+            const spelling = raw.map((item, i) => (i && item.spaceBefore ? ' ' : '') + item.text).join('');
+            operands.push([{...token, text: JSON.stringify(spelling)}]);
+        } else {
+            const binding = bindings.get(token.text);
+            substitutedLength += binding?.length ?? 1;
+            if (substitutedLength > tokenLimit) return;
+            if (!binding) operands.push([token]);
+            else if (!binding.length) operands.push([]);
+            else operands.push([{...binding[0], spaceBefore: token.spaceBefore}, ...binding.slice(1)]);
+        }
+    }
+
+    const replacement: MacroToken[] = [];
+    for (let index = 0; index < operands.length; index++) {
+        const left = operands[index];
+        if (!left) return;
+        const part = [...left];
+        while (index + 1 < operands.length && !operands[index + 1]) {
             index += 2;
-            if (index >= body.length || body[index] === '##') return;
-            const right = operand(index);
-            if (replacement.length + part.length + right.length > tokenLimit) return;
+            const right = operands[index];
+            if (!right || replacement.length + part.length + right.length > tokenLimit) return;
             if (!part.length || !right.length) {
                 part.push(...right);
                 continue;
@@ -95,11 +124,11 @@ function substitute(body: string[], bindings: ReadonlyMap<string, MacroToken[]>,
             const last = part[part.length - 1];
             const first = right[0];
             const text = last.text + first.text;
-            const lexed = preprocessorTokens(text);
-            if (last.uncertain || first.uncertain || lexed.length !== 1 || lexed[0] !== text ||
+            const lexed = tokenize(text);
+            if (last.uncertain || first.uncertain || lexed.length !== 1 || lexed[0].text !== text ||
                 text === '##' || (protectDefined && text === 'defined')) return;
             const hidden = new Set([...(last.hidden ?? [])].filter(name => first.hidden?.has(name)));
-            part[part.length - 1] = {text, hidden};
+            part[part.length - 1] = {...last, text, hidden};
             part.push(...right.slice(1));
         }
         if (replacement.length + part.length > tokenLimit) return;
@@ -117,7 +146,7 @@ export function expandPreprocessorTokens(source: string, macros: ReadonlyMap<str
         if (depth > 32 || tokens.length > tokenLimit) return;
         for (let index = 0; index < tokens.length;) {
             if (--budget < 0) return;
-            const {text, hidden} = tokens[index];
+            const {text, hidden, spaceBefore} = tokens[index];
             if (protectDefined && text === 'defined') {
                 index += tokens[index + 1]?.text === '(' ? 4 : 2;
                 continue;
@@ -147,32 +176,35 @@ export function expandPreprocessorTokens(source: string, macros: ReadonlyMap<str
                 const {args, closing} = invocation;
                 if (!args.length && definition.parameters.length === 1) args.push([]);
                 if (args.length !== definition.parameters.length) return;
-                const body = preprocessorTokens(definition.replacement);
-                if (body.some(token => token === '#' || token === '__VA_ARGS__' || (protectDefined && token === 'defined'))) return;
+                const body = tokenize(definition.replacement);
+                if (body.length > tokenLimit || body.some(({text}) => text === '__VA_ARGS__' || (protectDefined && text === 'defined'))) return;
                 // Only tokens hidden on both sides remain hidden through a call.
                 for (const name of blocked) if (!tokens[closing].hidden?.has(name)) blocked.delete(name);
+                const rawBindings = new Map<string, MacroToken[]>();
                 const bindings = new Map<string, MacroToken[]>();
                 for (const [parameterIndex, parameter] of definition.parameters.entries()) {
-                    if (!body.includes(parameter)) continue;
-                    const argument = expand(args[parameterIndex], depth + 1);
+                    const raw = args[parameterIndex];
+                    rawBindings.set(parameter, raw);
+                    if (!body.some((token, index) => token.text === parameter && body[index - 1]?.text !== '#')) continue;
+                    const argument = expand([...raw], depth + 1);
                     if (!argument) return;
                     bindings.set(parameter, argument);
                 }
-                const substituted = substitute(body, bindings, protectDefined);
+                const substituted = substitute(body, bindings, rawBindings, protectDefined);
                 if (!substituted) return;
                 replacement = substituted;
                 replaced = closing - index + 1;
             } else {
-                const body = preprocessorTokens(value);
-                if (body.some(token => token === '#' || token === '##')) return;
-                replacement = body.map(text => ({text}));
+                replacement = tokenize(value);
+                if (replacement.some(({text}) => text === '#' || text === '##')) return;
             }
             if (tokens.length - replaced + replacement.length > tokenLimit) return;
             blocked.add(text);
+            if (replacement.length) replacement[0] = {...replacement[0], spaceBefore};
             tokens.splice(index, replaced, ...hide(replacement, blocked));
         }
         return tokens;
     }
 
-    return expand(preprocessorTokens(source).map(text => ({text})), 0)?.map(token => token.text);
+    return expand(tokenize(source), 0)?.map(token => token.text);
 }
