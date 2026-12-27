@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.54.0 迁移 HLSL 输入参数类型
+
+在参数声明或对应实参处使用 **Refactor → Change parameter ‘…’ type to ‘…’**。选中可验证的同形 `int`、`uint` 或 `float` 类型后，扩展同步声明和定义，为原有调用加上显式转换，并让函数体继续以原类型读取该参数。转换遵循 HLSL 数值规则，可能改变取值或精度。
+
+[VS Code 与 Unity 验证](tests/unity-hlsl-parameter-type/README.md) · [对标和验收记录](docs/shader-parity.md)
+
 ### 0.53.0 为每个 HLSL 调用配置新增参数
 
 在 HLSL 函数调用中输入一个额外的数值实参，选中它后打开 **Refactor → Configure arguments for ‘…’**。按文件和行号选择调用点并填写补充值，也可为所有调用设定统一值。选择 **Apply changes** 后，扩展验证各调用处的作用域、数值类型、原有实参的求值以及重载绑定，再一次更新原型、定义和调用。发起调用的额外实参保留原文。

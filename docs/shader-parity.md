@@ -471,3 +471,14 @@
 逐调用配置覆盖新增必填数值参数。补充值支持可判定类型和作用域的无副作用数值表达式。已声明参数和返回类型的迁移、对更多表达式的支持，以及 Windows 原生 RenderDoc 帧分析和源码调试仍待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-hlsl-configure-arguments/README.md) · [Rider 修改签名](https://www.jetbrains.com/help/rider/Refactorings__Change_Signature.html)
+
+## 0.54.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| HLSL 输入参数类型迁移 | 从原型、定义或实参发起的重构生成同一组跨文件编辑。扩展更新同形的 `int`、`uint` 和 `float` 形参，为可确定绑定的调用插入显式转换，并为原有函数体保留原类型局部变量。宿主和单元测试覆盖相邻重载、形状、参数作用域、宏和冲突签名。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上运行包含整数除法和相邻 `float2` 重载的原版与 VS Code 保存版本。两组文件的 Shader 均读回 `[0, 255, 0, 255]`，Compute 均读回 `1.0`。 |
+
+数值大小和精度依照实际类型转换。带默认值的目标参数、输出参数、返回类型迁移，以及 Windows 原生 RenderDoc 帧分析和源码调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-hlsl-parameter-type/README.md) · [Rider 修改签名](https://www.jetbrains.com/help/rider/Refactorings__Change_Signature.html)
