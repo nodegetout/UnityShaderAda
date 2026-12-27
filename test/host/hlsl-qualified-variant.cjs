@@ -8,7 +8,9 @@ function on(doc, lineAnchor, token, inside = 1) {
         .filter(({text}) => text.includes(lineAnchor));
     assert.equal(matches.length, 1, lineAnchor);
     const {text, line} = matches[0];
-    const offset = text.indexOf(token);
+    const offset = /^[A-Za-z_]\w*$/.test(token)
+        ? text.search(new RegExp('\\b' + token + '\\b'))
+        : text.indexOf(token);
     assert.ok(offset >= 0, token);
     return new vscode.Position(line, offset + inside);
 }
