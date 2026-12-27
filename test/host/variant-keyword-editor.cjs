@@ -25,11 +25,12 @@ async function suggestions(doc, position) {
         .filter(action => action.command?.command === setKeyword);
 }
 
-async function keywordAction(doc, pass, keyword, enable, from) {
+async function keywordAction(doc, pass, keyword, enable, from, promote = false) {
     const position = locate(doc, pass, from === 'pragma'
         ? /#pragma multi_compile_local _ [^\r\n]+/
         : new RegExp('#elif defined\\(' + keyword + '\\)'), keyword);
-    const title = (enable ? 'Enable' : 'Disable') + " shader keyword '" + keyword + "'";
+    const title = promote ? "Make shader keyword '" + keyword + "' active" :
+        (enable ? 'Enable' : 'Disable') + " shader keyword '" + keyword + "'";
     const deadline = Date.now() + 8000;
     let offered;
     do {
@@ -45,6 +46,7 @@ async function keywordAction(doc, pass, keyword, enable, from) {
             assert.equal(target.groupId, groupId);
             assert.equal(target.keyword, keyword);
             assert.equal(target.enable, enable);
+            assert.equal(target.promote === true, promote);
             return action;
         }
         await delay(80);
@@ -115,6 +117,18 @@ exports.run = async () => {
 
     await reset(firstOrder);
     await reset(secondOrder);
+    await choose(firstOrder, 'FIRST', true, 'pragma');
+    await choose(firstOrder, 'SECOND', true, 'condition');
+    await checkActive(doc, firstOrder, 'FIRST');
+    await keywordAction(doc, firstOrder, 'SECOND', false, 'condition');
+    const promote = await keywordAction(doc, firstOrder, 'SECOND', true, 'condition', true);
+    assert.equal(await execute(promote), true);
+    await checkActive(doc, firstOrder, 'SECOND');
+    await keywordAction(doc, firstOrder, 'FIRST', true, 'pragma');
+    await checkActive(doc, secondOrder, 'none');
+    await choose(firstOrder, 'SECOND', false, 'condition');
+    await checkActive(doc, firstOrder, 'none');
+
     await permutations(firstOrder, 'FIRST', 'SECOND', secondOrder, 'none');
     await choose(firstOrder, 'FIRST', true, 'condition');
     await permutations(secondOrder, 'SECOND', 'FIRST', firstOrder, 'FIRST');
