@@ -41,7 +41,12 @@ fi
 if "$editor" -batchmode -quit ${device[@]+"${device[@]}"} -projectPath "$project" \
     -executeMethod UrpFullscreenSmoke.Run -logFile "$log" &&
     grep -Fxq "UNITY_URP_FULLSCREEN_PASS $editor_version $urp_version" "$log"; then
+    if ! cmp -s "$shader" "$project/Assets/UrpFullscreen.shader"; then
+        echo 'The imported shader differs from the supplied file.' >&2
+        exit 1
+    fi
     grep -E '^UNITY_URP_FULLSCREEN_(DEVICE|PIXEL|PASS) ' "$log"
+    rm -rf -- "$project"
 else
     if [[ -f "$log" ]]; then
         tail -n 100 "$log" >&2
