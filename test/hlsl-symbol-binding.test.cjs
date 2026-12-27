@@ -325,3 +325,17 @@ test('reports the exact unresolved operand in a namespace without losing its bou
     assert.deepEqual(binding(graph, source, 'return Tone + MissingValue', 'Tone'),
         ['variable', program, at(source, 'float Tone;', 'Tone')]);
 });
+
+test('guards qualified references when their namespace token is replaced by a macro', async () => {
+    const workspace = fixture([
+        'namespace ScopeA { float Tone; }',
+        'namespace ScopeB { float Tone; }',
+        '#define ScopeA ScopeB',
+        'float Read() { return ScopeA::Tone; }'
+    ]);
+    const graph = await build(workspace);
+    const {source} = workspace;
+    assert.equal(binding(graph, source, 'ScopeA::Tone', 'Tone'), undefined);
+    const definition = at(source, 'namespace ScopeA { float Tone; }', 'Tone');
+    assert.equal(indexHlslSymbol([graph], program, definition, 'ToneRenamed').safe, false);
+});
