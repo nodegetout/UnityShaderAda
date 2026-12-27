@@ -1,6 +1,6 @@
 import {ShaderPassContext, shaderPasses} from './passContexts';
 import {activeHlslCallSite, cleanHlsl} from './hlslSignatures';
-import {scanHlslFunctionBindings, hlslCallArityMatches, hlslExactCallTypes, HlslFunctionCall, HlslFunctionDeclaration,
+import {scanHlslDirectives, scanHlslFunctionBindings, hlslCallArityMatches, hlslExactCallTypes, HlslFunctionCall, HlslFunctionDeclaration,
     HlslEntryReference, HlslInclude} from './hlslFunctionBindings';
 import {hlslPragmaMacroNames} from './hlslRefactorMacros';
 import {hlslSignatureArguments, hlslStableSignatureType} from './hlslSignatureArgument';
