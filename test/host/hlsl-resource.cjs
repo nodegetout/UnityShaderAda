@@ -86,7 +86,9 @@ async function expectSignature(doc, anchor, positionToken, argument, expectedLab
 
 async function replaceCompletion(doc, anchor, token, expected, excluded = [], within = 0) {
     const range = tokenRange(doc, anchor, token);
-    const items = await complete(doc, range.start.translate(0, within), expected, excluded);
+    const unprefixed = await complete(doc, range.start, expected, excluded);
+    const items = within === 0 ? unprefixed
+        : await complete(doc, range.start.translate(0, within), [token], excluded);
     const selected = items.find(item => label(item) === token);
     const replacement = selected?.range instanceof vscode.Range ? selected.range : selected?.range?.replacing;
     assert.ok(replacement?.isEqual(range), 'Replace complete terminal token in ' + anchor);
@@ -135,16 +137,20 @@ exports.run = async () => {
     await replaceCompletion(loadOffset, ').r * 255; // PROBE', 'r', ['x', 'y', 'z', 'w']);
 
     await vscode.window.showTextDocument(structured);
+    await expectSignature(structured, 'ProbeBuffer[1].tone', '1', 0, /^ProbePayload operator\[\]\(uint index\)$/, 1);
     await replaceCompletion(structured, 'ProbeBuffer[1].tone', 'tone', ['tone', 'lanes'], ['Sample', 'Load'], 2);
     await vscode.window.showTextDocument(structuredSwizzle);
     await replaceCompletion(structuredSwizzle, 'lanes.y; // PROBE', 'y', ['x', 'y', 'z'], ['w']);
     await vscode.window.showTextDocument(writable);
+    await expectSignature(writable, '(uint)ProbeWrite[0].tone', '0', 0, /^ProbePayload operator\[\]\(uint index\)$/, 1);
     await replaceCompletion(writable, '(uint)ProbeWrite[0].tone', 'tone', ['tone', 'lanes'], ['Sample', 'Load'], 2);
 
     const positiveNames = [
         'SampleVectorTruncation.shader', 'SampleScalarBroadcast.shader', 'SampleIntegerCoordinates.shader',
         'SampleOffsetTruncation.shader', 'SampleOffsetBroadcast.shader', 'LoadVectorTruncation.shader',
         'LoadScalarBroadcast.shader', 'LoadFloatingCoordinates.shader', 'StructuredFloatIndex.shader',
+        'SampleFloat1Coordinates.shader', 'SampleClamp.shader', 'SampleClampVector.shader', 'SampleStatus.shader',
+        'LoadInt1Coordinates.shader', 'LoadStatus.shader', 'LoadReturnAlpha.shader',
         'ComputeLoad.compute', 'ComputeStructuredField.compute', 'ComputeRWStructWriteRead.compute'
     ];
     const clean = [sample, sampleOffset, load, loadOffset, structured, structuredSwizzle, writable,
@@ -154,10 +160,12 @@ exports.run = async () => {
         ['BadSampleSampler.shader', resource, 'Sample(ProbeComparisonSampler,', 'ProbeComparisonSampler'],
         ['BadSampleNumericSampler.shader', resource, 'Sample(1.0,', '1.0'],
         ['BadSampleOffsets.shader', resource, ', ProbeBuffer[0])', 'ProbeBuffer[0]'],
+        ['BadSampleStatusLiteral.shader', resource, ', 0.0, 0u)', '0u'],
         ['BadSampleSwizzle.shader', 'hlsl-invalid-swizzle', ').q * 255; // PROBE', 'q'],
         ['BadLoadArity.shader', resource, 'ProbeTexture.Load()', 'ProbeTexture.Load()'],
         ['BadLoadCoordinates.shader', resource, 'Load(int2(1, 0))', 'int2(1, 0)'],
         ['BadLoadOffsets.shader', resource, ', ProbeBuffer[0])', 'ProbeBuffer[0]'],
+        ['BadLoadStatusLiteral.shader', resource, ', int2(0, 0), 0u)', '0u'],
         ['BadLoadSwizzle.shader', 'hlsl-invalid-swizzle', ').q * 255; // PROBE', 'q'],
         ['StructuredVectorIndex.shader', index, 'ProbeBuffer[int2(0, 1)]', 'int2(0, 1)'],
         ['StructuredUnknownField.shader', member, 'ProbeBuffer[1].unknownTone', 'unknownTone'],
