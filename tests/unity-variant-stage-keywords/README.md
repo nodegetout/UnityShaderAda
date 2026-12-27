@@ -9,7 +9,16 @@ The Built-in fixture uses `multi_compile_local_vertex` and `multi_compile_local_
 | B | Fragment sees `FRAGMENT_FEATURE` |
 | A | Fragment sees `VERTEX_FEATURE` |
 
-The test compiles and renders a fresh Material with neither keyword, each keyword alone, and both together. It requires a Metal device, validates the Material flags, and asserts a transparent black baseline. It logs the other actual readbacks without assuming whether the opposite stage sees the keyword.
+The test compiles and renders a fresh Material with neither keyword, each keyword alone, and both together. It validates the Material flags and asserts these exact results, observed in the Built-in Editor on Metal with Unity `2022.3.62f3`, `6000.7.1f1`, and `7000.0.0b2`.
+
+| Enabled on Material | RGBA |
+| --- | --- |
+| Neither | `[0, 0, 0, 0]` |
+| `VERTEX_FEATURE` | `[255, 0, 0, 0]` |
+| `FRAGMENT_FEATURE` | `[0, 0, 255, 0]` |
+| Both | `[255, 0, 255, 0]` |
+
+Set `ADA_STAGE_KEYWORD_FIXTURE` to an exported Shader path or a flat directory containing `StageKeywords.shader`. The runner verifies byte-for-byte equivalence with the checked-in Shader before it creates a temporary project.
 
 ```sh
 node tests/unity-variant-stage-keywords/run.cjs /path/to/Unity 6000.7.1f1

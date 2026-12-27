@@ -1,5 +1,5 @@
 const {spawnSync} = require('node:child_process');
-const {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} = require('node:fs');
+const {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 
@@ -8,6 +8,17 @@ if (!executable || !/^\d+\.\d+\.\d+[abfp]\d+$/.test(version ?? '') ||
     (noUpm !== undefined && noUpm !== '-noUpm') || extra.length) {
     throw new Error('Usage: node tests/unity-variant-stage-keywords/run.cjs /path/to/Unity editorVersion [-noUpm]');
 }
+
+const originalPath = join(__dirname, 'StageKeywords.shader');
+const selected = process.env.ADA_STAGE_KEYWORD_FIXTURE;
+const selectedPath = selected && resolve(selected);
+const fixturePath = selectedPath && statSync(selectedPath).isDirectory()
+    ? join(selectedPath, 'StageKeywords.shader')
+    : selectedPath || originalPath;
+const shader = readFileSync(fixturePath);
+if (!shader.equals(readFileSync(originalPath)))
+    throw new Error('The exported StageKeywords.shader must match the checked-in fixture byte-for-byte.');
+console.log((selected ? 'VS Code stage keyword fixture: ' : 'Checked-in fixture: ') + fixturePath);
 
 const temp = mkdtempSync(join(tmpdir(), 'ada-unity-variant-stage-keywords-'));
 const project = join(temp, 'project');
@@ -20,7 +31,7 @@ try {
     mkdirSync(join(assets, 'Editor'), {recursive: true});
     writeFileSync(join(project, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
     writeFileSync(join(project, 'Packages', 'manifest.json'), '{"dependencies":{}}\n');
-    copyFileSync(join(__dirname, 'StageKeywords.shader'), join(assets, 'StageKeywords.shader'));
+    writeFileSync(join(assets, 'StageKeywords.shader'), shader);
     copyFileSync(join(__dirname, 'StageKeywordsSmoke.cs'), join(assets, 'Editor', 'StageKeywordsSmoke.cs'));
 
     const args = [

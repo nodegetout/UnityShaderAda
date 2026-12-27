@@ -25,10 +25,10 @@ public static class StageKeywordsSmoke
                 throw new InvalidOperationException("Expected both stage-specific local keyword definitions.");
 
             Debug.Log("UNITY_STAGE_KEYWORDS_DEVICE " + Application.unityVersion + " " + SystemInfo.graphicsDeviceType);
-            Check(shader, vertex, fragment, false, false, "none");
-            Check(shader, vertex, fragment, true, false, "vertex");
-            Check(shader, vertex, fragment, false, true, "fragment");
-            Check(shader, vertex, fragment, true, true, "both");
+            Check(shader, vertex, fragment, false, false, "none", new Color32(0, 0, 0, 0));
+            Check(shader, vertex, fragment, true, false, "vertex", new Color32(255, 0, 0, 0));
+            Check(shader, vertex, fragment, false, true, "fragment", new Color32(0, 0, 255, 0));
+            Check(shader, vertex, fragment, true, true, "both", new Color32(255, 0, 255, 0));
 
             Debug.Log("UNITY_STAGE_KEYWORDS_PASS " + Application.unityVersion);
             EditorApplication.Exit(0);
@@ -41,7 +41,7 @@ public static class StageKeywordsSmoke
     }
 
     private static void Check(Shader shader, LocalKeyword vertex, LocalKeyword fragment,
-        bool enableVertex, bool enableFragment, string label)
+        bool enableVertex, bool enableFragment, string label, Color32 expected)
     {
         var material = new Material(shader);
         var target = RenderTexture.GetTemporary(4, 4, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
@@ -69,16 +69,14 @@ public static class StageKeywordsSmoke
             RenderTexture.active = target;
             pixel.ReadPixels(new Rect(2, 2, 1, 1), 0, 0);
             Color32 actual = pixel.GetPixel(0, 0);
-            if (!IsFlag(actual.r) || !IsFlag(actual.g) || !IsFlag(actual.b) || !IsFlag(actual.a))
-                throw new InvalidOperationException("Expected four binary channels for " + label + ": " + actual);
-            if (label == "none" && !actual.Equals(new Color32(0, 0, 0, 0)))
-                throw new InvalidOperationException("The none variant must render with all flags clear: " + actual);
-
             Debug.Log("UNITY_STAGE_KEYWORDS_CASE " + label + " MaterialV=" + (vertexEnabled ? "1" : "0") +
                 " MaterialF=" + (fragmentEnabled ? "1" : "0") + " RGBA=" +
                 actual.r + "," + actual.g + "," + actual.b + "," + actual.a +
                 " seen=vertV:" + actual.r / 255 + ",vertF:" + actual.g / 255 +
                 ",fragF:" + actual.b / 255 + ",fragV:" + actual.a / 255);
+            if (!actual.Equals(expected))
+                throw new InvalidOperationException("Unexpected stage keyword visibility for " + label +
+                    ": " + actual + ", expected " + expected);
         }
         finally
         {
@@ -87,10 +85,5 @@ public static class StageKeywordsSmoke
             UnityEngine.Object.DestroyImmediate(pixel);
             UnityEngine.Object.DestroyImmediate(material);
         }
-    }
-
-    private static bool IsFlag(byte channel)
-    {
-        return channel == 0 || channel == 255;
     }
 }
