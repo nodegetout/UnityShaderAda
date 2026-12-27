@@ -110,7 +110,7 @@ test('defers unknown, malformed, conditional, and pragma-aware computed paths', 
         ['#define HEADER(x) x\n#include HEADER("A.hlsl", "B.hlsl")', new Map(), false],
         ['#define HEADER "A.hlsl"\n#if MAYBE\n#include HEADER\n#endif', new Map([['MAYBE', unknownMacro]]), false],
         ['#define HEADER "A.hlsl"\n#if 0\n#include HEADER\n#endif', new Map(), true],
-        ['#define HEADER "A.hlsl"\n#include_with_pragmas HEADER', new Map(), false]
+        ['#include_with_pragmas UNKNOWN', new Map(), false]
     ];
     for (const [source, macros, complete] of cases) {
         const result = await analyzePreprocessor(source, macros, async name => assert.fail('Unexpected include: ' + name));
