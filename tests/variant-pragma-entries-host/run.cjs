@@ -10,7 +10,9 @@ async function main() {
         cpSync(join(__dirname, 'Assets'), join(workspace, 'Assets'), {recursive: true});
         mkdirSync(join(workspace, 'ProjectSettings'));
         mkdirSync(join(workspace, 'Packages'));
-        writeFileSync(join(workspace, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: 6000.7.1f1\n');
+        const version = process.env.ADA_PRAGMA_ENTRY_UNITY_VERSION || '6000.7.1f1';
+        if (!/^\d+\.\d+\.\d+[abfp]\d+$/.test(version)) throw new Error('Invalid Unity fixture version: ' + version);
+        writeFileSync(join(workspace, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
         writeFileSync(join(workspace, 'Packages', 'manifest.json'), '{"dependencies":{}}\n');
         await runLiveHost(workspace, 'variant-pragma-entries.cjs', extension);
     } finally {
