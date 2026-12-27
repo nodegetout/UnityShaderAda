@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.73.0 宏生成的普通 include 路径
+
+在选定的 Shader 变体或 Compute Kernel 中，普通 `#include` 可解析由对象式宏、定参函数式宏或 `#` 字符串化生成的带引号路径。对 include 实参按 F12 可打开活动头文件。代码补全和函数跳转使用这个上下文已经访问的头文件。带空格的文件名和原有字面路径也可以解析。
+
+[VS Code 与 Unity 复现](tests/unity-macro-operators/README.md) · [HLSL 函数式宏参考](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-appendix-pre-define-2)
+
 ### 0.72.0 变体预览支持 `##` 标记拼接
 
 在变体的 `#if` 和 `#elif` 中，定参函数式宏的 `##` 按已验证的 Unity 编译行为展开实参，再拼接操作数边缘的标记。预览继续解析拼接生成的宏名称，支持数字拼接以及空操作数。在未知操作数或无效拼接可能改变结果时，保留相应分支。

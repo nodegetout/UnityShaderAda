@@ -658,3 +658,14 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 普通宏路径和字符串化 include 已做 Unity 编译探测，VS Code 的路径解析和导航待验收。
 
 [VS Code 与 Unity 复现](../tests/unity-macro-operators/README.md) · [HLSL 函数式宏参考](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-appendix-pre-define-2)
+
+## 0.73.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 宏生成的普通 include | 隔离 VS Code 验证关键字与 Compute Kernel 切换、活动头文件和函数的精确 F12、源码补全及字面路径回归。直接字符串化保留实参拼写，包装宏可先展开别名。未知 API 决定的路径保持未解析。单元测试覆盖嵌套 include、CRLF 续行、含空格路径和原始源码位置。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Built-in Metal 测试均通过。带空格路径的字面 include 和字符串化 include 均读回绿色。直接与包装字符串化选中不同头文件，两个 Compute Kernel 分别读回 `17` 和 `29`。 |
+
+宏参数形式的 `#include_with_pragmas`、计算出的尖括号路径以及从这类头文件反向发现所属 Pass 仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-macro-operators/README.md) · [HLSL 函数式宏参考](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-appendix-pre-define-2)

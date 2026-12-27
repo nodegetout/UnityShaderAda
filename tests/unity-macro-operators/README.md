@@ -30,3 +30,12 @@ node tests/macro-operators-host/run.cjs
 Set `ADA_MACRO_OPERATORS_GROUP=include` on any command above to run the include cases in isolation. The Compute shader selects different headers using definitions supplied by its two kernel pragmas. `QuotedProfile` reads `17` through an object macro expanding to a quoted relative path. `StringifiedProfile` reads `29` through a forwarding stringifier that expands the filename stem before quoting it.
 
 Two separate graphics cases read the same `Preview Folder/Spaced Header.hlsl` fixture through a literal include and through `STRINGIFY(Preview Folder/Spaced Header.hlsl)`. Both render RGBA `0,255,0,255`. The runner logs the two Compute values and both graphics pixels.
+
+Run the editor scenario for computed ordinary includes, function definitions and completion, keyword selection, and Compute kernel selection.
+
+```sh
+npm run compile
+node tests/computed-include-host/run.cjs
+ADA_UNITY_VERSION=2022.3.62f3 node tests/computed-include-host/run.cjs
+ADA_UNITY_VERSION=7000.0.0b2 node tests/computed-include-host/run.cjs
+```
