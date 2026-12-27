@@ -6,17 +6,22 @@
 
 ## 补全与活动参数
 
-先在 `LevelExact.shader:20` 用普通结构 `Varyings` 做触发对照。在 `output.` 处执行 Rider 的 **Basic Completion**，再按 Tab，观察到编辑器插入 `position`。实测前确认使用 ASCII 点号 `.`，因为系统输入法曾将点号键转换为全角 `。`。下表以接受后的源码验证具体候选。
+补全正对照用 `LevelExact.shader:20` 的普通结构 `Varyings`。在 `output.` 处执行 **Basic Completion** 后按 Tab，Rider 插入 `position`。后续用 ASCII 点号和前缀触发候选，以接受后实际写入的内容为准。
+
+Parameter Info 正对照在已纳入 Unity 解决方案的 `ComputeRWWriteRead.compute` 临时副本中调用 `CombineProbe(0.25, 0.75)`。将光标放在第二个实参前按 `⌘P`，Rider 显示 `(float baseValue, float gainValue) -> float` 并高亮 `float gainValue`。移到第一个实参可再次显示签名。同一窗口的 C# 调用也能显示并高亮第二个参数。未纳入解决方案的临时文件无法复现该正对照，最终以已索引文件为准。在已索引的 `LevelExact.shader` 内重复普通函数对照时未观察到弹窗。[JetBrains 的 Parameter Info 说明](https://www.jetbrains.com/help/rider/Coding_Assistance__Parameter_Info.html)
 
 | 场景 | Rider 实测 | UnityShaderAda 0.97.0 隔离宿主回归 |
 | --- | --- | --- |
-| `Texture2D.SampleLevel`（`LevelExact.shader:25`） | Basic Completion 后接受 `SampleL` → `SampleLevel`。在 `1.0` 前执行 Parameter Info，未捕获可读的活动参数。 | 通过方法前缀补全，第三个参数为 LOD。 |
-| `Texture2DArray.SampleGrad`（`ArrayGradExact.shader:25`） | Basic Completion 后接受 `SampleG` → `SampleGrad`。在第二个梯度前触发 Parameter Info，未捕获可读的活动参数。 | 通过方法补全，第四个参数对应第二个二维梯度，亦覆盖最后一个参数尚未输入的场景。 |
-| `Sample`、`Load` 与带类型参数的纹理返回分量 | 具体候选和活动参数尚未记录可复现的 Rider 结果。 | 通过 `Sample`、`Load` 的补全和签名。`Texture2DArray<float2>` 的返回分量有 `x`、`y`、`r`、`g`，并验证排除其余分量。 |
-| `StructuredBuffer<ProbePayload>`（`StructuredField.shader:20`） | 在 `ProbeBuffer[1].to` 处未确认 `tone` 候选接受。在下标 `1` 前触发 Parameter Info，未捕获可读提示。 | 通过 `tone`、`lanes` 成员补全及 `operator[](uint index)` 的活动参数校验。 |
-| `RWStructuredBuffer<ProbePayload>`（`ComputeRWWriteRead.compute:7`） | Basic Completion 后接受 `ProbeWrite[0].to` → `ProbeWrite[0].tone`。在下标 `0` 前执行 Parameter Info，未捕获可读提示。 | 通过 `tone`、`lanes` 成员补全及 `operator[](uint index)` 的活动参数校验。 |
+| `Texture2D.Sample`、`Texture2DArray.Sample` | 两种接收器均从 `Sampl` 接受 `Sample`。实测候选顺序先为 `SampleGrad`、`SampleLevel`，下移两次后按 Tab 插入 `Sample`。在坐标实参前未观察到活动参数弹窗。 | 通过方法补全及坐标活动参数校验，分别使用 `float2` 和 `float3`。 |
+| `Texture2D.Load`、`Texture2DArray.Load` | 两种接收器均键入 `Lo` 后按 Tab 插入 `Load`。ShaderLab 中 `int3`、`int4` 坐标前未观察到弹窗。`ComputeLoad.compute:7` 的偏移实参及 `ResourceControls.compute:13` 的 typed `Load` 坐标也未观察到弹窗。 | 通过方法补全、坐标与偏移活动参数校验。 |
+| `Texture2D.SampleLevel`（`LevelExact.shader:25`） | Basic Completion 后接受 `SampleL` → `SampleLevel`。对照中 `1.0` 的 LOD 位置未观察到弹窗。 | 通过方法前缀补全，第三个参数为 LOD。 |
+| `Texture2DArray.SampleGrad`（`ArrayGradExact.shader:25`） | Basic Completion 后接受 `SampleG` → `SampleGrad`。第二个二维梯度实参前未观察到弹窗。 | 第四个参数对应第二个二维梯度，也覆盖最后一个参数尚未输入的场景。 |
+| `ArrayLevelOffset`、`ArrayGradClamp`、`ArrayLevelStatus` | 将现有夹具中的调用逐个复用于同一个已索引的 ShaderLab 文件。在偏移、clamp、status 实参前执行 Parameter Info，均未观察到弹窗。 | 隔离宿主验证偏移重载及合法 clamp、status 用例。Unity 原生回归通过。 |
+| 带类型参数的纹理返回分量 | `ArrayTypedPair.shader:25` 的 `SampleLevel(...).` 和 `ResourceControls.compute:13` 的 `Load(...).` 默认候选均插入了 `__pragma()`。在前者实际键入 `x` 或 `y` 后按 Tab，编辑器插入空格，未接受到相应的分量候选。 | 两种 `float2` 返回值均验证 `x`、`y`、`r`、`g`。数组采样用例验证排除 `z`、`w`、`b`、`a`，`Load` 用例验证排除 `z`、`w`。 |
+| `StructuredBuffer<ProbePayload>` | `StructuredField.shader:20` 实际键入 `ProbeBuffer[1].to` 后按 Tab 插入 `tone`。该 ShaderLab 下标未观察到参数弹窗。对应的 `ComputeStructuredField.compute:7` 在下标 `1` 前显示 `(unsigned int) const -> const ProbePayload&`。 | 通过 `tone`、`lanes` 成员补全及 `ProbePayload operator[](uint index)` 的活动参数校验。 |
+| `RWStructuredBuffer<ProbePayload>`（`ComputeRWWriteRead.compute:7`） | Basic Completion 后接受 `ProbeWrite[0].to` → `ProbeWrite[0].tone`。下标 `0` 前显示 `(unsigned int) const -> ProbePayload&`。 | 通过 `tone`、`lanes` 成员补全及 `ProbePayload operator[](uint index)` 的活动参数校验。 |
 
-Rider 的候选窗口可通过实际插入结果验收代表性条目。资源签名的弹窗观测仍有缺口，部分重试遇到前台焦点切换，当前证据不足以判断 Rider 是否支持这些活动参数提示。
+Rider 在 Compute 中的两种缓冲区签名分别展示只读和可写的返回引用。0.97.0 在这两种情况下显示元素类型和索引参数。纹理签名及类型化返回补全的观测仅适用于本版 Rider 和上述夹具。
 
 ## 诊断与错误范围
 
@@ -35,18 +40,14 @@ Rider 的候选窗口可通过实际插入结果验收代表性条目。资源�
 
 Unity 原生回归已确认上述无效调用与索引的编译结果。0.97.0 在采样器、status 和返回分量上已有具体的错误范围，未知字段位置与 Rider 一致。本轮未发现需要修复的 UnityShaderAda 缺陷。
 
-## 剩余检查与结项条件
+## 结项确认
 
-- **补全**。普通字段、两个纹理方法前缀和可写缓冲区字段已取得插入证据。严格逐项对标还需补录 `Sample`、`Load`、类型化返回分量和只读缓冲区字段的 Rider 可见结果。
-- **签名提示**。还需取得 Rider 的活动参数证据，范围为 LOD、梯度、偏移、clamp、status 和缓冲区索引。VS Code 宿主已有基本参数、偏移重载和两类缓冲区索引提示的断言。
-- **错误范围**。参数数量、字面量 status、采样器不匹配和无效返回分量已完成代表性对照。合法广播或截断场景已有 Unity 与 VS Code 结果，Rider 逐项对照可随剩余弹窗检查记录。
-
-各项以同一夹具的可见结果为证据。B 的 0.97.0 现有范围已通过 VS Code 和 Unity 回归。Rider 完整对照仍为验收中，待补齐上述可见结果后结项。本轮只更新验收记录，沿用现有 API 范围。
+本轮已完成当前约定范围的 Rider 对照。`GradTruncatedWidth.shader` 的合法梯度截断在 Rider 中也未观察到错误导航，对应 Unity 和 VS Code 的既有通过结果。根据上述补全、活动参数和四类错误范围的结果，B 可提交确认结项。缓冲区返回引用的展示差异已记录，本轮仅更新验收记录。
 
 ## 0.97.0 回归
 
-- 426 项 Node 单元测试通过。安装版 VSIX 在隔离 VS Code 中通过纹理采样与资源、缓冲区两组宿主回归。
+- 本轮在验收分支重新运行 `npm test`，426 项通过。0.97.0 安装版 VSIX 先前在隔离 VS Code 中通过纹理采样与资源、缓冲区两组宿主回归。
 - Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal 环境各通过两组原生夹具，共 85 例，包括 44 个采样探针和 41 个资源探针。
-- 本轮实测后复核 88 个临时 Shader、Compute 和共享头文件，逐字节与对照副本一致。BuiltinExample 保持只读，`PlanarReflectionTest.shader` 的 SHA-256 与 0.97.0 发布记录一致。Windows Frame Viewer 原生实测继续暂缓。
+- 本轮实测后复核 88 个临时 Shader、Compute 和共享头文件及一份 C# 对照源码，逐字节与基准副本一致。BuiltinExample 保持只读，`PlanarReflectionTest.shader` 的 SHA-256 与 0.97.0 发布记录一致。Windows Frame Viewer 原生实测继续暂缓。
 
 [回到 Rider 对标清单](rider-acceptance-scope.md#hlsl-资源对照)
