@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.66.0 跟随变体的 HLSL 内置函数参数检查
+
+内置函数的参数数量检查会使用当前 Pass、共享 include 或 Compute Kernel 的编译预览。条件指令增减参数时，诊断会随预览刷新。普通 include 的用户重载会参与判断。宏展开或未知分支可能改变调用时，编辑器保留不确定状态。
+
+[VS Code 与 Unity 复现](tests/unity-variant-intrinsic-arity/README.md) · [Rider 变体检查](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)
+
 ### 0.65.0 跟随变体的入口诊断
 
 切换 Shader Pass、共享头文件的所属 Pass 或 Compute Kernel 时，入口检查会按当前预览上下文查找定义。共享入口只在所有适用上下文都能确认缺失时提示。Unity 2022.3 的项目 include 会参与入口 pragma 检查，6.7 和 7 使用 `#include_with_pragmas` 引入这些指令。

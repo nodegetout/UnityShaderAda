@@ -593,3 +593,12 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 | Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Metal 上通过 `#include_with_pragmas` 获得有效片元入口并渲染绿色，有效 Compute Kernel 读回 `17`。错误版本报告缺失的顶点、片元入口和 Kernel 名称。普通项目 include 在 2022.3.62f3 读取片元 pragma，在 6.7.1f1 和 7.0.0b2 忽略。 |
 
 [VS Code 与 Unity 复现](../tests/unity-variant-pragma-entries/README.md) · [Unity pragma 规则](https://docs.unity3d.com/2022.3/Documentation/Manual/SL-PragmaDirectives.html)
+
+## 0.66.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 变体内置函数参数检查 | 隔离 VS Code 验证同一多行调用中由预处理条件控制的实参随平台、共享 include 的 Pass 和 Compute Kernel 刷新。同一共享调用可在一个确定有误的 Pass 中被报告，多个 Pass 的相同诊断合并。测试覆盖用户重载、参数宏、未知分支和重复引入。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 的 Metal 编译器运行有效分支，Shader 读回绿色，Compute 读回 `1.0`。错误分支分别在共享头文件第 8 行和第 15 行报告 `lerp` 和 `clamp` 参数数量不匹配。 |
+
+[VS Code 与 Unity 复现](../tests/unity-variant-intrinsic-arity/README.md) · [Rider 变体检查](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html)

@@ -5,6 +5,8 @@ The Shader and Compute fixtures share one HLSL include. In the valid profile, a 
 The runner derives independent negative assets by fixing the profile macro in each source. The malformed Shader excludes the third `lerp` argument. The malformed Compute Shader activates a two-argument `clamp`. Each must report the intrinsic name and an arity diagnostic at the marked source line. The runner requests the invalid Compute kernel so Unity performs lazy compilation.
 
 ```sh
+npm run compile
+node tests/variant-intrinsic-arity-host/run.cjs
 node tests/unity-variant-intrinsic-arity/run.cjs /path/to/Unity 6000.7.1f1
 node tests/unity-variant-intrinsic-arity/run.cjs /path/to/Unity2022 2022.3.62f3 -noUpm
 node tests/unity-variant-intrinsic-arity/run.cjs /path/to/Unity7 7000.0.0b2
