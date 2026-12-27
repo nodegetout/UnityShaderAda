@@ -87,3 +87,20 @@ test('reports only known-invalid resource arguments at their actual physical spa
     for (const expression of quiet) assert.ok(!input.read(expression).result?.invalid, expression);
     assert.equal(input.issues.length, bad.length);
 });
+
+test('reports calls outside known required and maximum arity at the whole call span', () => {
+    const expressions = [
+        'image.SampleLevel(linearSample, float2(0, 0))',
+        'arrayImage.SampleGrad(linearSample, float3(0, 0, 0), float2(1, 0))',
+        'arrayImage.Load(int4(0, 0, 0, 0), int2(0, 0), 0u, 0u)'
+    ];
+    const input = fixture(expressions);
+    for (const expression of expressions) {
+        const before = input.issues.length;
+        const {result, start} = input.read(expression);
+        assert.equal(result?.invalid, true, expression);
+        const [issue] = input.issues.slice(before);
+        assert.deepEqual([issue.code, issue.start, issue.end],
+            ['hlsl-resource-arguments', start, start + expression.length]);
+    }
+});
