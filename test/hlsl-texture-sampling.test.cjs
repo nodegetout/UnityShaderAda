@@ -42,6 +42,16 @@ test('recognizes texture array element typing and keeps texture methods separate
     assert.deepEqual(hlslResourceMethod({type: 'Texture2DArray<float2>'}, 'SampleGrad').parameters.slice(0, 4)
         .map(parameter => parameter.type), ['SamplerState', 'float3', 'float2', 'float2']);
 
+    for (const type of ['Texture2D<float2>', 'Texture2DArray<float2>']) {
+        const level = hlslResourceMethod({type}, 'SampleLevel');
+        const grad = hlslResourceMethod({type}, 'SampleGrad');
+        assert.deepEqual([level.required, level.parameters.length], [3, 5]);
+        assert.deepEqual(level.parameters.slice(2).map(parameter => [parameter.type, Boolean(parameter.output)]),
+            [['float', false], ['int2', false], ['uint', true]]);
+        assert.deepEqual([grad.required, grad.parameters.length], [4, 7]);
+        assert.deepEqual(grad.parameters.slice(4).map(parameter => [parameter.type, Boolean(parameter.output)]),
+            [['int2', false], ['float', false], ['uint', true]]);
+    }
     const indexed = 'arrayImage[0]';
     const input = fixture([indexed]);
     assert.equal(input.read(indexed).result?.type, undefined);
@@ -61,7 +71,11 @@ test('reads Texture2D LOD/gradient and Texture2DArray sampling and load results'
         ['arrayImage.SampleLevel(linearSample, 0.0f, 0)', 'float2'],
         ['arrayImage.SampleGrad(linearSample, float3(0, 0, 1), 1.0f, float3(0, 1, 2))', 'float2'],
         ['arrayImage.Load(int4(0, 0, 1, 0))', 'float2'],
-        ['arrayImage.Load(int4(0, 0, 1, 0), int2(0, 0), status)', 'float2']
+        ['arrayImage.Load(int4(0, 0, 1, 0), int2(0, 0), status)', 'float2'],
+        ['image.SampleLevel(linearSample, float2(0, 0), 0, int2(0, 0), status)', 'float2'],
+        ['arrayImage.SampleLevel(linearSample, float3(0, 0, 1), 0, int2(0, 0), status)', 'float2'],
+        ['image.SampleGrad(linearSample, float2(0, 0), 1.0f, 1.0f, int2(0, 0), 0.0f, status)', 'float2'],
+        ['arrayImage.SampleGrad(linearSample, float3(0, 0, 1), 1.0f, 1.0f, int2(0, 0), 0.0f, status)', 'float2']
     ];
     const input = fixture(cases.map(([expression]) => expression));
     for (const [expression, type] of cases) {
