@@ -1160,11 +1160,9 @@ function unambiguousHlslSite(graphs: readonly HlslSymbolGraph[], file: string, o
 
 function hlslMacroReplacementAt(doc: TextDocument, offset: number) {
     const cursor = doc.positionAt(offset);
-    const start = doc.offsetAt(Position.create(cursor.line, 0));
-    const text = doc.getText().slice(start, offset);
-    const directive = /^[ \t]*#[ \t]*define[ \t]+[A-Za-z_]\w*(?:\([^()\r\n]*\))?\s*/.exec(text);
-    return Boolean(directive && directive[0].length < text.length &&
-        (!text.slice(directive[0].length).trimStart().startsWith('(') || directive[0].trimEnd().endsWith(')')));
+    const text = doc.getText(Range.create(cursor.line, 0, cursor.line + 1, 0));
+    const directive = /^[ \t]*#[ \t]*define[ \t]+[A-Za-z_]\w*(?:\([^()\r\n]*\))?[ \t]*/.exec(text);
+    return Boolean(directive && directive[0].length <= cursor.character && !inCommentOrString(text.slice(0, cursor.character)));
 }
 
 async function projectHlslSymbolBinding(doc: TextDocument, offset: number, token: CancellationToken, newName?: string) {
