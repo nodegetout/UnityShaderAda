@@ -23,7 +23,7 @@ async function evaluate(original, includes = {}, options = {}) {
         async (from, specifier) => {
             const candidate = path.resolve(path.dirname(from), specifier);
             return files.has(candidate) ? candidate : undefined;
-        }, () => false);
+        }, () => false, {}, [], options.legacyOrdinaryPragmas);
     const text = files.get(query);
     return {variant, query, text,
         states: variantEntryStates(variant, query, text, options.kind ?? 'shader', options.kernel)};
@@ -137,4 +137,26 @@ test('does not mistake a struct method or a prototype for a global entry definit
     const {states} = await evaluate(source);
     assert.deepEqual(missing(states), ['StructOnly', 'PrototypeOnly']);
     assert.equal(stateOf(states, 'GlobalEntry'), 'resolved');
+});
+
+test('legacy ordinary includes contribute entry pragmas only for authorized project files', async () => {
+    const source = shader('#include "Fragment.hlsl"');
+    const includes = {'Fragment.hlsl': '#pragma fragment MissingFragment\n'};
+    const query = 'Fragment.hlsl';
+    const target = path.join(base, query);
+    const modern = await evaluate(source, includes, {query});
+    assert.deepEqual(missing(modern.states), []);
+
+    const checked = [];
+    const allowed = await evaluate(source, includes, {
+        query, legacyOrdinaryPragmas: file => {
+            checked.push(file);
+            return file === target;
+        }
+    });
+    assert.deepEqual(checked, [target]);
+    assert.deepEqual(missing(allowed.states), ['MissingFragment']);
+
+    const denied = await evaluate(source, includes, {query, legacyOrdinaryPragmas: () => false});
+    assert.deepEqual(missing(denied.states), []);
 });
