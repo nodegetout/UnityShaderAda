@@ -20,7 +20,7 @@ export function parseHlslParameter(text: string, offset: number): HlslParameter 
     const prefix = markers.exec(split[1])![0];
     const qualifier = /\b(inout|in|out)\b/.exec(prefix)?.[1] as HlslParameter['qualifier'];
     const type = (split[1].slice(prefix.length) + split[3]).replace(/\s+/g, '');
-    if (!/^[A-Za-z_]\w*(?:::\w+)*(?:<[^;{}()]+>)?(?:\[[^\]]*\])*$/.test(type)) return;
+    if (!/^(?:::)?[A-Za-z_]\w*(?:::\w+)*(?:<[^;{}()]+>)?(?:\[[^\]]*\])*$/.test(type)) return;
     const typeEnd = split[1].length;
     const name = split[2];
     const start = offset + declaration.indexOf(head) + typeEnd + /^\s+/.exec(head.slice(typeEnd))![0].length;

@@ -11,15 +11,29 @@ interface Overload {parameters: readonly Parameter[]}
 const arithmeticType = /^(int|uint|float)(?:[1-4](?:x[1-4])?)?$/;
 type Rank = number | 'unknown' | 'incompatible';
 
-function conversion(type: string | undefined, target: Parameter): Rank {
+export function canHlslWriteBack(storage: string | undefined, parameter: string | undefined): boolean {
+    if (storage === undefined || parameter === undefined) return false;
+    if (storage === parameter) return true;
+    const from = arithmeticType.test(parameter) && hlslNumericShape(parameter);
+    const to = arithmeticType.test(storage) && hlslNumericShape(storage);
+    return Boolean(from && to && from.kind === to.kind && from.rows === to.rows && from.columns === to.columns);
+}
+
+function conversion(type: string | undefined, target: Parameter, storage?: string): Rank {
     if (type === undefined) return 'unknown';
     if (type === target.type) return 0;
+    const array = /^((?:bool|int|uint|float|double)(?:[2-4](?:x[2-4])?)?)((?:\[\d+\])+)$/.exec(type);
+    if (array && target.type.startsWith(array[1] + '[')) return 'incompatible';
     const fromBase = arithmeticType.exec(type)?.[1];
     const toBase = arithmeticType.exec(target.type)?.[1];
     const from = fromBase && hlslNumericShape(type);
     const to = toBase && hlslNumericShape(target.type);
     if (!from || !to) return 'unknown';
-    if (target.qualifier === 'out' || target.qualifier === 'inout') return 'unknown';
+    if (target.qualifier === 'out' || target.qualifier === 'inout') {
+        if (storage !== type) return 'unknown';
+        if (!canHlslWriteBack(storage, target.type)) return 'incompatible';
+        return fromBase === 'float' || toBase === 'float' ? 2 : 1;
+    }
     const fromScalar = from.rows === 1 && from.columns === 1;
     const toScalar = to.rows === 1 && to.columns === 1;
     const sameBase = fromBase === toBase;
@@ -40,7 +54,7 @@ export function bestHlslOverloads<T extends Overload>(candidates: readonly T[], 
     const viable = candidates.flatMap(candidate => {
         if (candidate.parameters.length < types.length || !partial &&
             candidate.parameters.slice(types.length).some(parameter => !parameter.hasDefault)) return [];
-        const ranks = types.map((type, index) => conversion(type, candidate.parameters[index]));
+        const ranks = types.map((type, index) => conversion(type, candidate.parameters[index], writable?.[index]));
         if (ranks.includes('incompatible')) return [];
         return [{candidate, ranks}];
     });

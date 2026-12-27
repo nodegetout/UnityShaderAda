@@ -5,7 +5,9 @@ import {scanHlslDirectives, scanHlslFunctionBindings, hlslCallArityMatches, hlsl
 import {hlslPragmaMacroNames} from './hlslRefactorMacros';
 import {hlslSignatureArguments, hlslStableSignatureType} from './hlslSignatureArgument';
 import {hlslNamespaceAt, hlslNamespaceCompletion, hlslNamespacePaths, hlslNamespaceScopes, joinHlslNamespace} from './hlslNamespaces';
-import {bestHlslOverloads} from './hlslOverloadResolution';
+import {bestHlslOverloads, canHlslWriteBack} from './hlslOverloadResolution';
+import {HlslTypeBindings, hlslStructIdentity} from './hlslTypeBindings';
+import {hlslGlobalDeclarations} from './sourceSymbols';
 import {Segment, withoutComments} from './shader';
 import {SourceSnapshot} from './shaderRefactorIndex';
 import type {VariantAnalysis, VariantSource} from './variantAnalysis';
@@ -18,7 +20,18 @@ export type FunctionOccurrence = FunctionSyntax & {
     segment?: Segment;
     macros?: ReadonlySet<string>;
     lineSensitive?: boolean;
+    uncertainTypeRange?: (start: number, end: number) => boolean;
 };
+
+interface TypeEvent {
+    name: string;
+    start: number;
+    end: number;
+    namespace: string;
+    nominal?: string;
+    target?: string;
+    conditional: boolean;
+}
 
 export interface HlslFunctionSelection {
     name: string;
@@ -36,6 +49,8 @@ interface ParsedUnit {
     lineSensitive: boolean;
     invocations: readonly {name: string; start: number; close: number}[];
     namespaces: ReturnType<typeof hlslNamespaceScopes>;
+    types: TypeEvent[];
+    conditionalRanges: readonly {start: number; end: number}[];
 }
 
 interface Resolution {
@@ -138,8 +153,9 @@ function key(occurrence: FunctionOccurrence) {
 
 type FunctionDeclaration = FunctionOccurrence & {kind: 'declaration'; token: HlslFunctionDeclaration};
 
-function signature(declaration: HlslFunctionDeclaration) {
-    return JSON.stringify(declaration.parameters.map(parameter => parameter.type));
+function signature(declaration: FunctionDeclaration, types?: readonly (string | undefined)[]) {
+    return JSON.stringify(declaration.token.parameters.map((parameter, index) =>
+        types ? types[index] ?? ['unresolved', parameter.type] : parameter.type));
 }
 
 function overloadNamespace(item: FunctionSyntax) {
@@ -154,27 +170,37 @@ interface VisibleDeclaration {
 
 function candidates(item: FunctionOccurrence, declarations: FunctionDeclaration[], available: ReadonlyMap<string, VisibleDeclaration>,
     strict: boolean, exact?: readonly (string | undefined)[], ranked = false, requestedParameters?: number,
-    writable?: readonly (string | undefined)[]) {
+    writable?: readonly (string | undefined)[], canonical?: ReadonlyMap<FunctionDeclaration, readonly (string | undefined)[]>) {
+    const id = (declaration: FunctionDeclaration) => signature(declaration, canonical?.get(declaration));
     if (item.kind === 'declaration') {
-        const ownSignature = signature(item.token);
-        return declarations.filter(declaration => signature(declaration.token) === ownSignature);
+        const ownSignature = id(item);
+        return declarations.filter(declaration => id(declaration) === ownSignature);
     }
     if (item.kind === 'entry') return declarations;
     const call = item.token;
     const types = exact ?? call.arguments.map(argument => argument.type);
-    const visible = declarations.filter(({token}) => {
-        const found = available.get(signature(token));
+    const visible = declarations.filter(declaration => {
+        const {token} = declaration;
+        const found = available.get(id(declaration));
         if (!found) return false;
         if (requestedParameters !== undefined) return token.parameters.length >= requestedParameters;
         if (!strict && !ranked) return hlslCallArityMatches(token, types.length);
         return token.parameters.length >= types.length &&
             token.parameters.slice(types.length).every((_, index) => found.defaults.has(types.length + index));
     });
-    if (ranked) return bestHlslOverloads(visible.map(declaration => {
-        const declared = available.get(signature(declaration.token))!;
-        return {declaration, parameters: declaration.token.parameters.map((parameter, index) =>
-            ({...parameter, hasDefault: declared.defaults.has(index)}))};
-    }), types, requestedParameters !== undefined, writable).map(item => item.declaration);
+    if (ranked) {
+        const rankedCandidates = bestHlslOverloads(visible.map(declaration => {
+            const declared = available.get(id(declaration))!;
+            return {declaration, parameters: declaration.token.parameters.map((parameter, index) =>
+                ({...parameter, type: canonical ? canonical.get(declaration)?.[index] ?? '\0unknown' : parameter.type,
+                    hasDefault: declared.defaults.has(index)}))};
+        }), types, requestedParameters !== undefined, writable).map(item => item.declaration);
+        // Keep rejected output calls as potential references so an invalid call
+        // cannot silently be left behind by an overload rename.
+        return rankedCandidates.length ? rankedCandidates : visible.filter(declaration => declaration.token.parameters.some((parameter, index) =>
+            (parameter.qualifier === 'out' || parameter.qualifier === 'inout') &&
+            !canHlslWriteBack(writable?.[index], canonical ? canonical.get(declaration)?.[index] : parameter.type)));
+    }
     if (!types.every(type => type !== undefined)) return visible;
     const matches = visible.filter(declaration => hlslExactCallTypes(declaration.token, types));
     return matches.length ? matches : visible;
@@ -229,6 +255,15 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             /^Lighting/.test(selection.name) && /^[ \t]*#[ \t]*pragma[ \t]+surface\b/m.test(directives) ||
             [...directives.matchAll(/^[ \t]*#[ \t]*pragma[ \t]+surface\b[^\r\n]*/gm)].some(item => namePattern.test(item[0]) &&
                 !parsed.entries.some(entry => entry.stage === 'surface' && entry.name === selection.name)));
+        const namespaces = hlslNamespaceScopes(segment);
+        const conditionalRanges = input.rankOverloads ? scanHlslDirectives(segment).ranges : [];
+        const types = input.rankOverloads && /\b(?:struct|typedef)\b/.test(segment.text) ? namespaces.flatMap(scope =>
+            hlslGlobalDeclarations(scope.segment).flatMap(({name, typeDeclaration}) => {
+                if (!typeDeclaration || hlslNamespaceAt(namespaces, typeDeclaration.start) !== scope) return [];
+                const {start, end, kind, target} = typeDeclaration;
+                return [{name, start, end, namespace: scope.path, target, conditional: false,
+                    nominal: kind === 'struct' ? hlslStructIdentity(source.file, scope.path, start) : undefined}];
+            })) : [];
         const unit = {
             occurrences: items.filter(supported),
             includes: parsed.includes,
@@ -238,7 +273,7 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             conflict: Boolean(replacement?.test(code) || newName && (parsed.macroNames.includes(newName) || parsed.uncertainNames.includes(newName))),
             macros: new Set([...parsed.macroNames, ...(input.signature || input.rankOverloads ? hlslPragmaMacroNames(withoutComments(joined)) : [])]),
             lineSensitive: /\b__LINE__\b/.test(directives),
-            invocations: [...parsed.calls, ...parsed.constructors], namespaces: hlslNamespaceScopes(segment)
+            invocations: [...parsed.calls, ...parsed.constructors], namespaces, types, conditionalRanges
         };
         parsedUnits.set(id, unit);
         return unit;
@@ -250,7 +285,7 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
         if (program && !root) continue;
         const seen = new Set<string>();
         const stack = new Set<string>();
-        const ordered: (FunctionOccurrence | {namespace: string})[] = [];
+        const ordered: (FunctionOccurrence | {namespace: string} | {type: TypeEvent})[] = [];
         const macros = new Set(['__LINE__', '__FILE__', 'UNITY_VERSION', 'SHADER_TARGET']);
         for (const name of projection?.active?.cursorMacros?.keys() ?? []) macros.add(name);
         const invocations = new Map<string, ParsedUnit['invocations'][]>();
@@ -290,12 +325,20 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             }) : [];
             const tokens = [...parsed.occurrences.map(value => ({start: value.token.start, value})),
                 ...(view ? children : parsed.includes.map(directive => ({start: directive.start, directive}))),
+                ...parsed.types.map(type => ({start: type.end, type})),
                 ...parsed.namespaces.slice(1).map(scope => ({start: scope.segment.offset, namespace: joinHlslNamespace(inherited, scope.path)}))]
                 .sort((a, b) => a.start - b.start);
+            const uncertainTypeRange = (start: number, end: number) => conditional ||
+                (view?.uncertain ?? parsed.conditionalRanges).some(range => range.start < end && start < range.end);
             for (const item of tokens) {
                 if (input.cancelled()) return;
                 if ('namespace' in item) {
                     ordered.push({namespace: item.namespace});
+                } else if ('type' in item) {
+                    const type = item.type;
+                    const namespace = joinHlslNamespace(inherited, type.namespace);
+                    ordered.push({type: {...type, namespace, conditional: uncertainTypeRange(type.start, type.end),
+                        nominal: type.nominal ? hlslStructIdentity(source.file, namespace, type.start) : undefined}});
                 } else if ('child' in item) {
                     const namespace = hlslNamespaceAt(parsed.namespaces, item.start).path;
                     if (!await walkProjected(item.child, joinHlslNamespace(inherited, namespace))) uncertain = true;
@@ -309,7 +352,7 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
                     const uncertainSpan = view?.uncertain.some(range => range.start < end && value.token.start < range.end);
                     const token = {...value.token, ...(conditional || uncertainSpan ? {conditional: true} : {}), ...(namespace ? {namespace} : {})};
                     const lexical = hlslNamespaceAt(parsed.namespaces, item.start).segment;
-                    ordered.push({...value, token, source, segment: lexical} as FunctionOccurrence);
+                    ordered.push({...value, token, source, segment: lexical, uncertainTypeRange} as FunctionOccurrence);
                 }
             }
         }
@@ -347,9 +390,34 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
         const availableByNamespace = new Map<string, Map<string, VisibleDeclaration>>();
         const visibleDeclarations = new Map<string, FunctionDeclaration[]>();
         const namespaces = new Set<string>();
+        const typeBindings = new HlslTypeBindings(macros);
+        const canonical = input.rankOverloads ? new Map<FunctionDeclaration, (string | undefined)[]>() : undefined;
+        const idOf = (declaration: FunctionDeclaration) => signature(declaration, canonical?.get(declaration));
+        // The complete family is needed when checking earlier calls against definitions that follow a prototype.
+        const typedCalls = new Map<FunctionOccurrence, {exact: (string | undefined)[]; writable?: (string | undefined)[]}>();
+        const hasOutput = declarations.some(declaration => declaration.token.parameters.some(parameter =>
+            parameter.qualifier === 'out' || parameter.qualifier === 'inout'));
+        for (const item of ordered) {
+            if ('type' in item) {
+                typeBindings.declare(item.type);
+            } else if (canonical && 'kind' in item) {
+                const lexical = overloadNamespace(item);
+                if (item.kind === 'declaration') {
+                    canonical.set(item, item.token.parameters.map(parameter => typeBindings.resolve(lexical, parameter.type)));
+                } else if (item.kind === 'call' && item.segment) {
+                    const readArguments = hlslSignatureArguments(item.segment, macros, {file: item.source.file,
+                        namespace: lexical, lookup: name => typeBindings.lookup(lexical, name),
+                        uncertain: item.uncertainTypeRange ?? (() => false)});
+                    const writable = hasOutput ? item.token.arguments.map(readArguments.writableType) : undefined;
+                    const exact = item.token.arguments.map((argument, index) =>
+                        readArguments.exact(argument) ?? writable?.[index] ?? readArguments.suggestedParameter(argument)?.type);
+                    typedCalls.set(item, {exact, writable});
+                }
+            }
+        }
         for (const item of ordered) {
             if (!('kind' in item)) {
-                namespaces.add(item.namespace);
+                if ('namespace' in item) namespaces.add(item.namespace);
                 continue;
             }
             const lexical = overloadNamespace(item);
@@ -366,16 +434,17 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             const visible = visibleDeclarations.get(namespace) ?? [];
             const group = definitions.filter(candidate => overloadNamespace(candidate) === namespace);
             if (prefix) for (const prototype of visible) {
-                if (!group.some(candidate => signature(candidate.token) === signature(prototype.token))) group.push(prototype);
+                if (!group.some(candidate => idOf(candidate) === idOf(prototype))) group.push(prototype);
             }
             const groupDeclarations = declarations.filter(candidate => overloadNamespace(candidate) === namespace);
-            const overloads = new Set(group.map(candidate => signature(candidate.token)));
+            const overloads = new Set(group.map(idOf));
             const unstableSignature = (input.signature || ranked) && (macros.has(selection.name) ||
-                groupDeclarations.some(candidate => !overloads.has(signature(candidate.token))) ||
-                overloads.size > 1 && groupDeclarations.some(candidate => candidate.token.parameters.some(parameter =>
-                    !hlslStableSignatureType(parameter.type, macros))));
+                groupDeclarations.some(candidate => !overloads.has(idOf(candidate))) ||
+                group.length > 1 && groupDeclarations.some(candidate => canonical ?
+                    canonical.get(candidate)?.some(parameter => parameter === undefined) :
+                    candidate.token.parameters.some(parameter => !hlslStableSignatureType(parameter.type, macros))));
             if (item.kind === 'declaration') {
-                const id = signature(item.token);
+                const id = idOf(item);
                 const seen = available.get(id) ?? {definite: false, defaults: new Set<number>(), definiteDefaults: new Set<number>()};
                 seen.definite ||= !item.token.conditional;
                 if (input.signature || ranked) item.token.parameters.forEach((parameter, index) => {
@@ -388,21 +457,22 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
                 visible.push(item);
                 visibleDeclarations.set(namespace, visible);
             }
-            const argumentReader = (input.signature || ranked) && item.kind === 'call' && item.segment
+            const typed = typedCalls.get(item);
+            const argumentReader = !typed && (input.signature || ranked) && item.kind === 'call' && item.segment
                 ? hlslSignatureArguments(item.segment, macros) : undefined;
-            const writable = ranked && argumentReader && item.kind === 'call' &&
+            const writable = typed?.writable ?? (ranked && argumentReader && item.kind === 'call' &&
                 group.some(candidate => candidate.token.parameters.some(parameter => parameter.qualifier === 'out' || parameter.qualifier === 'inout'))
-                ? item.token.arguments.map(argumentReader.writableType) : undefined;
-            const exact = argumentReader && item.kind === 'call' ? item.token.arguments.map((argument, index) =>
-                argumentReader.exact(argument) ?? writable?.[index] ?? (ranked ? argumentReader.suggestedParameter(argument)?.type : undefined)) : undefined;
-            const possible = candidates(item, group, available, Boolean(input.signature), exact, ranked, prefix?.requestedParameters, writable);
+                ? item.token.arguments.map(argumentReader.writableType) : undefined);
+            const exact = typed?.exact ?? (argumentReader && item.kind === 'call' ? item.token.arguments.map((argument, index) =>
+                argumentReader.exact(argument) ?? writable?.[index] ?? (ranked ? argumentReader.suggestedParameter(argument)?.type : undefined)) : undefined);
+            const possible = candidates(item, group, available, Boolean(input.signature), exact, ranked, prefix?.requestedParameters, writable, canonical);
             const outerVisible: FunctionDeclaration[] = [];
             const conditionalScope = outerScopes.length > 0 && ![...available.values()].some(candidate => candidate.definite);
             if (conditionalScope) for (const outer of outerScopes) {
                 const outerAvailable = availableByNamespace.get(outer)!;
                 const outerGroup = definitions.filter(candidate => overloadNamespace(candidate) === outer);
                 possible.push(...candidates(item, outerGroup, outerAvailable, Boolean(input.signature), exact, ranked,
-                    prefix?.requestedParameters, writable));
+                    prefix?.requestedParameters, writable, canonical));
                 outerVisible.push(...(visibleDeclarations.get(outer) ?? []));
                 if ([...outerAvailable.values()].some(candidate => candidate.definite)) break;
             }
@@ -411,11 +481,12 @@ export async function indexHlslFunction(selection: HlslFunctionSelection, file: 
             const unstable = uncertain || conditionalScope || Boolean(unstableSignature || macroCall) || item.token.conditional || possible.some(candidate => {
                 if (candidate.token.conditional) return true;
                 if (item.kind !== 'call') return false;
-                const visibility = available.get(signature(candidate.token));
+                const visibility = available.get(idOf(candidate));
                 return !visibility?.definite || Boolean(!prefix && (input.signature || ranked) && candidate.token.parameters.slice(item.token.arguments.length)
                     .some((_, index) => !visibility.definiteDefaults.has(item.token.arguments.length + index))) ||
                     ranked && candidate.token.parameters.some((parameter, index) =>
-                        (parameter.qualifier === 'out' || parameter.qualifier === 'inout') && writable?.[index] !== parameter.type);
+                        (parameter.qualifier === 'out' || parameter.qualifier === 'inout') &&
+                        !(canonical ? canHlslWriteBack(writable?.[index], canonical.get(candidate)?.[index]) : writable?.[index] === parameter.type));
             });
             const id = key(item);
             const result = resolutions.get(id) ?? {occurrence: item, possible: new Map(), definite: new Set(), uncertain: false,

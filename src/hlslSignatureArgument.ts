@@ -4,6 +4,7 @@ import {hlslNumericShape, hlslSwizzle, type HlslNumericShape} from './hlslNumeri
 import {withoutComments, type Segment} from './shader';
 import {cleanHlsl} from './hlslSignatures';
 import {hlslLocalProbe, hlslVisibleSymbolLookup} from './sourceSymbols';
+import {canonicalHlslType, hlslStructIdentity, isCanonicalHlslType, type HlslTypeLookup} from './hlslTypeBindings';
 
 interface Argument {
     start: number;
@@ -34,7 +35,14 @@ export function hlslStableSignatureType(type: string, macros: ReadonlySet<string
     return stableNumeric.test(type) && !macros.has(type);
 }
 
-export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<string>) {
+interface TypeContext {
+    file: string;
+    namespace: string;
+    lookup: HlslTypeLookup;
+    uncertain: (start: number, end: number) => boolean;
+}
+
+export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<string>, context?: TypeContext) {
     const lookup = hlslVisibleSymbolLookup([segment]);
     const probe = hlslLocalProbe(segment);
     const text = segment.text;
@@ -42,12 +50,25 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
     const clean = cleanHlsl(text, true);
     const volatileFunctions = new Map<number, boolean>();
 
+    function resolveType(type: string, position: number, depth = 0): string | undefined {
+        if (!context || depth >= 16) return;
+        return canonicalHlslType(type, macros, name => {
+            const local = !name.includes('::') ? lookup(name, position)?.typeDeclaration : undefined;
+            if (!local?.local) return context.lookup(name);
+            if (local.end > position || context.uncertain(local.start, local.end)) return {};
+            if (local.kind === 'struct') return {type: hlslStructIdentity(context.file, context.namespace, local.start)};
+            return {type: local.target && resolveType(local.target, local.start, depth + 1)};
+        });
+    }
+
+    const stable = (type: string) => context ? isCanonicalHlslType(type) : hlslStableSignatureType(type, macros);
+
     function expression(argument: Argument) {
         const raw = text.slice(argument.start - offset, argument.end - offset);
         if (raw.length > 2048 || /\\(?:\r\n|\r|\n)/.test(raw)) return;
         const tokens = hlslExpressionTokens(cleanHlsl(raw, true), argument.start);
         if (tokens.some(token => macros.has(token.text))) return;
-        return parseHlslExpression(tokens, 0, tokens.length);
+        return parseHlslExpression(tokens, 0, tokens.length, context ? resolveType : undefined);
     }
 
     function numericLocal(node: HlslExpression, position = node.start) {
@@ -58,8 +79,13 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
             volatileFunctions.set(start, /\bvolatile\b/.test(clean.slice(start - offset, end - offset)));
         if (volatileFunctions.get(start)) return;
         const symbol = lookup(node.text, position);
-        if (symbol?.value && !symbol.value.ambiguous && symbol.value.arrayRank >= 0 &&
-            !(symbol.detail.match(/\w+/g) ?? []).some(name => macros.has(name)) && hlslNumericShape(symbol.detail)) return symbol;
+        if (!symbol?.value || symbol.value.ambiguous || symbol.value.arrayRank < 0 ||
+            (symbol.detail.match(/\w+/g) ?? []).some(name => macros.has(name))) return;
+        if (!context) return hlslNumericShape(symbol.detail) ? symbol : undefined;
+        const {declarationStart, arrayRank, dimensions} = symbol.value;
+        if (context.uncertain(declarationStart, declarationStart + symbol.name.length) || arrayRank && !dimensions) return;
+        const type = resolveType(symbol.detail + (dimensions ?? ''), declarationStart);
+        if (type) return {...symbol, detail: type};
     }
 
     function pure(node: HlslExpression, locals: boolean): boolean {
@@ -75,7 +101,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         if (node.kind === 'cast' || node.kind === 'constructor') return node.text;
         if (node.kind === 'name') {
             const symbol = numericLocal(node);
-            if (symbol?.value?.arrayRank === 0) return symbol.detail;
+            if (symbol?.value && (context || symbol.value.arrayRank === 0)) return symbol.detail;
             return;
         }
         if (node.kind !== 'literal') return;
@@ -88,8 +114,8 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         if (node.kind === 'group') return writable(node.children[0]);
         if (node.kind === 'name') {
             const symbol = numericLocal(node);
-            if (symbol?.value?.arrayRank === 0 && !symbol.value.readOnly &&
-                hlslStableSignatureType(symbol.detail, macros)) return symbol.detail;
+            if (symbol?.value && (context || symbol.value.arrayRank === 0) && !symbol.value.readOnly &&
+                stable(symbol.detail)) return symbol.detail;
             return;
         }
         if (node.kind !== 'member') return;
@@ -124,7 +150,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         exact(argument: Argument) {
             const node = expression(argument);
             const type = node && exact(node);
-            if (type && hlslStableSignatureType(type, macros)) return type;
+            if (type && stable(type)) return type;
         },
         writableType(argument: Argument) {
             const node = expression(argument);

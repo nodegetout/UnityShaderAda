@@ -49,10 +49,27 @@ export function hlslExpressionTypeToken(tokens: readonly HlslExpressionToken[], 
 }
 
 /** Parse a complete expression and retain the ranges of its subexpressions. */
-export function parseHlslExpression(tokens: readonly HlslExpressionToken[], start: number, end: number): HlslExpression | undefined {
+export function parseHlslExpression(tokens: readonly HlslExpressionToken[], start: number, end: number,
+    resolveType?: (type: string, position: number) => string | undefined): HlslExpression | undefined {
     if (end <= start || end - start > 384) return;
     let cursor = start;
     const word = () => cursor < end ? tokens[cursor].text : '';
+
+    function typeAt(index: number) {
+        const intrinsic = hlslExpressionTypeToken(tokens, index);
+        if (!resolveType) return intrinsic;
+        let next = index + (tokens[index]?.text === '::' ? 1 : 0);
+        if (!hlslIdentifier.test(tokens[next]?.text ?? '')) return;
+        next++;
+        while (next + 1 < end && tokens[next].text === '::' && hlslIdentifier.test(tokens[next + 1].text)) next += 2;
+        if (tokens[next]?.text === '<') {
+            let close = next + 1;
+            while (close < Math.min(end, next + 12) && /^(?:[A-Za-z_]\w*|::|,|[2-4])$/.test(tokens[close].text)) close++;
+            if (tokens[close]?.text === '>') next = close + 1;
+        }
+        const type = resolveType(tokens.slice(index, next).map(token => token.text).join(''), tokens[index].start);
+        return type ? {type, next} : intrinsic;
+    }
 
     function read(minimum: number, depth: number): HlslExpression | undefined {
         if (depth > 48) return;
@@ -114,7 +131,7 @@ export function parseHlslExpression(tokens: readonly HlslExpressionToken[], star
         let node: HlslExpression;
         if (item === '(') {
             cursor++;
-            const cast = hlslExpressionTypeToken(tokens, cursor);
+            const cast = typeAt(cursor);
             if (cast && cast.next < end && tokens[cast.next].text === ')' && cast.next + 1 < end) {
                 cursor = cast.next + 1;
                 const child = prefix(depth + 1);
@@ -128,14 +145,15 @@ export function parseHlslExpression(tokens: readonly HlslExpressionToken[], star
         } else if (hlslNumericLiteral(item)) {
             cursor++;
             node = make('literal', item, token.start, []);
-        } else if (hlslIdentifier.test(item)) {
-            const ctor = hlslExpressionTypeToken(tokens, cursor);
+        } else if (hlslIdentifier.test(item) || resolveType && item === '::') {
+            const ctor = typeAt(cursor);
             if (ctor && ctor.next < end && tokens[ctor.next].text === '(') {
                 cursor = ctor.next;
                 const args = argumentsOf(depth);
                 if (!args) return;
                 node = make('constructor', ctor.type, token.start, args);
             } else {
+                if (!hlslIdentifier.test(item)) return;
                 cursor++;
                 node = make('name', item, token.start, []);
             }

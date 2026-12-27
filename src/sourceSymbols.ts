@@ -4,8 +4,17 @@ export interface SourceSymbol {
     name: string;
     kind: 'variable' | 'parameter' | 'function' | 'type';
     detail: string;
+    typeDeclaration?: HlslTypeDeclaration;
     value?: {segmentOffset: number; declarationStart: number; scopeStart: number; arrayRank: number;
-        ambiguous: boolean; readOnly?: true};
+        ambiguous: boolean; readOnly?: true; dimensions?: string};
+}
+
+interface HlslTypeDeclaration {
+    start: number;
+    end: number;
+    kind: 'alias' | 'struct';
+    target?: string;
+    local?: true;
 }
 
 interface Token {
@@ -55,7 +64,8 @@ interface LocalProbe {
 
 function readSymbols(segment: Segment, offset: number, global: Map<string, SourceSymbol>,
     local: Map<string, SourceSymbol>, functionsOnly: boolean, probe?: LocalProbe,
-    tokens = tokenize(segment), closing = closingTokens(tokens), collect?: (token: Token, kind: 'variable' | 'type', detail: string) => void) {
+    tokens = tokenize(segment), closing = closingTokens(tokens), collect?: (token: Token, kind: 'variable' | 'type', detail: string,
+        typeDeclaration?: HlslTypeDeclaration) => void) {
     const word = (index: number) => tokens[index]?.text ?? '';
     const skipTo = (from: number, limit: number, stops: string[]) => {
         let index = from;
@@ -81,6 +91,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
         let index = from;
         while (index < limit && modifier.test(word(index))) index++;
         const typeStart = index;
+        if (word(index) === '::') index++;
         if (!identifier.test(word(index)) || reserved.test(word(index))) return;
         index++;
         while (word(index) === '::' && identifier.test(word(index + 1))) index += 2;
@@ -99,7 +110,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
         if (index >= limit || !identifier.test(word(index)) || reserved.test(word(index))) return;
         if (probe && offset >= tokens[typeStart].start && offset < tokens[index - 1].end) probe.nonValue = true;
         return {index, type: tokens.slice(typeStart, index).map(token => token.text).join(''),
-            readOnly: tokens.slice(from, typeStart).some(token => token.text === 'const')};
+            modifiedType: typeStart !== from, readOnly: tokens.slice(from, typeStart).some(token => token.text === 'const')};
     }
 
     function addVariable(index: number, type: string, table: Map<string, SourceSymbol>, scopeStart: number,
@@ -114,6 +125,7 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
             const previous = table.get(name.text)?.value;
             const ambiguous = previous?.segmentOffset === segment.offset && previous.scopeStart === scopeStart;
             let arrayRank = 0;
+            let dimensions = '';
             for (let dimension = index + 1; word(dimension) === '[';) {
                 const end = closing.get(dimension);
                 if (end === undefined) {
@@ -121,11 +133,13 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                     break;
                 }
                 arrayRank++;
+                dimensions += tokens.slice(dimension, end + 1).map(token => token.text).join('');
                 dimension = end + 1;
             }
             table.set(name.text, {name: name.text, kind, detail: type, value: {
                 segmentOffset: segment.offset, declarationStart: name.start, scopeStart, arrayRank, ambiguous,
-                ...(readOnly ? {readOnly: true} : {})
+                ...(readOnly ? {readOnly: true} : {}),
+                ...(/^(?:\[[1-9]\d*\])+$/.test(dimensions) ? {dimensions} : {})
             }});
         }
     }
@@ -163,13 +177,19 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                 continue;
             }
             if (token === 'typedef') {
+                const end = skipTo(index + 1, limit, [';']);
                 const alias = nameAfterType(index + 1, limit);
                 if (alias && !functionsOnly && tokens[alias.index].end < offset) {
                     const name = word(alias.index);
-                    if (table === global) collect?.(tokens[alias.index], 'type', 'typedef ' + alias.type);
-                    table.set(name, {name, kind: 'type', detail: 'typedef ' + alias.type});
+                    const suffix = tokens.slice(alias.index + 1, end).map(token => token.text).join('');
+                    const simple = word(end) === ';' && !alias.modifiedType && /^(?:\[\d+\])*$/.test(suffix);
+                    const typeDeclaration: HlslTypeDeclaration = {start: tokens[index].start, end: tokens[end]?.end ?? tokens[alias.index].end,
+                        kind: 'alias', ...(simple ? {target: alias.type + suffix} : {}), ...(scope === 'local' ? {local: true} : {})};
+                    const detail = 'typedef ' + alias.type;
+                    if (table === global) collect?.(tokens[alias.index], 'type', detail, typeDeclaration);
+                    table.set(name, {name, kind: 'type', detail, typeDeclaration});
                 }
-                index = skipTo(index + 1, limit, [';']) + 1;
+                index = end + 1;
                 continue;
             }
 
@@ -177,8 +197,10 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
                 const name = tokens[index + 1];
                 const body = skipTo(index + 1, limit, ['{', ';']);
                 if (token === 'struct' && name && identifier.test(name.text) && name.end < offset && !functionsOnly) {
-                    if (table === global) collect?.(name, 'type', 'struct');
-                    table.set(name.text, {name: name.text, kind: 'type', detail: 'struct'});
+                    const typeDeclaration: HlslTypeDeclaration = {kind: 'struct', start: name.start, end: name.end,
+                        ...(scope === 'local' ? {local: true} : {})};
+                    if (table === global) collect?.(name, 'type', 'struct', typeDeclaration);
+                    table.set(name.text, {name: name.text, kind: 'type', detail: 'struct', typeDeclaration});
                 }
                 if (word(body) !== '{') {
                     index = body + 1;
@@ -263,10 +285,11 @@ function readSymbols(segment: Segment, offset: number, global: Map<string, Sourc
 }
 
 export function hlslGlobalDeclarations(segment: Segment) {
-    const declarations: {name: string; start: number; end: number; kind: 'variable' | 'type'; detail: string}[] = [];
+    const declarations: {name: string; start: number; end: number; kind: 'variable' | 'type'; detail: string;
+        typeDeclaration?: HlslTypeDeclaration}[] = [];
     readSymbols(segment, segment.offset + segment.text.length + 1, new Map(), new Map(), false,
-        undefined, undefined, undefined, (token, kind, detail) => declarations.push({name: token.text, start: token.start,
-            end: token.end, kind, detail}));
+        undefined, undefined, undefined, (token, kind, detail, typeDeclaration) => declarations.push({name: token.text, start: token.start,
+            end: token.end, kind, detail, ...(typeDeclaration ? {typeDeclaration} : {})}));
     return declarations;
 }
 
