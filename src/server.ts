@@ -41,7 +41,7 @@ import type { HlslSignaturePlan } from './hlslSignaturePlan';
 import { configureHlslArgumentsCommand, hlslArgumentRequests, type HlslArgumentChoices, type HlslArgumentOrigin,
     type HlslArgumentRequest, type HlslArgumentResult } from './hlslArgumentProtocol';
 import { analyzeVariant, inactiveVariantDirectives } from './variantAnalysis';
-import { findPassContexts, shaderPasses, ShaderPassContext } from './passContexts';
+import {applyKernelMacros, computeProgramContext, findPassContexts, includeOwnerPrograms, shaderPasses, ShaderPassContext} from './passContexts';
 import {findComputedPassContexts} from './computedPassOwners';
 import { applyVariantSkips, materialVariantSelections, readVariantPragmas, selectedVariantMacros, variantGroupState } from './variantGroups';
 import { VariantKeywordPreferences, variantProjectScope } from './variantPreferences';
@@ -223,25 +223,8 @@ const describePass = (pass: ShaderPassContext) => ({
     id: pass.id, label: pass.label, passName: pass.passName, kernelName: pass.kernelName, shaderUri: pathToFileURL(pass.file).href
 });
 
-function computePass(doc: TextDocument): ShaderPassContext {
-    const source = doc.getText();
-    const file = fileURLToPath(doc.uri);
-    const kernels = computeKernelContexts(source);
-    const selected = kernels.find(kernel => kernel.name === selectedComputeKernels.get(doc.uri));
-    const macros = new Map<string, string>();
-    if (selected) {
-        for (const [name, value] of selected.macros) macros.set(name, value);
-    } else {
-        for (const kernel of kernels) {
-            for (const name of kernel.macros.keys()) macros.set(name, unknownMacro);
-        }
-    }
-    return {
-        id: file + '#compute:' + (selected?.name ?? ''),
-        file, offset: selected?.offset ?? 0,
-        label: path.basename(file) + (selected ? ' · ' + selected.name : ''),
-        kernelName: selected?.name, kernelMacros: macros, segments: [{text: source, offset: 0}]
-    };
+function computePass(doc: TextDocument) {
+    return computeProgramContext(fileURLToPath(doc.uri), doc.getText(), selectedComputeKernels.get(doc.uri));
 }
 
 async function currentPass(doc: TextDocument, offset: number) {
@@ -255,7 +238,7 @@ async function currentPass(doc: TextDocument, offset: number) {
     const saved = selectedPasses.get(doc.uri);
     if (!saved) return;
     const source = await readSource(saved.file);
-    return source === undefined ? undefined : shaderPasses(saved.file, source).find(pass => pass.id === saved.id);
+    return source === undefined ? undefined : includeOwnerPrograms(saved.file, source).find(pass => pass.id === saved.id);
 }
 
 async function requestedPass(doc: TextDocument, request: ShaderLocation) {
@@ -365,7 +348,7 @@ async function preview(doc: TextDocument, offset: number, token: CancellationTok
 
 function passVariantEnvironment(doc: TextDocument, pass: ShaderPassContext): VariantEnvironment {
     const target = variantTargets.get(pass.id) ?? {};
-    return isCompute(doc) ? {...target, stage: 'compute'} : target;
+    return isCompute(doc) || pass.kernelName ? {...target, stage: 'compute'} : target;
 }
 
 async function previewInPass(doc: TextDocument, offset: number, token: CancellationToken, pass: ShaderPassContext,
@@ -380,9 +363,7 @@ async function previewInPass(doc: TextDocument, offset: number, token: Cancellat
     const keywordMacros = new Map(macros);
     const targetModel = conditionalCompilerIncludes ? undefined : shaderTargetMacro(targetPragmas, keywordMacros, compute);
     if (targetModel !== undefined) macros.set('SHADER_TARGET', targetModel);
-    for (const [name, value] of pass.kernelMacros ?? []) {
-        if (value !== unknownMacro || !macros.has(name)) macros.set(name, value);
-    }
+    applyKernelMacros(macros, pass);
     const version = env.version && unityVersionMacro(env.version);
     if (version) macros.set('UNITY_VERSION', version);
     const prelude = forDiagnostics && env.editorIncludes && /^CGPROGRAM\b/.test(pass.segments[0]?.text ?? '')
@@ -623,7 +604,7 @@ connection.onRequest(variantRequests.selectTarget, async (request: ShaderLocatio
     const {graphicsApi, stage, platformClass} = request;
     if ((graphicsApi != null && !graphicsApis.includes(graphicsApi)) ||
         (platformClass != null && !platformClasses.includes(platformClass)) ||
-        (stage != null && (!shaderStages.includes(stage) || (isCompute(doc) && stage !== 'compute')))) return false;
+        (stage != null && (!shaderStages.includes(stage) || ((isCompute(doc) || pass.kernelName) && stage !== 'compute')))) return false;
     const project = await passProject(pass);
     if (!await requestedPass(doc, {...request, version, passId: pass.id}) || token.isCancellationRequested) return false;
     const target = variantTargets.get(pass.id);
@@ -646,11 +627,11 @@ connection.onRequest(variantRequests.selectMaterial, async (request: ShaderLocat
     passId: string; keywords: string[];
 }, token) => {
     const doc = documents.get(request.uri);
-    if (!doc || !Array.isArray(request.keywords) ||
+    if (!doc || isCompute(doc) || !Array.isArray(request.keywords) ||
         !request.keywords.every(keyword => typeof keyword === 'string')) return;
     const version = doc.version;
     const pass = await requestedPass(doc, request);
-    if (!pass) return;
+    if (!pass || pass.kernelName) return;
     const {groups, incomplete} = await variantCatalog(doc, pass, token);
     if (incomplete || token.isCancellationRequested) return;
     if (!groups.length) return;

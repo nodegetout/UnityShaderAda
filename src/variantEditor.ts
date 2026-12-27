@@ -115,9 +115,9 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 passStatus.show();
             } else if (editor.document.languageId === 'hlsl') {
                 passStatus.command = selectPassCommand;
-                passStatus.text = '$(symbol-file) Pass: ' + (state.pass?.label ?? 'Auto');
-                passStatus.tooltip = state.reachable ? 'Choose the shader Pass that includes this file'
-                    : 'The selected Pass has no definitely active include of this file in this variant';
+                passStatus.text = '$(symbol-file) ' + (state.pass?.kernelName ? 'Kernel: ' : 'Pass: ') + (state.pass?.label ?? 'Auto');
+                passStatus.tooltip = state.reachable ? 'Choose a shader Pass or Compute Kernel that includes this file'
+                    : 'The selected context has no definitely active include of this file in this variant';
                 passStatus.show();
             } else {
                 passStatus.hide();
@@ -217,22 +217,22 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             const workspace = vscode.workspace.getWorkspaceFolder(uri)
                 ?? (vscode.workspace.workspaceFolders?.length === 1 ? vscode.workspace.workspaceFolders[0] : undefined);
             const passes = await vscode.window.withProgress({
-                location: vscode.ProgressLocation.Notification, title: 'Finding shader Passes', cancellable: true
+                location: vscode.ProgressLocation.Notification, title: 'Finding include contexts', cancellable: true
             }, async (_progress, token) => {
-                const pattern = workspace ? new vscode.RelativePattern(workspace, '**/{Assets,Packages}/**/*.shader') : '**/*.shader';
+                const pattern = workspace ? new vscode.RelativePattern(workspace, '**/{Assets,Packages}/**/*.{shader,compute}') : '**/*.{shader,compute}';
                 const files = await vscode.workspace.findFiles(pattern, '**/{Library,Temp}/**', undefined, token);
                 return client.sendRequest<PassOption[]>(variantRequests.passes, {
                     uri: uri.toString(), shaders: files.map(file => file.toString())
                 }, token);
             }).then(value => value, error => {
                 if (!(error instanceof vscode.CancellationError))
-                    client.outputChannel.appendLine('Could not discover shader Passes: ' + String(error));
+                    client.outputChannel.appendLine('Could not discover include contexts: ' + String(error));
                 return undefined;
             });
             if (!passes) return;
             const choice = selection ?? await vscode.window.showQuickPick(
                 [{label: 'Auto (standalone include)', id: undefined}, ...passes],
-                {placeHolder: passes.length ? 'Choose the Pass used to analyze this include' : 'No including Pass found in Assets or Packages'});
+                {placeHolder: passes.length ? 'Choose the Pass or Kernel used to analyze this include' : 'No including Pass or Kernel found in Assets or Packages'});
             if (!choice) return;
             const selected = await client.sendRequest<boolean>(variantRequests.selectPass, {uri: uri.toString(), id: choice.id});
             schedule();
@@ -276,7 +276,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             }
             if (selection) return apply(selection);
             if (!state.pass) {
-                void vscode.window.showInformationMessage('Place the cursor in a shader program or choose a Pass context for this include.');
+                void vscode.window.showInformationMessage('Place the cursor in a shader program or choose a context for this include.');
                 return;
             }
             const choices: (vscode.QuickPickItem & {mode?: 'static' | 'default'; groupId?: string; command?: string})[] = [
@@ -285,7 +285,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                 {label: 'Reset project variant keywords', description: 'Restore default keywords across this project',
                     command: resetProjectVariantKeywordsCommand},
                 {label: 'Select graphics API, platform or shader stage…', command: selectTargetCommand},
-                ...(isComputeDocument(document) ? [] : [{label: 'Use selected Unity material…', command: selectUnityMaterialCommand}]),
+                ...(isComputeDocument(document) || state.pass.kernelName ? [] : [{label: 'Use selected Unity material…', command: selectUnityMaterialCommand}]),
                 ...(state.combinations ? [{label: 'Show declared combinations', description: describeCombinations(state.combinations),
                     command: showCombinationsCommand}] : []),
                 ...state.groups.map(group => {
@@ -337,7 +337,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             if (!selection) {
                 const state = await client.sendRequest<VariantState>(variantRequests.state, target);
                 if (!state.pass) {
-                    void vscode.window.showInformationMessage('Place the cursor in a shader program or choose a Pass context for this include.');
+                    void vscode.window.showInformationMessage('Place the cursor in a shader program or choose a context for this include.');
                     return;
                 }
                 const choices: (vscode.QuickPickItem & {selection?: VariantTargetSelection})[] = [
@@ -355,7 +355,7 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
                     })),
                     {label: 'Shader stage', kind: vscode.QuickPickItemKind.Separator},
                     {label: 'Automatic', selection: {stage: null}, description: !state.target?.stage ? 'Current' : undefined},
-                    ...shaderStages.filter(stage => isComputeDocument(document) === (stage === 'compute')).map(stage => ({
+                    ...shaderStages.filter(stage => (isComputeDocument(document) || Boolean(state.pass?.kernelName)) === (stage === 'compute')).map(stage => ({
                         label: stageLabels[stage], selection: {stage},
                         description: state.target?.stage === stage ? 'Current' : undefined
                     })),

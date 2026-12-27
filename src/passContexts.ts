@@ -1,6 +1,8 @@
 import * as path from 'node:path';
 import { regions, Segment, visibleSegments, withoutComments } from './shader';
 import {literalIncludeSpecifier} from './preprocessorMacros';
+import {computeKernelContexts, type ComputeKernelContext} from './computeKernels';
+import {unknownMacro} from './preprocessor';
 
 export interface ShaderPassContext {
     id: string;
@@ -45,6 +47,36 @@ export function shaderPasses(file: string, source: string): ShaderPassContext[] 
         });
     }
     return contexts;
+}
+
+function computeContext(file: string, source: string, kernel?: ComputeKernelContext,
+    macros: ReadonlyMap<string, string> = kernel?.macros ?? new Map()): ShaderPassContext {
+    return {
+        id: file + '#compute:' + (kernel?.name ?? ''),
+        file, offset: kernel?.offset ?? 0,
+        label: path.basename(file) + (kernel ? ' · ' + kernel.name : ''),
+        kernelName: kernel?.name, kernelMacros: macros, segments: [{text: source, offset: 0}]
+    };
+}
+
+export function computeProgramContext(file: string, source: string, selectedName?: string): ShaderPassContext {
+    const kernels = computeKernelContexts(source);
+    const selected = kernels.find(kernel => kernel.name === selectedName);
+    if (selected) return computeContext(file, source, selected);
+    const macros = new Map<string, string>();
+    for (const kernel of kernels) for (const name of kernel.macros.keys()) macros.set(name, unknownMacro);
+    return computeContext(file, source, undefined, macros);
+}
+
+export function includeOwnerPrograms(file: string, source: string): ShaderPassContext[] {
+    return /\.compute$/i.test(file) ? computeKernelContexts(source).map(kernel => computeContext(file, source, kernel))
+        : shaderPasses(file, source);
+}
+
+export function applyKernelMacros(macros: Map<string, string>, pass: ShaderPassContext) {
+    for (const [name, value] of pass.kernelMacros ?? []) {
+        if (value !== unknownMacro || !macros.has(name)) macros.set(name, value);
+    }
 }
 
 interface IncludeReferences {
@@ -119,10 +151,10 @@ export async function findPassContexts(target: string, shaders: readonly string[
                 source.slice(segment.offset, segment.offset + segment.text.length)));
             const evidence = {computed: false};
             const references = {literal: entries.flatMap(entry => entry.literal), computed: entries.some(entry => entry.computed)};
-            if (await reaches(file, references, new Set([file]), evidence) ||
-                (evidence.computed && computedOwner && !cancelled() && await computedOwner(context, load, resolveOnce))) {
-                contexts.push(context);
-            }
+            const literal = await reaches(file, references, new Set([file]), evidence);
+            // A literal edge can be inactive for an individual Compute kernel.
+            if ((literal && !context.kernelName) || ((literal || evidence.computed) && computedOwner &&
+                !cancelled() && await computedOwner(context, load, resolveOnce))) contexts.push(context);
         }
     }
     return cancelled() ? [] : contexts;

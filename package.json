@@ -222,7 +222,7 @@
       },
       {
         "command": "unityShaderAda.selectPassContext",
-        "title": "UnityShaderAda: Select Pass Context"
+        "title": "UnityShaderAda: Select Include Context"
       },
       {
         "command": "unityShaderAda.selectComputeKernel",

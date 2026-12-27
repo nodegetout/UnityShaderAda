@@ -1,4 +1,4 @@
-import {findPassContexts, shaderPasses, type ShaderPassContext} from './passContexts';
+import {applyKernelMacros, findPassContexts, includeOwnerPrograms, type ShaderPassContext} from './passContexts';
 import {unknownMacro} from './preprocessor';
 import {analyzedShaderTargetPragmas, shaderTargetMacro, staticShaderTargetPragmas} from './shaderTarget';
 import {unityVersionMacro} from './unityVersionMacro';
@@ -46,7 +46,7 @@ function* candidateSelections(groups: readonly VariantGroup[], configured: Varia
 export async function findComputedPassContexts(target: string, shaders: readonly string[],
     read: (file: string) => Promise<string | undefined>, resolve: (from: string, specifier: string) => Promise<string | undefined>,
     cancelled: () => boolean = () => false, options: ComputedPassOptions = {}) {
-    return findPassContexts(target, shaders, read, resolve, cancelled, shaderPasses, async (pass, load, resolveOnce) => {
+    return findPassContexts(target, shaders, read, resolve, cancelled, includeOwnerPrograms, async (pass, load, resolveOnce) => {
         const source = await load(pass.file);
         if (source === undefined || cancelled()) return false;
         const segments = pass.segments.map(segment => ({offset: segment.offset,
@@ -58,7 +58,9 @@ export async function findComputedPassContexts(target: string, shaders: readonly
         const {groups, skippedKeywords, implicitKeywords} = readVariantPragmas(programs);
         const variants = applyVariantSkips(catalog?.groups ?? groups, skippedKeywords);
         if (variants.some(group => group.stripped)) return false;
-        const environment = options.environment?.(pass) ?? {};
+        const targetEnvironment = options.environment?.(pass) ?? {};
+        const compute = pass.kernelName !== undefined;
+        const environment: VariantEnvironment = compute ? {...targetEnvironment, stage: 'compute'} : targetEnvironment;
         const version = options.version && unityVersionMacro(options.version);
         const targetPragmas = catalog?.targetPragmas ?? staticShaderTargetPragmas(programs);
         const seen = new Set<string>();
@@ -70,14 +72,15 @@ export async function findComputedPassContexts(target: string, shaders: readonly
             if (seen.has(identity)) continue;
             seen.add(identity);
             for (const keyword of implicitKeywords) if (!macros.has(keyword)) macros.set(keyword, unknownMacro);
-            const targetModel = catalog?.conditionalCompilerIncludes ? undefined : shaderTargetMacro(targetPragmas, macros);
+            const targetModel = catalog?.conditionalCompilerIncludes ? undefined : shaderTargetMacro(targetPragmas, macros, compute);
             if (targetModel !== undefined) macros.set('SHADER_TARGET', targetModel);
+            applyKernelMacros(macros, pass);
             if (version) macros.set('UNITY_VERSION', version);
             const project = () => analyzeVariant(pass, target, 0, macros, load, resolveOnce, cancelled,
                 environment, [], options.legacyOrdinaryInclude);
             const analysis = await project();
             if (analysis.active) return true;
-            if (targetModel === undefined && analysis.complete && !cancelled()) {
+            if (!compute && targetModel === undefined && analysis.complete && !cancelled()) {
                 const model = shaderTargetMacro(analyzedShaderTargetPragmas(analysis), macros);
                 if (model === undefined) continue;
                 macros.set('SHADER_TARGET', model);
