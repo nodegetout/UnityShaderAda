@@ -36,6 +36,18 @@
 
 [0.78.0](shader-parity.md#0780-验收进展) · [0.79.0](shader-parity.md#0790-验收进展) · [0.80.0](shader-parity.md#0800-验收进展) · [0.81.0](shader-parity.md#0810-验收进展) · [0.82.0](shader-parity.md#0820-验收进展) · [0.83.0](shader-parity.md#0830-验收进展) · [0.84.0](shader-parity.md#0840-验收进展)
 
+## Omni 1.2.1 Basic 同源码实测
+
+在隔离的 VS Code 1.151.1 配置中运行 Marketplace 提供的 Omni 1.2.1。使用 0.84.0 的双 Pass 重载夹具、共享头文件及独立的简单 Shader 和 HLSL 对照文件。等本地语言服务启动后，通过 VS Code provider 命令查询签名、悬停和大纲。
+
+| 功能 | Omni Basic 的观察 |
+| --- | --- |
+| 签名帮助 | 左括号后能获取 `SelectTone` 的三个重载及参数文档，三个调用都选中首项。`SelectWithDefault` 显示默认尾参。调用右括号前的查询返回空列表。 |
+| 悬停信息 | `float2`、`float` 和 `uint` 三种调用都显示首个 `float2` 源码签名及 Doxygen 说明。 |
+| 文档符号 | 共享 HLSL 头文件返回 8 个符号。简单 Shader 返回属性和三个函数。双 Pass 夹具未返回大纲。Omni 日志记录 `Found Unity Editor: false`，因此双 Pass 结果只描述该环境。 |
+
+Omni 日志报告 `License is not valid (no license).`。这组结果适用于 Basic。Pro 的完整补全、诊断和 Live Testing 直接对照需要有效授权，仍待验收。 [同源码重载夹具](../tests/unity-hlsl-overload-signature/README.md) · [Omni Marketplace 页面](https://marketplace.visualstudio.com/items?itemName=amlovey.amlovey-omnishader-vsc)
+
 ## 后续验收顺序
 
 1. **HLSL 绑定与静态诊断。** 继续实现限定函数及命名空间名称的绑定，并按 Unity 编译环境验证枚举支持。针对类型不匹配和重载歧义建立静态诊断夹具，用 Unity 编译器核对合法和错误用例。
