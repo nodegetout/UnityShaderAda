@@ -1,0 +1,31 @@
+#pragma kernel ResetFirst RESET_FIRST=1
+#pragma kernel ResetSecond RESET_SECOND=1
+#pragma multi_compile_local _ RESET_FEATURE
+
+RWStructuredBuffer<uint> Output;
+
+#if defined(RESET_FIRST)
+uint KernelSentinel() { return 17; } // RESET_FIRST_SENTINEL
+#elif defined(RESET_SECOND)
+uint KernelSentinel() { return 29; } // RESET_SECOND_SENTINEL
+#else
+uint KernelSentinel() { return 0; } // RESET_NO_KERNEL_SENTINEL
+#endif
+
+#if defined(RESET_FEATURE)
+uint FeatureValue() { return 100; } // RESET_FEATURE_ON
+#else
+uint FeatureValue() { return 0; } // RESET_FEATURE_OFF
+#endif
+
+[numthreads(1, 1, 1)]
+void ResetFirst(uint3 index : SV_DispatchThreadID)
+{
+    Output[index.x] = KernelSentinel() + FeatureValue();
+}
+
+[numthreads(1, 1, 1)]
+void ResetSecond(uint3 index : SV_DispatchThreadID)
+{
+    Output[index.x] = KernelSentinel() + FeatureValue();
+}
