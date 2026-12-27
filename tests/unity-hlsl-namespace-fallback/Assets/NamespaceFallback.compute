@@ -1,0 +1,14 @@
+#pragma kernel ObserveFallback
+#include "NamespaceFallback.hlsl"
+
+RWStructuredBuffer<uint> Output;
+
+[numthreads(1, 1, 1)]
+void ObserveFallback(uint3 id : SV_DispatchThreadID) {
+    float absolute = ::A::B::Shade(1.0f); // COMPUTE_ROOT
+    Output[0] = (uint)MissingNested::Read();
+    Output[1] = (uint)MissingMember::Read();
+    Output[2] = (uint)LocalMatch::Read();
+    Output[3] = (uint)absolute;
+    Output[4] = (uint)LocalMatch::ReadRoot();
+}
