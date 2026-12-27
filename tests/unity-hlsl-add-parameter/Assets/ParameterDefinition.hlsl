@@ -8,9 +8,9 @@ float ScaleEnergy(float value)
     return value;
 }
 
-float ScaleEnergy(float2 tint, float2 extra)
+float ScaleEnergy(float2 tint, float2 extra, float multiplier)
 {
-    return tint.x + extra.y;
+    return (tint.x + extra.y) * multiplier;
 }
 
 float BiasEnergy(float value, float bias)

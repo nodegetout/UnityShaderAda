@@ -7,7 +7,7 @@ RWStructuredBuffer<float> Output;
 void CSMain(uint3 index : SV_DispatchThreadID)
 {
     float energy = ScaleEnergy(float(0.375f))
-        + ScaleEnergy(float2(0.125f, 0.0f), float2(0.0f, 0.125f))
+        + ScaleEnergy(float2(0.125f, 0.0f), float2(0.0f, 0.125f), float(1.0f))
         + BiasEnergy(float(0.125f));
     Output[index.x] = energy;
 }

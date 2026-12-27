@@ -1,6 +1,6 @@
 # HLSL Add Parameter
 
-The Shader and Compute fixtures call a shared `ScaleEnergy` overload and `BiasEnergy`, both declared in a separate prototype header. Adding a required `ScaleEnergy` parameter updates both callers. Adding an optional `BiasEnergy` parameter puts its default in the prototype and leaves the Compute call untouched. The function bodies, neighboring `ScaleEnergy(float2, float2)` overload, and existing default remain byte-for-byte identical.
+The Shader and Compute fixtures call a shared `ScaleEnergy` overload and `BiasEnergy`, both declared in a separate prototype header. Adding a required `ScaleEnergy` parameter updates both callers. Adding an optional `BiasEnergy` parameter puts its default in the prototype and leaves the Compute call untouched. The function bodies, neighboring `ScaleEnergy(float2, float2, float)` overload, and existing default remain byte-for-byte identical.
 
 Run the originals or the flat export of all four files saved by the VS Code host. Set `ADA_ADD_PARAMETER_OUTPUT` to an existing empty directory when running the host, then pass that directory to the native runner.
 
