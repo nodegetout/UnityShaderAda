@@ -1,0 +1,27 @@
+#pragma kernel KernelA OWNER_VALUE=17 OWNER_OBJECT=1
+#pragma kernel KernelB OWNER_VALUE=29 OWNER_STRINGIFY=1
+#pragma kernel KernelC OWNER_FALLBACK=1
+
+#define STRINGIFY(path) #path
+
+#if defined(OWNER_OBJECT)
+#define OWNER_HEADER "SharedOwner.hlsl"
+#include OWNER_HEADER
+#elif defined(OWNER_STRINGIFY)
+#include STRINGIFY(SharedOwner.hlsl)
+#elif defined(OWNER_FALLBACK)
+#include "FallbackOwner.hlsl"
+#else
+#error No kernel owner selected
+#endif
+
+RWStructuredBuffer<uint> Output;
+
+[numthreads(1, 1, 1)]
+void KernelA(uint3 id : SV_DispatchThreadID) { Output[id.x] = ReadOwner(); }
+
+[numthreads(1, 1, 1)]
+void KernelB(uint3 id : SV_DispatchThreadID) { Output[id.x] = ReadOwner(); }
+
+[numthreads(1, 1, 1)]
+void KernelC(uint3 id : SV_DispatchThreadID) { Output[id.x] = ReadOwner(); }
