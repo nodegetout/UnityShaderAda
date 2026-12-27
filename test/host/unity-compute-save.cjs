@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
 const {readFileSync, realpathSync, watch} = require('node:fs');
 const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
@@ -64,16 +65,6 @@ exports.run = async () => {
             if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
         }
     });
-    const responseFolder = path.join(path.dirname(queue), 'responses');
-    const responses = new Map();
-    const observeResponses = watch(responseFolder, (_event, name) => {
-        if (!name || !/^[a-f0-9]{32}\.json$/.test(name)) return;
-        try {
-            responses.set(name.split('.')[0], JSON.parse(readFileSync(path.join(responseFolder, name), 'utf8')));
-        } catch (error) {
-            if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
-        }
-    });
     async function expectRequest(before, assetPath, kernel) {
         const [id, request] = await until(() => [...payloads].find(([id, value]) => !before.has(id) &&
             value.operation === 'compileCompute' && value.assetPath === assetPath),
@@ -132,10 +123,17 @@ exports.run = async () => {
         const beforeSecond = new Set(changes);
         await replace(multiple, '13u', '14u');
         await save(multiple.document);
-        const secondId = await expectRequest(beforeSecond, 'Assets/SaveMultiple.compute', 'Second');
-        const success = await until(() => responses.get(secondId), 'Unity did not finish compiling the good sibling Kernel');
+        await expectRequest(beforeSecond, 'Assets/SaveMultiple.compute', 'Second');
+        // The automatic request owns and removes its reply. Make an independent
+        // bridge request to assert the native success without racing that cleanup.
+        const {requestUnityLive} = require(path.join(extension.extensionPath, 'out', 'unityLiveClient.js'));
+        const sourceSha256 = createHash('sha256').update(readFileSync(multiple.document.uri.fsPath)).digest('hex');
+        const success = await requestUnityLive(root.fsPath, {
+            operation: 'compileCompute', assetPath: 'Assets/SaveMultiple.compute', kernel: 'Second', sourceSha256
+        });
         assert.equal(success.ok, true, JSON.stringify(success));
         assert.equal(success.compiled, true, JSON.stringify(success));
+        assert.deepEqual(success.diagnostics, []);
         await delay(300);
         assert.deepEqual(problems(multiple.document), [], 'The selected good Kernel retained a sibling Kernel error');
 
@@ -150,7 +148,6 @@ exports.run = async () => {
         console.log('ADA_CHECK Saved Compute compilation reports Unity errors at the physical source line and requires a unique or selected Kernel.');
     } finally {
         observer.close();
-        observeResponses.close();
         await configuration.update(setting, previous, target);
     }
 };
