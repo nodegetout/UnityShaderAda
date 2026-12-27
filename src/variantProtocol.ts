@@ -3,9 +3,11 @@ import type { FilteredVariantGroup } from './variantGroups';
 import type { VariantCombinationCount } from './variantCombinations';
 import type { GraphicsApi, PlatformClass, ShaderStage, VariantEnvironment } from './variantEnvironment';
 import type { VariantKeywordStatus } from './variantKeywordTokens';
+import type { RendererSupport } from './shaderRenderer';
 
 export const configureInactiveBranchCommand = 'unityShaderAda.configureInactiveBranch';
 export const setVariantKeywordCommand = 'unityShaderAda.setVariantKeyword';
+export const selectVariantTargetCommand = 'unityShaderAda.selectVariantTarget';
 export const resetProjectVariantKeywordsCommand = 'unityShaderAda.resetProjectVariantKeywords';
 
 export const variantRequests = {
@@ -66,6 +68,7 @@ export interface VariantState {
     selections: Record<string, string>;
     analyzing: boolean;
     reachable: boolean;
+    rendererSupport?: RendererSupport;
     inactive: Range[];
     inactiveBranches?: Position[];
     keywords?: {range: Range; status: VariantKeywordStatus}[];

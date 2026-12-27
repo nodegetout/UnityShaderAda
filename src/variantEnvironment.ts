@@ -5,6 +5,9 @@ export const shaderStages = ['vertex', 'fragment', 'compute', 'geometry', 'hull'
 export const platformClasses = ['desktop', 'mobile'] as const;
 
 export type GraphicsApi = typeof graphicsApis[number];
+export const graphicsApiLabels: Record<GraphicsApi, string> = {
+    d3d11: 'Direct3D 11', glcore: 'OpenGL Core', gles3: 'OpenGL ES 3', metal: 'Metal', vulkan: 'Vulkan'
+};
 export type ShaderStage = typeof shaderStages[number];
 export type PlatformClass = typeof platformClasses[number];
 

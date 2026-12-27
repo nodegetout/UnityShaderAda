@@ -138,7 +138,8 @@ test('bounds recursion and checks cancellation before reading resolved paths', a
         cancelled = true;
         return '/resolved.hlsl';
     }, () => cancelled);
-    assert.deepEqual(stopped, {groups: [], locations: [], pragmaSources: [], targetPragmas: [], conditionalCompilerIncludes: false, incomplete: true});
+    assert.deepEqual(stopped, {groups: [], locations: [], pragmaSources: [], targetPragmas: [], conditionalCompilerIncludes: false,
+        rendererPragmas: [], rendererOrderIncomplete: true, incomplete: true});
 });
 
 test('opts into nested project-owned ordinary and pragma-aware headers while ignoring missing or excluded headers', async () => {

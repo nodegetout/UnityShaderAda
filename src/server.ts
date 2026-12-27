@@ -47,9 +47,9 @@ import { VariantKeywordPreferences, variantProjectScope } from './variantPrefere
 import { countVariantCombinations } from './variantCombinations';
 import { readPassVariantGroups } from './variantPragmaIncludes';
 import { configureInactiveBranchCommand, setVariantKeywordCommand, variantRequests, ShaderLocation, VariantBranchLocation,
-    VariantKeywordChange, VariantSelection, VariantState, VariantTargetSelection } from './variantProtocol';
+    VariantKeywordChange, VariantSelection, VariantState, VariantTargetSelection, selectVariantTargetCommand } from './variantProtocol';
 import { variantKeywordGroups, variantKeywordStatus, variantKeywordTokens } from './variantKeywordTokens';
-import { graphicsApis, platformClasses, shaderStages, VariantEnvironment } from './variantEnvironment';
+import { graphicsApiLabels, graphicsApis, platformClasses, shaderStages, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
 import { compilerPragmaCompletion, compilerPragmaHover } from './compilerPragma';
 import { declaredShaderKeywords } from './shaderKeywordCompletion';
@@ -74,6 +74,7 @@ import { compatibilityIssues } from './compatibility';
 import { enclosingWorkspace, findUnityProject, readEditorVersion, workspaceProjectFilesRequest } from './editor';
 import { unityVersionMacro } from './unityVersionMacro';
 import { analyzedShaderTargetPragmas, shaderTargetMacro, staticShaderTargetPragmas } from './shaderTarget';
+import { shaderRendererSupport } from './shaderRenderer';
 import { completeInclude } from './includeCompletion';
 import { configuredIncludePaths, resolveInclude } from './includes';
 import { regions, shaderProgramScopes, visibleSegments, functionOffset, withoutComments, Segment } from './shader';
@@ -332,7 +333,8 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
         const {groups, skippedKeywords, implicitKeywords} = readVariantPragmas(sources);
         const conditionalCompilerIncludes = sources.some(text => /^[ \t]*#[ \t]*if(?:def|ndef)?\b/m.test(text));
         return {env, resolve, groups: applyVariantSkips(groups, skippedKeywords), implicitKeywords, origins: {}, incomplete: false,
-            targetPragmas: staticShaderTargetPragmas(sources), conditionalCompilerIncludes, legacyOrdinaryInclude: undefined};
+            targetPragmas: staticShaderTargetPragmas(sources), conditionalCompilerIncludes, legacyOrdinaryInclude: undefined,
+            rendererPragmas: [], rendererOrderIncomplete: true};
     }
     // Unity 2022.3.62f3 accepts Unity pragmas from ordinary project includes on Metal.
     const legacyOrdinaryInclude = env.version?.startsWith('2022.3.') ? (file: string) =>
@@ -344,14 +346,16 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
     const {skippedKeywords, implicitKeywords} = readVariantPragmas(catalog.pragmaSources);
     return {env, resolve, groups: applyVariantSkips(catalog.groups, skippedKeywords), implicitKeywords, origins,
         incomplete: catalog.incomplete, targetPragmas: catalog.targetPragmas,
-        conditionalCompilerIncludes: catalog.conditionalCompilerIncludes, legacyOrdinaryInclude};
+        conditionalCompilerIncludes: catalog.conditionalCompilerIncludes, legacyOrdinaryInclude,
+        rendererPragmas: catalog.rendererPragmas, rendererOrderIncomplete: catalog.rendererOrderIncomplete};
 }
 
 async function preview(doc: TextDocument, offset: number, token: CancellationToken, forDiagnostics = false) {
     if (!isCompute(doc) && !variantSelections.size && !selectedPasses.has(doc.uri)) return;
     const pass = await currentPass(doc, offset);
     if (!pass || !isPreviewEnabled(doc, pass)) return;
-    return previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token), forDiagnostics);
+    const analyzed = await previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token), forDiagnostics);
+    return analyzed?.rendererSupport === 'excluded' ? undefined : analyzed;
 }
 
 function passVariantEnvironment(doc: TextDocument, pass: ShaderPassContext): VariantEnvironment {
@@ -360,7 +364,8 @@ function passVariantEnvironment(doc: TextDocument, pass: ShaderPassContext): Var
 }
 
 async function previewInPass(doc: TextDocument, offset: number, token: CancellationToken, pass: ShaderPassContext,
-    {groups, implicitKeywords, env, resolve, incomplete, legacyOrdinaryInclude, targetPragmas, conditionalCompilerIncludes}:
+    {groups, implicitKeywords, env, resolve, incomplete, legacyOrdinaryInclude, targetPragmas, conditionalCompilerIncludes,
+        rendererPragmas, rendererOrderIncomplete}:
     Awaited<ReturnType<typeof variantCatalog>>, forDiagnostics = false) {
     if (incomplete || token.isCancellationRequested) return;
     const environment = passVariantEnvironment(doc, pass);
@@ -401,7 +406,12 @@ async function previewInPass(doc: TextDocument, offset: number, token: Cancellat
             analysis = await project(read);
         }
     }
-    return {analysis, env, keywords: groups.flatMap(group => group.keywords)};
+    const api = compute ? undefined : environment.graphicsApi;
+    const rendererSupport = api && (analysis.complete
+        ? shaderRendererSupport(analysis.rendererPragmas, api, env.version)
+        : conditionalCompilerIncludes || rendererOrderIncomplete ? 'unknown'
+            : shaderRendererSupport(rendererPragmas, api, env.version));
+    return {analysis, env, api, rendererSupport, keywords: groups.flatMap(group => group.keywords)};
 }
 
 connection.onCodeLens(async ({textDocument}, token): Promise<CodeLens[]> => {
@@ -417,6 +427,15 @@ connection.onCodeLens(async ({textDocument}, token): Promise<CodeLens[]> => {
         const offset = pass.file === fileURLToPath(doc.uri) ? pass.offset : 0;
         const analyzed = await previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token));
         if (!analyzed) continue;
+        if (analyzed.rendererSupport === 'excluded' && analyzed.api) {
+            const position = doc.positionAt(offset);
+            lenses.push({range: Range.create(position, position), command: {
+                title: `${graphicsApiLabels[analyzed.api]} excluded by renderer pragmas · Select graphics API`,
+                command: selectVariantTargetCommand,
+                arguments: [null, {uri: doc.uri, version, passId: pass.id, position}]
+            }});
+            continue;
+        }
         const program = isShaderLab(doc) ? pass.segments[0] : undefined;
         for (const directive of inactiveVariantDirectives(analyzed.analysis)) {
             const branch = doc.positionAt(directive);
@@ -511,16 +530,19 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
     if (request.version !== undefined && (doc.version !== version || branchLensRevision !== revision || token.isCancellationRequested))
         return empty;
     const environment = passVariantEnvironment(doc, pass);
+    const rendererSupport = analyzed?.rendererSupport;
+    const projected = rendererSupport === 'excluded' ? undefined : analyzed;
     return {
         pass: describePass(pass), groups: catalog.groups, origins: catalog.origins, incomplete: catalog.incomplete,
         combinations: catalog.groups.length || catalog.incomplete ? countVariantCombinations(catalog.groups, !catalog.incomplete) : undefined,
         selections, target: variantTargets.get(pass.id),
-        analyzing: analyzed !== undefined,
-        reachable: analyzed === undefined || analyzed.analysis.active !== undefined,
-        inactive: (analyzed?.analysis.active?.inactive ?? []).map(range =>
+        rendererSupport,
+        analyzing: projected !== undefined,
+        reachable: projected === undefined || projected.analysis.active !== undefined,
+        inactive: (projected?.analysis.active?.inactive ?? []).map(range =>
             Range.create(doc.positionAt(range.start), doc.positionAt(range.end))),
-        inactiveBranches: request.passId && analyzed ? inactiveVariantDirectives(analyzed.analysis).map(offset => doc.positionAt(offset)) : undefined,
-        keywords: analyzed ? variantKeywordTokens(keywordSegments(doc, pass)).flatMap(keyword => {
+        inactiveBranches: request.passId && projected ? inactiveVariantDirectives(projected.analysis).map(offset => doc.positionAt(offset)) : undefined,
+        keywords: projected ? variantKeywordTokens(keywordSegments(doc, pass)).flatMap(keyword => {
             const status = variantKeywordStatus(keyword, catalog.groups, remembered, environment, catalog.env.version);
             return status ? [{range: sourceRange(doc, keyword), status}] : [];
         }) : undefined,
