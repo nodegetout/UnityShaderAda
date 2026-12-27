@@ -1,5 +1,6 @@
 import {withoutComments, type Segment} from './shader';
 import {readVariantGroups, variantGroupState, type FilteredVariantGroup, type VariantSelections} from './variantGroups';
+import {keywordStageVisibility, type VariantEnvironment} from './variantEnvironment';
 
 export interface VariantKeywordToken {
     name: string;
@@ -8,9 +9,10 @@ export interface VariantKeywordToken {
     groupId?: string;
 }
 
-export type VariantKeywordStatus = 'enabled' | 'implicit' | 'disabled' | 'suppressed' | 'stripped';
+export type VariantKeywordStatus = 'enabled' | 'implicit' | 'disabled' | 'suppressed' | 'stripped' | 'outside-stage' | 'stage-dependent';
 
-const priority: readonly VariantKeywordStatus[] = ['enabled', 'implicit', 'suppressed', 'disabled', 'stripped'];
+const priority: readonly VariantKeywordStatus[] =
+    ['enabled', 'implicit', 'stage-dependent', 'outside-stage', 'suppressed', 'disabled', 'stripped'];
 
 export function variantKeywordTokens(segments: readonly Segment[]) {
     const tokens: VariantKeywordToken[] = [];
@@ -54,11 +56,16 @@ export function variantKeywordGroups(token: VariantKeywordToken, groups: readonl
         (group.keywords.includes(token.name) || group.removedKeywords.includes(token.name)));
 }
 
-export function variantKeywordStatus(token: VariantKeywordToken, groups: readonly FilteredVariantGroup[], selections: VariantSelections) {
+export function variantKeywordStatus(token: VariantKeywordToken, groups: readonly FilteredVariantGroup[], selections: VariantSelections,
+    environment?: VariantEnvironment, editorVersion?: string) {
     const statuses = variantKeywordGroups(token, groups).map((group): VariantKeywordStatus => {
         if (group.removedKeywords.includes(token.name)) return 'stripped';
         const state = variantGroupState(group, selections[group.id]);
-        if (state.active === token.name) return state.implicit ? 'implicit' : 'enabled';
+        if (state.active === token.name) {
+            const visible = environment ? keywordStageVisibility(group.pragma, environment, editorVersion) : true;
+            if (visible !== true) return visible === false ? 'outside-stage' : 'stage-dependent';
+            return state.implicit ? 'implicit' : 'enabled';
+        }
         return state.suppressed.includes(token.name) ? 'suppressed' : 'disabled';
     });
     return priority.find(status => statuses.includes(status));

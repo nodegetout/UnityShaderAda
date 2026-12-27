@@ -52,7 +52,9 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
         implicit: vscode.window.createTextEditorDecorationType({textDecoration: 'underline dotted'}),
         disabled: vscode.window.createTextEditorDecorationType({opacity: '0.72'}),
         suppressed: vscode.window.createTextEditorDecorationType({textDecoration: 'line-through'}),
-        stripped: vscode.window.createTextEditorDecorationType({opacity: '0.55', textDecoration: 'line-through'})
+        stripped: vscode.window.createTextEditorDecorationType({opacity: '0.55', textDecoration: 'line-through'}),
+        'outside-stage': vscode.window.createTextEditorDecorationType({opacity: '0.6'}),
+        'stage-dependent': vscode.window.createTextEditorDecorationType({textDecoration: 'underline dotted'})
     };
     const passStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 21);
     const variantStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 20);
@@ -79,8 +81,12 @@ export function setupVariantEditor(context: vscode.ExtensionContext, client: Lan
             editor.setDecorations(shade, state.inactive.map(range => new vscode.Range(
                 range.start.line, range.start.character, range.end.line, range.end.character)));
             for (const [status, style] of Object.entries(keywordStyles)) {
-                editor.setDecorations(style, (state.keywords ?? []).filter(keyword => keyword.status === status).map(({range}) =>
-                    new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character)));
+                const hoverMessage = status === 'outside-stage' ? 'Outside the selected shader stage.' :
+                    status === 'stage-dependent' ? 'Visibility depends on the shader stage, graphics API or Unity version.' : undefined;
+                editor.setDecorations(style, (state.keywords ?? []).filter(keyword => keyword.status === status).map(({range}) => ({
+                    range: new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character),
+                    hoverMessage
+                })));
             }
             if (isComputeDocument(editor.document)) {
                 passStatus.command = selectComputeKernelCommand;

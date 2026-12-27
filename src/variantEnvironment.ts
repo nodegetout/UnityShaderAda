@@ -14,6 +14,24 @@ export interface VariantEnvironment {
     platformClass?: PlatformClass;
 }
 
+const stageSuffix = /_(vertex|fragment|hull|domain|geometry|raytracing)$/;
+const metalVertexStages = new Set(['vertex', 'hull', 'domain']);
+
+// https://docs.unity3d.com/2022.3/Documentation/Manual/SL-MultipleProgramVariants.html
+export function keywordStageVisibility(pragma: string, environment: VariantEnvironment, editorVersion?: string) {
+    const suffix = stageSuffix.exec(pragma)?.[1];
+    if (!suffix) return true;
+    if (editorVersion && /^(?:201[0-9]|2020\.[0-2])\./.test(editorVersion)) return undefined;
+    const {graphicsApi, stage} = environment;
+    if (stage === 'compute') return undefined;
+    if (graphicsApi === 'glcore' || graphicsApi === 'gles3' || graphicsApi === 'vulkan') return true;
+    if (graphicsApi === 'metal' && (suffix === 'geometry' || suffix === 'raytracing')) return true;
+    if (!stage) return undefined;
+    if (stage === suffix) return true;
+    if (!graphicsApi) return undefined;
+    return graphicsApi === 'metal' && metalVertexStages.has(stage) && metalVertexStages.has(suffix);
+}
+
 const apiMacros: Record<GraphicsApi, string> = {
     d3d11: 'SHADER_API_D3D11',
     glcore: 'SHADER_API_GLCORE',

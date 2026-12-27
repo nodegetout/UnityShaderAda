@@ -1,4 +1,6 @@
 import { withoutComments } from './shader';
+import { unknownMacro } from './preprocessor';
+import { keywordStageVisibility, type VariantEnvironment } from './variantEnvironment';
 
 export interface VariantGroup {
     id: string;
@@ -102,11 +104,15 @@ export function variantGroupState(group: VariantGroup, selection?: string | read
     return {active, enabled, implicit: active !== undefined && !enabled.length, suppressed: enabled.slice(1)};
 }
 
-export function selectedVariantMacros(groups: readonly VariantGroup[], selections: VariantSelections): Map<string, string> {
+export function selectedVariantMacros(groups: readonly VariantGroup[], selections: VariantSelections,
+    environment?: VariantEnvironment, editorVersion?: string): Map<string, string> {
     const macros = new Map<string, string>();
     for (const group of groups) {
         const keyword = variantGroupState(group, selections[group.id]).active;
-        if (keyword) macros.set(keyword, '1');
+        if (!keyword) continue;
+        const visible = environment ? keywordStageVisibility(group.pragma, environment, editorVersion) : true;
+        if (visible === true) macros.set(keyword, '1');
+        else if (visible === undefined && !macros.has(keyword)) macros.set(keyword, unknownMacro);
     }
     return macros;
 }

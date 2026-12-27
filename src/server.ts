@@ -329,18 +329,22 @@ async function preview(doc: TextDocument, offset: number, token: CancellationTok
     return previewInPass(doc, offset, token, pass, await variantCatalog(doc, pass, token), forDiagnostics);
 }
 
+function passVariantEnvironment(doc: TextDocument, pass: ShaderPassContext): VariantEnvironment {
+    const target = variantTargets.get(pass.id) ?? {};
+    return isCompute(doc) ? {...target, stage: 'compute'} : target;
+}
+
 async function previewInPass(doc: TextDocument, offset: number, token: CancellationToken, pass: ShaderPassContext,
     {groups, implicitKeywords, env, resolve, incomplete}: Awaited<ReturnType<typeof variantCatalog>>, forDiagnostics = false) {
     if (incomplete || token.isCancellationRequested) return;
-    const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {});
+    const environment = passVariantEnvironment(doc, pass);
+    const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {}, environment, env.version);
     for (const name of implicitKeywords) if (!macros.has(name)) macros.set(name, unknownMacro);
     for (const [name, value] of pass.kernelMacros ?? []) {
         if (value !== unknownMacro || !macros.has(name)) macros.set(name, value);
     }
     const version = env.version && unityVersionMacro(env.version);
     if (version) macros.set('UNITY_VERSION', version);
-    const target = variantTargets.get(pass.id);
-    const environment = isCompute(doc) ? {...target, stage: 'compute' as const} : target;
     const prelude = forDiagnostics && env.editorIncludes && /^CGPROGRAM\b/.test(pass.segments[0]?.text ?? '')
         ? ['HLSLSupport.cginc', 'UnityShaderVariables.cginc'] : [];
     const analysis = await analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, readSource,
@@ -453,6 +457,7 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
     const analyzed = isPreviewEnabled(doc, pass) ? await previewInPass(doc, offset, token, pass, catalog) : undefined;
     if (request.version !== undefined && (doc.version !== version || branchLensRevision !== revision || token.isCancellationRequested))
         return empty;
+    const environment = passVariantEnvironment(doc, pass);
     return {
         pass: describePass(pass), groups: catalog.groups, origins: catalog.origins, incomplete: catalog.incomplete,
         combinations: catalog.groups.length || catalog.incomplete ? countVariantCombinations(catalog.groups, !catalog.incomplete) : undefined,
@@ -463,7 +468,7 @@ connection.onRequest(variantRequests.state, async (request: ShaderLocation, toke
             Range.create(doc.positionAt(range.start), doc.positionAt(range.end))),
         inactiveBranches: request.passId && analyzed ? inactiveVariantDirectives(analyzed.analysis).map(offset => doc.positionAt(offset)) : undefined,
         keywords: analyzed ? variantKeywordTokens(keywordSegments(doc, pass)).flatMap(keyword => {
-            const status = variantKeywordStatus(keyword, catalog.groups, remembered);
+            const status = variantKeywordStatus(keyword, catalog.groups, remembered, environment, catalog.env.version);
             return status ? [{range: sourceRange(doc, keyword), status}] : [];
         }) : undefined,
         suppressedKeywords,
