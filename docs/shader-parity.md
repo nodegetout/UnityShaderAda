@@ -528,3 +528,14 @@ Unity 2022.3 的本机 Package Manager 无法在当前 Apple Silicon 环境启�
 该冲突实验覆盖 Built-in 的本地 `multi_compile` 组和 Metal Editor。其他组组合、运行时剥离、编译阶段限定关键字以及 Windows 原生 RenderDoc 调试继续验收。
 
 [VS Code 与 Unity 复现](../tests/unity-variant-keyword-conflicts/README.md) · [Rider 关键字状态](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [Unity 同组关键字规则](https://docs.unity.com/en-us/engine/6000.7/manual/materials-and-shaders/shaders/writing-custom/shader-writing/sl-multiple-program-variants/declare)
+
+## 0.59.0 验收进展
+
+| 已验收 | 复现方式和覆盖范围 |
+| --- | --- |
+| 阶段限定关键字 | VS Code 切换 Metal 顶点与片元时，预览只定义当前阶段的关键字。宿主按官方规则检查 Vulkan、OpenGL Core、GLES 3，切回自动 API 后验证不确定分支仍可见。单测覆盖 Metal 阶段合并、D3D11、同名组和较早 Unity 的降级处理。 |
+| Unity 实机 | Unity 2022.3.62f3、6.7.1f1 和 7.0.0b2 在 Built-in、Metal 上运行 VS Code 导出的 Shader。无关键字、仅顶点、仅片元、两者同时启用时，读回分别为 `[0,0,0,0]`、`[255,0,0,0]`、`[0,0,255,0]`、`[255,0,255,0]`。 |
+
+原生覆盖限定在 Metal 的顶点和片元阶段。Metal 曲面细分、其他图形后端、Unity 2019 的原生编译和 Windows 原生 RenderDoc 调试仍待验收。
+
+[VS Code 与 Unity 复现](../tests/unity-variant-stage-keywords/README.md) · [Unity 阶段限定关键字](https://docs.unity3d.com/cn/2022.3/Manual/SL-MultipleProgramVariants.html)

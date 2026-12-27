@@ -24,6 +24,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
+### 0.59.0 按图形 API 和编译阶段预览限定关键字
+
+变体预览会按当前 API 和阶段处理 `multi_compile_local_vertex`、`shader_feature_fragment` 等声明。Metal 预览会区分顶点与片元关键字，OpenGL、GLES 和 Vulkan 按 Unity 的规则忽略阶段后缀。无法确定关键字可见性时，两侧条件分支保持可见。
+
+[VS Code 与 Unity 验证](tests/unity-variant-stage-keywords/README.md) · [Unity 阶段限定关键字](https://docs.unity3d.com/cn/2022.3/Manual/SL-MultipleProgramVariants.html)
+
 ### 0.58.0 从源码开关 Shader 关键字
 
 将光标放在关键字的 `#pragma` 声明或 `#if`、`#elif`、`#ifdef`、`#ifndef` 引用处，打开 **Quick Fix** 启用或禁用该关键字。变体分析会区分显式启用、隐式启用、关闭、抑制和剥离。同组启用多个关键字时，预览采用声明顺序中的优先项。可关闭该项，或从被抑制的关键字直接选择 **Make shader keyword … active**。

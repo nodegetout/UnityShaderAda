@@ -21,6 +21,10 @@ The test compiles and renders a fresh Material with neither keyword, each keywor
 Set `ADA_STAGE_KEYWORD_FIXTURE` to an exported Shader path or a flat directory containing `StageKeywords.shader`. The runner verifies byte-for-byte equivalence with the checked-in Shader before it creates a temporary project.
 
 ```sh
+npm run compile
+mkdir -p /tmp/ada-stage-keyword-output
+ADA_STAGE_KEYWORD_OUTPUT=/tmp/ada-stage-keyword-output node tests/variant-stage-keywords-host/run.cjs
+ADA_STAGE_KEYWORD_FIXTURE=/tmp/ada-stage-keyword-output node tests/unity-variant-stage-keywords/run.cjs /path/to/Unity 6000.7.1f1
 node tests/unity-variant-stage-keywords/run.cjs /path/to/Unity 6000.7.1f1
 node tests/unity-variant-stage-keywords/run.cjs /path/to/Unity2022 2022.3.62f3 -noUpm
 node tests/unity-variant-stage-keywords/run.cjs /path/to/Unity7 7000.0.0b2
