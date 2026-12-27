@@ -205,13 +205,13 @@ function candidates(item: FunctionOccurrence, declarations: FunctionDeclaration[
                     hasDefault: declared.defaults.has(index)}))};
         }), types, requestedParameters !== undefined, writable, temporary);
         const rankedCandidates = ranking.matches.map(item => item.declaration);
-        const span = ranking.badArgument === undefined ? {start: call.calleeStart ?? call.start, end: call.close}
+        const {start, end} = ranking.badArgument === undefined ? {start: call.calleeStart ?? call.start, end: call.close}
             : call.arguments[ranking.badArgument];
         const issue = ranking.ambiguous ? {start: call.start, end: call.end, code: 'hlsl-ambiguous-overload' as const,
             message: `Call to '${call.name}' is ambiguous.`} :
-            ranking.reason && available.size > 0 ? {...span, code: 'hlsl-no-matching-overload' as const,
+            ranking.reason && available.size > 0 ? {start, end, code: 'hlsl-no-matching-overload' as const,
                 message: ranking.reason === 'arity' ?
-                    `No overload of '${call.name}' accepts ${types.length} argument(s).` :
+                    `No overload of '${call.name}' accepts ${types.length} ${types.length === 1 ? 'argument' : 'arguments'}.` :
                     `No overload of '${call.name}' accepts these argument types.`} : undefined;
         // Keep rejected output calls as potential references so an invalid call
         // cannot silently be left behind by an overload rename.

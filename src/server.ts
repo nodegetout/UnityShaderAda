@@ -2552,7 +2552,9 @@ connection.languages.diagnostics.on(async (request, token) => {
                     data: {version, contextRevision}});
             }
             for (const issue of expressions) {
-                items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Warning, source: 'UnityShaderAda',
+                const overloadError = issue.code === 'hlsl-no-matching-overload' || issue.code === 'hlsl-ambiguous-overload';
+                items.push({range: sourceRange(doc, issue), severity: overloadError ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+                    source: 'UnityShaderAda',
                     code: issue.code, message: issue.message});
             }
         }

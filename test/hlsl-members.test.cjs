@@ -26,11 +26,19 @@ test('identifies direct member edits with full suffix ranges and original offset
 test('rejects non-identifier receivers and positions hidden in code trivia', () => {
     for (const source of [
         'obj -> value.fi|eld', 'ns::value.fi|eld', 'ns::value.inner.fi|eld', 'obj->value[i].fi|eld',
-        'object.get().fi|eld', 'scope::get().fi|eld', 'ptr->get().fi|eld', '(value).fi|eld', '2.fi|eld', '123value.fi|eld', '2.0|;', 'value.|.field', 'ordinary|',
+        'object.get().fi|eld', 'ptr->get().fi|eld', '(value).fi|eld', '2.fi|eld', '123value.fi|eld', '2.0|;', 'value.|.field', 'ordinary|',
         '// value.fi|eld', '/* value.fi|eld */', '"val.value.fi|eld"',
         'value. /* comment | */', '#define M value.fi|eld',
         '#define M \\\r\n value.fi|eld', 'value../* no */|', 'true.fi|eld',
     ]) assert.equal(member(source), undefined, source);
+});
+
+test('retains the qualifier span and function name offset of returned member paths', () => {
+    const source = 'return ::scope::get().outer.fi|eld;';
+    const start = 100 + source.indexOf('fi|');
+    assert.deepEqual(member(source), {receiver: 'get', receiverOffset: 100 + source.indexOf('get'),
+        receiverStart: 100 + source.indexOf('::'), receiverCall: true, parents: [{name: 'outer', indices: 0}],
+        prefix: 'fi', start, end: start + 5});
 });
 
 test('parses nested paths, preserving roots, index counts and full UTF-16 suffix ranges', () => {
