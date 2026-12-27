@@ -273,16 +273,23 @@ async function keywordActions(doc: TextDocument, start: number, end: number, tok
         const groups = variantKeywordGroups(directive, catalog.groups).filter(group => group.keywords.includes(directive.name));
         const selections = variantSelections.get(context.id) ?? {};
         for (const group of groups) {
-            const enable = !variantGroupState(group, selections[group.id]).enabled.includes(directive.name);
-            const title = `${enable ? 'Enable' : 'Disable'} shader keyword '${directive.name}'` +
-                (groups.length > 1 ? ' · ' + group.pragma + ' ' + group.keywords.join(' ') : '') +
+            const state = variantGroupState(group, selections[group.id]);
+            const enable = !state.enabled.includes(directive.name);
+            const contextLabel = (groups.length > 1 ? ' · ' + group.pragma + ' ' + group.keywords.join(' ') : '') +
                 (contexts.length > 1 ? ' · ' + context.label : '');
+            const title = `${enable ? 'Enable' : 'Disable'} shader keyword '${directive.name}'` + contextLabel;
             const change: VariantKeywordChange = {
                 uri: doc.uri, position: pass ? pos : doc.positionAt(context.offset), version, passId: context.id,
                 groupId: group.id, keyword: directive.name, enable
             };
             actions.push({title, kind: CodeActionKind.QuickFix,
                 command: {title, command: setVariantKeywordCommand, arguments: [change]}});
+            if (state.suppressed.includes(directive.name)) {
+                const title = `Make shader keyword '${directive.name}' active` + contextLabel;
+                actions.push({title, kind: CodeActionKind.QuickFix, command: {
+                    title, command: setVariantKeywordCommand, arguments: [{...change, enable: true, promote: true}]
+                }});
+            }
         }
     }
     return actions;
@@ -473,7 +480,12 @@ connection.onRequest(variantRequests.setKeyword, async (request: VariantKeywordC
     const group = catalog.groups.find(candidate => candidate.id === request.groupId && candidate.keywords.includes(request.keyword));
     if (!group) return false;
     const selections = variantSelections.get(pass.id) ?? {};
-    const enabled = new Set(variantGroupState(group, selections[group.id]).enabled);
+    const state = variantGroupState(group, selections[group.id]);
+    const enabled = new Set(state.enabled);
+    if (request.promote) {
+        if (!request.enable || !state.suppressed.includes(request.keyword)) return false;
+        for (const keyword of group.keywords.slice(0, group.keywords.indexOf(request.keyword))) enabled.delete(keyword);
+    }
     if (request.enable) enabled.add(request.keyword);
     else enabled.delete(request.keyword);
     variantSelections.set(pass.id, {...selections, [group.id]: [...enabled]});

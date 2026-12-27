@@ -44,6 +44,7 @@ export interface VariantKeywordChange extends ShaderLocation {
     groupId: string;
     keyword: string;
     enable: boolean;
+    promote?: true;
 }
 
 export interface PassOption {
