@@ -53,6 +53,7 @@ exports.run = async () => {
         const macroDoc = await quickDocumentation(header.positionAt(offset + '#if '.length + 1), 'ADA_USE_WIDE');
         assert.match(macroDoc, /#define ADA_USE_WIDE ADA_JOIN\(ADA_, WIDE\)/);
         assert.match(macroDoc, new RegExp(`Expansion Preview[\\s\\S]*?\\b${wide ? '1' : '0'}\\b`));
+        assert.match(macroDoc, /PlatformReturns\.hlsl/);
     }
 
     async function verify(wide) {
@@ -85,6 +86,7 @@ exports.run = async () => {
         const aliasDoc = await quickDocumentation(header.positionAt(aliasUse + 1), 'Shape');
         assert.ok(aliasDoc.includes(`typedef ${wide ? 'float2' : 'float'} Shape;`), aliasDoc);
         assert.match(aliasDoc, /Namespace Platform/);
+        assert.ok(aliasDoc.includes(`Underlying type ${wide ? 'float2' : 'float'}\n`), aliasDoc);
         assert.match(aliasDoc, /PlatformReturns\.hlsl/);
         const makeDoc = await quickDocumentation(site(wide, 'Make').translate(0, 1), 'Make');
         assert.match(makeDoc, /Shape Make\(float value\)/);
@@ -101,6 +103,10 @@ exports.run = async () => {
     const [pass] = shaderPasses(shader.uri.fsPath, shader.getText());
     assert.equal(await command('selectPassContext', {id: pass.id}), true);
     await verifyCompilerMacros();
+    const definition = header.getText().indexOf('#define ADA_USE_WIDE');
+    assert.ok(definition >= 0);
+    const declarationDoc = await quickDocumentation(header.positionAt(definition + '#define '.length + 1), 'ADA_USE_WIDE');
+    assert.doesNotMatch(declarationDoc, /Expansion Preview/);
     assert.equal(await command('selectVariantTarget', {graphicsApi: 'metal'}), true);
     await verifyCompilerMacros();
     await verify(true);
