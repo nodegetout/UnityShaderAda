@@ -65,5 +65,27 @@ test('offers only program-local and inherited candidates with the right syntacti
     assert.equal(expression.items.get('localValue')?.kind, 'variable');
     assert.equal(expression.items.get('PASS_MACRO')?.kind, 'macro');
     assert.equal(expression.items.get('SUB_KEYWORD')?.kind, 'keyword');
+    assert.ok(!expression.items.has('SHADER_API_VULKAN'));
     assert.equal(expression.useKeywords, true);
+});
+
+test('completes Unity compiler macros in conditions using the shared environment catalog', () => {
+    function complete(line, variant) {
+        const source = '#define SHADER_API_METAL 1\n' + line;
+        return new Map(programCompletion(source, [{text: source, offset: 0}], source.length, variant)
+            .items.map(item => [item.name, item.detail]));
+    }
+    for (const directive of ['#if defined(', '#elif defined(', '#ifdef ', '#ifndef ']) {
+        const names = complete(directive + 'SHADER_API_');
+        assert.equal(names.get('SHADER_API_METAL'), 'HLSL macro');
+        assert.equal(names.get('SHADER_API_VULKAN'), 'Unity compiler macro');
+        assert.equal(names.get('SHADER_STAGE_COMPUTE'), 'Unity compiler macro');
+        assert.equal(names.get('SHADER_API_MOBILE'), 'Unity compiler macro');
+        assert.equal(names.get('UNITY_VERSION'), 'Unity compiler macro');
+        assert.ok(!names.has('SHADER_API_TYPO'));
+    }
+    const metal = {keywords: [], macros: new Map([['SHADER_API_METAL', '1']])};
+    assert.equal(complete('#if SHADER_API_', metal).get('SHADER_API_VULKAN'), 'Unity compiler macro');
+    assert.ok(!complete('#undef SHADER_API_').has('SHADER_API_VULKAN'));
+    assert.ok(!complete('float x = SHADER_API_').has('SHADER_API_VULKAN'));
 });

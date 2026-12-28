@@ -60,7 +60,8 @@ const platformMacros: Record<PlatformClass, string> = {
 
 // BuiltinShaderDefine supplies these independently of the explicit keyword selection.
 // https://docs.unity.com/en-us/engine/6000.0/script-reference/unityengine/rendering/builtinshaderdefine
-const compilerMacros = new Set([
+export const compilerMacroNames: ReadonlySet<string> = new Set([
+    ...Object.values(apiMacros), ...Object.values(stageMacros), ...Object.values(platformMacros),
     'SHADER_TARGET', 'UNITY_VERSION', 'UNITY_EDITOR', 'UNITY_REVERSED_Z', 'UNITY_UV_STARTS_AT_TOP',
     'UNITY_NEAR_CLIP_VALUE', 'UNITY_COLORSPACE_GAMMA', 'UNITY_ASTC_NORMALMAP_ENCODING',
     'UNITY_ENABLE_DETAIL_NORMALMAP', 'UNITY_ENABLE_REFLECTION_BUFFERS', 'UNITY_ENABLE_NATIVE_SHADOW_LOOKUPS',
@@ -75,7 +76,7 @@ const compilerMacros = new Set([
 ]);
 
 export function isCompilerVariantMacro(name: string): boolean {
-    return compilerMacros.has(name) || /^(?:SHADER_(?:API|STAGE)_|UNITY_PASS_)/.test(name);
+    return compilerMacroNames.has(name) || /^(?:SHADER_(?:API|STAGE)_|UNITY_PASS_)/.test(name);
 }
 
 // https://docs.unity3d.com/Manual/SL-BuiltinMacros.html

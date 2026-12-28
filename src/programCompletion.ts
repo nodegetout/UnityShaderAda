@@ -4,6 +4,7 @@ import { visibleMacros } from './macroCompletion';
 import { Segment } from './shader';
 import { declaredShaderKeywords } from './shaderKeywordCompletion';
 import { visibleSourceSymbols, SourceSymbol } from './sourceSymbols';
+import { compilerMacroNames } from './variantEnvironment';
 
 type ProgramItem = SourceSymbol | {name: string; kind: 'macro' | 'keyword'; detail: string};
 
@@ -47,6 +48,11 @@ export function programCompletion(source: string, segments: Segment[], offset: n
     if (!undef) {
         for (const name of variant?.keywords ?? declaredShaderKeywords([...sharedSources, active.text])) {
             if (!items.has(name)) items.set(name, {name, kind: 'keyword', detail: 'Unity shader keyword'});
+        }
+    }
+    if (condition) {
+        for (const name of compilerMacroNames) {
+            if (!items.has(name)) items.set(name, {name, kind: 'macro', detail: 'Unity compiler macro'});
         }
     }
     return {items: [...items.values()], useLanguageKeywords: !condition && !undef};
