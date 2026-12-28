@@ -35,18 +35,16 @@ function conversion(type: string | undefined, target: Parameter, storage?: strin
         if (!canHlslWriteBack(storage, target.type)) return 'incompatible';
         return fromBase === 'float' || toBase === 'float' ? 2 : 1;
     }
-    const fromScalar = from.rows === 1 && from.columns === 1;
-    const toScalar = to.rows === 1 && to.columns === 1;
+    const fromScalar = from.kind === 'scalar';
+    const toScalar = to.kind === 'scalar';
     const sameBase = fromBase === toBase;
-    if (from.rows === to.rows && from.columns === to.columns) {
-        if (sameBase) return 1;
-        return fromBase === 'float' || toBase === 'float' ? 2 : 1;
-    }
-    if (fromScalar) return sameBase ? 1 : 'unknown';
-    if (toScalar) return sameBase ? 3 : 'unknown';
+    const baseRank = sameBase ? 0 : fromBase === 'float' || toBase === 'float' ? 2 : 1;
+    if (from.kind === to.kind && from.rows === to.rows && from.columns === to.columns) return baseRank;
+    if (fromScalar) return to.kind === 'vector' || sameBase ? 1 + baseRank : 'unknown';
+    if (toScalar && from.kind === 'vector') return 3 + baseRank;
     if (from.kind !== to.kind) return 'unknown';
     if (to.rows > from.rows || to.columns > from.columns) return 'incompatible';
-    return sameBase ? 3 : 'unknown';
+    return from.kind === 'vector' || sameBase ? 3 + baseRank : 'unknown';
 }
 
 function exactPrecedesUnknown(actual: string | undefined, target: string) {

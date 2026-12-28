@@ -69,7 +69,7 @@ import { programCompletion } from './programCompletion';
 import {hlslLogicalLinePrefix} from './hlslPragmaEntries';
 import { compilerPragmaCompletion, compilerPragmaHover } from './compilerPragma';
 import { declaredShaderKeywords } from './shaderKeywordCompletion';
-import { unknownMacro } from './preprocessor';
+import { unityVariadicMacroIssues, unknownMacro } from './preprocessor';
 import { macroExpansionPreview } from './preprocessorMacros';
 import { inCommentOrString, shaderKeywords } from './shaderCompletion';
 import { shaderLabDocumentation } from './shaderLabDocumentation';
@@ -402,7 +402,7 @@ async function previewInPass(doc: TextDocument, offset: number, token: Cancellat
     const prelude = forDiagnostics && env.editorIncludes && /^CGPROGRAM\b/.test(pass.segments[0]?.text ?? '')
         ? ['HLSLSupport.cginc', 'UnityShaderVariables.cginc'] : [];
     const project = (read: typeof readSource) => analyzeVariant(pass, fileURLToPath(doc.uri), offset, macros, read,
-        resolve, () => token.isCancellationRequested, environment, prelude, legacyOrdinaryInclude);
+        resolve, () => token.isCancellationRequested, environment, prelude, legacyOrdinaryInclude, undefined, true);
     // Resolve conditional pragmas before projecting code with the resulting model.
     // An unresolved target stays unknown during this first pass, including in any
     // condition that itself tests SHADER_TARGET.
@@ -2744,6 +2744,18 @@ connection.languages.diagnostics.on(async (request, token) => {
             }
         }
         const syntaxScopes = diagnosticScopes.map(scope => scope.segments[0]);
+        if (/^(?:2022\.3|6000\.7|7000\.0)\./.test(env.version ?? '')) {
+            for (const scope of syntaxScopes) {
+                if (!scope.text.includes('...')) continue;
+                const copies = syntax.get(scope.offset);
+                const issues = copies ? agreedVariantIssues(await Promise.all(copies.map(async ({segment, inactive}) => ({
+                    inactive, issues: await unityVariadicMacroIssues(segment.text, segment.offset)
+                }))), issue => String(issue.start)) : await unityVariadicMacroIssues(scope.text, scope.offset);
+                for (const issue of issues) items.push({range: sourceRange(doc, issue), severity: DiagnosticSeverity.Error,
+                    source: 'UnityShaderAda', code: 'hlsl-variadic-macro',
+                    message: 'Unity requires a fixed parameter list for HLSL macros.'});
+            }
+        }
         const projectedDelimiters = syntaxScopes.flatMap(scope => {
             const issues = variantDelimiterIssues(syntax.get(scope.offset) ?? undefined);
             return issues ? [{scope, issues}] : [];

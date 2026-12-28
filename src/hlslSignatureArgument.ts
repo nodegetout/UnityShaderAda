@@ -1,3 +1,4 @@
+import {hlslMacroExpressionTokens} from './preprocessorMacros';
 import {hlslExpressionTokens, parseHlslExpression, type HlslExpression} from './hlslExpression';
 import {hlslExpressionValue} from './hlslExpressionValue';
 import {hlslNumericExpressionEvaluator} from './hlslNumericExpression';
@@ -41,6 +42,7 @@ interface TypeContext {
     namespace: string;
     lookup: HlslTypeLookup;
     member: (type: string, name: string) => string | undefined;
+    macroValues?: (start: number, end: number) => ReadonlyMap<string, string> | undefined;
     uncertain: (start: number, end: number) => boolean;
 }
 
@@ -65,11 +67,18 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
 
     const stable = (type: string) => context ? isCanonicalHlslType(type) : hlslStableSignatureType(type, macros);
 
-    function expression(argument: Argument) {
+    function expression(argument: Argument, expandMacros = false) {
         const raw = text.slice(argument.start - offset, argument.end - offset);
         if (raw.length > 2048 || /\\(?:\r\n|\r|\n)/.test(raw)) return;
-        const tokens = hlslExpressionTokens(cleanHlsl(raw, true), argument.start);
-        if (tokens.some(token => macros.has(token.text))) return;
+        const cleaned = cleanHlsl(raw, true);
+        let tokens = hlslExpressionTokens(cleaned, argument.start);
+        if (tokens.some(token => macros.has(token.text))) {
+            if (!expandMacros || !context || context.uncertain(argument.start, argument.end)) return;
+            const values = context.macroValues?.(argument.start, argument.end);
+            const expanded = values && hlslMacroExpressionTokens(cleaned, argument.start, values);
+            if (!expanded || expanded.some(token => macros.has(token.text))) return;
+            tokens = expanded;
+        }
         return parseHlslExpression(tokens, 0, tokens.length, context ? resolveType : undefined);
     }
 
@@ -141,7 +150,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
     }
 
     function overloadType(argument: Argument, storage: string | undefined, callReturn: (offset: number) => string | undefined) {
-        const node = expression(argument);
+        const node = expression(argument, true);
         if (!node) return;
         const simple = exact(node) ?? storage ?? suggest(node);
         if (simple && stable(simple)) return simple;
@@ -181,11 +190,11 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
             if (type && stable(type)) return type;
         },
         writableType(argument: Argument) {
-            const node = expression(argument);
+            const node = expression(argument, true);
             return node && writable(node);
         },
         vectorTemporary(argument: Argument) {
-            let node = expression(argument);
+            let node = expression(argument, true);
             while (node?.kind === 'group') node = node.children[0];
             return node?.kind === 'constructor' && hlslNumericShape(node.text)?.kind === 'vector';
         },

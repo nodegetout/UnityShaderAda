@@ -39,7 +39,10 @@ test('preserves unknown and equally ranked candidates and does not guess writabl
 test('matches observed Metal ranking for broadcast, numeric conversion and truncation', () => {
     for (const [actual, winnerType, otherType] of [
         ['int', 'int2', 'float'], ['float', 'float2', 'uint'],
-        ['int', 'uint', 'float'], ['float4', 'uint4', 'float2']
+        ['int', 'uint', 'float'], ['float4', 'uint4', 'float2'],
+        ['int4', 'float4', 'float3'], ['int4', 'float4', 'int3'],
+        ['int4', 'int2', 'float3'], ['int4', 'uint3', 'float3'],
+        ['float3', 'float', 'int2'], ['int', 'int3', 'float']
     ]) {
         const winner = candidate('winner', winnerType);
         const other = candidate('other', otherType);
@@ -49,6 +52,10 @@ test('matches observed Metal ranking for broadcast, numeric conversion and trunc
     const allowable = candidate('truncate', 'float2');
     assert.deepEqual(bestHlslOverloads([allowable], ['float4']), [allowable]);
     assert.deepEqual(bestHlslOverloads([candidate('widen', 'float4')], ['float2']), []);
+    assert.deepEqual(bestHlslOverloads([candidate('larger', 'int4'), candidate('sameBase', 'float4')], ['float3']), []);
+    const signed = candidate('signed', 'int3');
+    const unsigned = candidate('unsigned', 'uint3');
+    assert.deepEqual(bestHlslOverloads([signed, unsigned], ['float']), [signed, unsigned]);
 });
 
 test('indexes absolute and relative qualified calls without confusing same-named functions', async () => {

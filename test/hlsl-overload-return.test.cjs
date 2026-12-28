@@ -130,7 +130,7 @@ test('does not bind overloads from uncertain fields, invalid indexes, or macros 
         'float2 Build(float2 value) { return value; }',
         '}',
     ], [
-        '#define SHIFT 1',
+        '#pragma kernel Read SHIFT=1',
         'float Read() {',
         '    Sample samples[2];',
         '    float2 v = float2(3, 4);',
@@ -240,7 +240,7 @@ test('highlights the whole qualified call for wrong arity and the unique bad arg
     assert.equal(result.returns.size, 0);
 });
 
-test('marks crossed rankings ambiguous and leaves macro arguments unresolved without diagnostics', async () => {
+test('marks crossed rankings ambiguous for direct and deterministically expanded arguments', async () => {
     const result = await analyze([
         'namespace Scope {',
         'float Pair(float left, uint right) { return left + right; }',
@@ -256,8 +256,47 @@ test('marks crossed rankings ambiguous and leaves macro arguments unresolved wit
     const ambiguous = result.offset('Scope::Pair(1.0f, 2.0f)');
     const macro = result.offset('Scope::Pair(INPUT, 2.0f)');
     assert.deepEqual(result.issues.map(({code, start, end}) => [code, start, end]),
-        [['hlsl-ambiguous-overload', ambiguous, ambiguous + 'Pair'.length]]);
-    assert.deepEqual([...result.invalid], [ambiguous]);
+        [[ambiguous, ambiguous + 'Pair'.length], [macro, macro + 'Pair'.length]].map(range => ['hlsl-ambiguous-overload', ...range]));
+    assert.deepEqual([...result.invalid], [ambiguous, macro]);
     assert.equal(result.returns.has(ambiguous), false);
     assert.equal(result.returns.has(macro), false);
+});
+
+test('binds provable macro arguments at each use across includes and macro redefinitions', async () => {
+    const result = await analyze([
+        '#define NUMERIC_CAT(a, b) a ## b',
+        '#define COERCE(t, expr) ((t)(expr))',
+        '#define COMPONENT(v) ((v).y)',
+        'namespace MacroProbe {',
+        'float Select(float value) { return value; }',
+        'float Select(int4 value) { return value.x; }',
+        'float Convert(float4 value) { return value.x; }',
+        'float Convert(int3 value) { return value.x; }',
+        '}',
+    ], [
+        '#define ARGUMENT NUMERIC_CAT(1., 5f)',
+        'float Read() {',
+        '    int4 lanes = int4(1, 2, 3, 4);',
+        '    MacroProbe::Select(ARGUMENT);',
+        '    MacroProbe::Select(COMPONENT(lanes) + 1.0f);',
+        '    MacroProbe::Convert(COERCE(int4, lanes));',
+        '#undef ARGUMENT',
+        '#define ARGUMENT lanes',
+        '    MacroProbe::Select(ARGUMENT + int4(1, 1, 1, 1));',
+        '    return 0;',
+        '}',
+    ]);
+    assert.deepEqual(result.issues, []);
+    for (const [call, type] of [
+        ['MacroProbe::Select(ARGUMENT)', 'float'],
+        ['MacroProbe::Select(COMPONENT(lanes) + 1.0f)', 'float'],
+        ['MacroProbe::Convert(COERCE(int4, lanes))', 'float4'],
+        ['MacroProbe::Select(ARGUMENT + int4(1, 1, 1, 1))', 'int4'],
+    ]) {
+        assert.equal(result.returns.get(result.offset(call))?.token.parameters[0].type, type, call);
+        const binding = await result.bind(call, 'Renamed');
+        assert.equal(binding?.safe, true, call);
+        assert.equal(binding.definition.token.parameters[0].type, type, call);
+        if (type === 'float') assert.equal(binding.occurrences.length, 3);
+    }
 });

@@ -124,7 +124,7 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
         computed?: {start: number; end: number}) => Promise<ReadonlyMap<string,string> | undefined>,
     captureOffset?: number,
     onPragma?: (text: string, possible: boolean) => void,
-    discoverPragmaIncludes = false, observe?: PreprocessorObserver) {
+    discoverPragmaIncludes = false, observe?: PreprocessorObserver, trackMacroStates = false) {
     let macros = new Map(initial);
     const macroNames = new Set(macros.keys());
     const frames: Frame[] = [];
@@ -137,6 +137,8 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
     let active: Truth = true;
     let complete = true;
     let includeFailed = false;
+    const macroStates: {start: number; macros: ReadonlyMap<string, string>}[] = [];
+    let macroStateChanged = true;
     const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
     const splices = /\\(?:\r\n|\r|\n)/g;
     const seen = withoutComments(source.replace(splices, splice => ' '.repeat(splice.length)));
@@ -160,6 +162,10 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
         const directive = /^#\s*([A-Za-z_]\w*)\b(.*)$/.exec(code);
         const [,kind,raw] = directive ?? [];
         const argument = raw?.trim() ?? '';
+        if (trackMacroStates && macroStateChanged && !kind && active === true && code && macroStates.length <= 256) {
+            macroStates.push({start, macros: new Map(macros)});
+            macroStateChanged = false;
+        }
         if (kind === 'pragma' && active !== false) onPragma?.(code, active === undefined);
         const frame = frames.at(-1);
         const previous = active;
@@ -236,6 +242,7 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
                 includeFailed = discoverPragmaIncludes;
             }
         }
+        macroStateChanged ||= control || kind === 'define' || kind === 'undef' || kind === 'include' || kind === 'include_with_pragmas';
         if (control && kind !== 'endif' && active === false) {
             // Nested directives are evidence of inactivity without a second hint.
             const directives = frames.at(-1)?.parent === true ? inactiveDirectives : nestedInactiveDirectives;
@@ -252,5 +259,19 @@ export async function analyzePreprocessor(source: string, initial: ReadonlyMap<s
     }
     if (captureOffset === source.length) macrosAtOffset = new Map(macros);
     return {text: parts.join(''), inactive, inactiveDirectives, nestedInactiveDirectives, uncertain, macros, macrosAtOffset, macroNames,
-        complete: complete && !frames.length};
+        macroStates: macroStates.length <= 256 ? macroStates : [], complete: complete && !frames.length};
+}
+
+/** Report a Unity preprocessor limitation on the physical parameter token. */
+export async function unityVariadicMacroIssues(source: string, offset: number) {
+    const issues: {start: number; end: number}[] = [];
+    await analyzePreprocessor(source, new Map(), undefined, undefined, undefined, true, line => {
+        if (line.kind !== 'define' || line.active !== true) return;
+        const parameters = /^\s*#\s*define\s+[A-Za-z_]\w*\(([^()]*)\)/.exec(line.text);
+        const index = parameters?.[1].indexOf('...') ?? -1;
+        if (!parameters || index < 0) return;
+        const start = offset + line.start + parameters[0].length - parameters[1].length - 1 + index;
+        issues.push({start, end: start + 3});
+    });
+    return issues;
 }

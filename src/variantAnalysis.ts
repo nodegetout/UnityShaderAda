@@ -16,6 +16,7 @@ export interface VariantSource {
     inactiveDirectives: number[];
     nestedInactiveDirectives: number[];
     uncertain: {start: number; end: number}[];
+    macroStates?: ReadonlyArray<{start: number; macros?: ReadonlyMap<string, string>}>;
     cursorMacros?: ReadonlyMap<string, string>;
 }
 
@@ -47,6 +48,7 @@ export async function analyzeVariant(
     prelude: readonly string[] = [],
     legacyOrdinaryPragmas?: (file: string) => boolean,
     observe?: (source: VariantSource, segment: Segment, ...args: Parameters<PreprocessorObserver>) => void,
+    trackMacroStates = false,
 ): Promise<VariantAnalysis> {
     const sources: VariantSource[] = [];
     const macroNames = new Set<string>();
@@ -57,6 +59,7 @@ export async function analyzeVariant(
     const textCache = new Map<string, string>();
     let active: VariantSource | undefined;
     let remainingIncludes = 512;
+    let remainingMacroEntries = 65536;
     let complete = true;
 
     async function visit(file: string, originalText: string, segments: Segment[], initialMacros: ReadonlyMap<string, string>, pragmas: boolean,
@@ -69,6 +72,7 @@ export async function analyzeVariant(
         sources.push(result);
         if (file === query && !active) active = result;
         let macros = initialMacros;
+        const macroStates: NonNullable<VariantSource['macroStates']>[number][] = [];
         // The language services place the program first, but its inherited
         // shared blocks are compiled before the program.
         const [program, ...shared] = segments;
@@ -100,7 +104,13 @@ export async function analyzeVariant(
                     {source: result, offset: segment.offset + includeOffset});
             }, capture, pragmas ? (text, possible) => {
                 if (isRendererPragma(text)) rendererPragmas.push({text, possible});
-            } : undefined, false, observe ? (line, macros) => observe(result, segment, line, macros) : undefined);
+            } : undefined, false, observe ? (line, macros) => observe(result, segment, line, macros) : undefined,
+                trackMacroStates && remainingMacroEntries > 0);
+            macroStates.push({start: segment.offset});
+            for (const state of parsed.macroStates) {
+                remainingMacroEntries -= state.macros.size + 1;
+                macroStates.push({start: state.start + segment.offset, macros: state.macros});
+            }
             macros = parsed.macros;
             complete &&= parsed.complete;
             for (const name of parsed.macroNames) macroNames.add(name);
@@ -118,6 +128,8 @@ export async function analyzeVariant(
                 result.uncertain.push({start: segment.offset + range.start, end: segment.offset + range.end});
             }
         }
+        if (trackMacroStates && remainingMacroEntries > 0)
+            result.macroStates = macroStates.sort((left, right) => left.start - right.start);
         stack.delete(file);
         return macros;
     }
@@ -143,4 +155,18 @@ export async function analyzeVariant(
         text: source.slice(segment.offset, segment.offset + segment.text.length)
     })), macros, true);
     return {active, sources, macroNames, rendererPragmas, complete: complete && !cancelled()};
+}
+
+/** A physical expression may be included with different macro definitions. */
+export function variantExpressionMacros(view: VariantSource, start: number, end: number) {
+    const states = view.macroStates;
+    if (!states?.length) return;
+    let low = 0;
+    let high = states.length;
+    while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (states[middle].start <= start) low = middle + 1;
+        else high = middle;
+    }
+    if (!states[low] || end <= states[low].start) return states[low - 1]?.macros;
 }

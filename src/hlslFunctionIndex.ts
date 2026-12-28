@@ -11,7 +11,8 @@ import {HlslTypeBindings, hlslStructIdentity} from './hlslTypeBindings';
 import {hlslGlobalDeclarations} from './sourceSymbols';
 import {Segment, withoutComments} from './shader';
 import {SourceSnapshot} from './shaderRefactorIndex';
-import type {VariantAnalysis, VariantSource} from './variantAnalysis';
+import {analyzeVariant, variantExpressionMacros, type VariantAnalysis, type VariantSource} from './variantAnalysis';
+import {unknownMacro} from './preprocessor';
 
 type FunctionSyntax = {kind: 'declaration'; token: HlslFunctionDeclaration} |
     {kind: 'call'; token: HlslFunctionCall} | {kind: 'entry'; token: HlslEntryReference};
@@ -21,6 +22,7 @@ export type FunctionOccurrence = FunctionSyntax & {
     segment?: Segment;
     macros?: ReadonlySet<string>;
     lineSensitive?: boolean;
+    variantSource?: VariantSource;
     uncertainTypeRange?: (start: number, end: number) => boolean;
 };
 
@@ -329,6 +331,7 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
         const uncertainNames = new Set<string>();
         const macros = new Set(['__LINE__', '__FILE__', 'UNITY_VERSION', 'SHADER_TARGET']);
         for (const name of projection?.active?.cursorMacros?.keys() ?? []) macros.add(name);
+        const pragmaMacros = new Set<string>();
         const invocations = new Map<string, ParsedUnit['invocations'][]>();
         let uncertain = false;
         let conflict = false;
@@ -357,6 +360,9 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
             conflict ||= parsed.conflict;
             lineSensitive ||= parsed.lineSensitive;
             for (const name of parsed.macros) macros.add(name);
+            if (!projection && resolveTypes && pragmas && segment.text.includes('#pragma')) {
+                for (const name of hlslPragmaMacroNames(withoutComments(segment.text))) pragmaMacros.add(name);
+            }
             if (!invocations.has(source.file)) invocations.set(source.file, []);
             invocations.get(source.file)!.push(parsed.invocations);
             const children = view ? (projectionChildren.get(view) ?? []).flatMap(child => {
@@ -412,7 +418,7 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
                     // Each inclusion owns its call results, even when the parsed text is cached or included under another namespace.
                     const instance = lexicalSegments.get(lexical) ?? {...lexical};
                     lexicalSegments.set(lexical, instance);
-                    ordered.push({...value, token, source, segment: instance, uncertainTypeRange} as FunctionOccurrence);
+                    ordered.push({...value, token, source, segment: instance, variantSource: view, uncertainTypeRange} as FunctionOccurrence);
                 }
             }
         }
@@ -440,6 +446,28 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
                 const text = root.text.slice(segment.offset, segment.offset + segment.text.length);
                 await walk(root, {...segment, text}, false, true);
             }
+        }
+        // For project-wide references and rename, use the macros that are
+        // provable without a selected keyword or platform. Keep the raw
+        // occurrence graph so other variants still participate in safety checks.
+        let macroViews: Map<string, VariantSource[]> | undefined;
+        async function collectMacroViews() {
+            if (!program || !root || macroViews) return;
+            macroViews = new Map();
+            if (uncertain) return;
+            const prelude = input.editorIncludes && /^CGPROGRAM\b/.test(program.segments[0]?.text ?? '')
+                ? ['HLSLSupport.cginc', 'UnityShaderVariables.cginc'] : [];
+            const initial = new Map([...pragmaMacros, '__LINE__', '__FILE__'].map(name => [name, unknownMacro]));
+            const parsed = await analyzeVariant(program, program.file, program.offset, initial,
+                async file => (await input.read(file))?.text, input.resolve, input.cancelled, {}, prelude,
+                undefined, undefined, true);
+            if (!parsed.complete) return;
+            for (const view of parsed.sources) {
+                const views = macroViews.get(view.file) ?? [];
+                views.push(view);
+                macroViews.set(view.file, views);
+            }
+            for (const name of parsed.macroNames) macros.add(name);
         }
         const macroNamespace = (name: string) => name.split('::').some(component => macros.has(component));
         // A textual qualifier that expands during compilation could refer to any of the families in this program.
@@ -517,7 +545,15 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
                 context = {returns: new Map(), blockedEnd: -1,
                     reader: hlslSignatureArguments(segment, macros, {file: item.source.file, namespace: lexical,
                         lookup: name => argumentTypes.lookup(lexical, name), member: (type, name) => members.get(type)?.get(name),
-                        uncertain: item.uncertainTypeRange ?? (() => false)})};
+                        uncertain: item.uncertainTypeRange ?? (() => false),
+                        macroValues(start, end) {
+                            if (item.variantSource) return variantExpressionMacros(item.variantSource, start, end);
+                            const views = macroViews?.get(item.source.file);
+                            const view = views?.length === 1 && views[0];
+                            if (view && !view.uncertain.some(range => range.start < end && start < range.end) &&
+                                !view.inactive.some(range => range.start < end && start < range.end))
+                                return variantExpressionMacros(view, start, end);
+                        }})};
                 callContexts.set(segment, context);
             }
             // Calls close in order within the segment. A failed call closed after this argument list opened is inside it.
@@ -562,6 +598,8 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
                 visible.push(item);
             }
             const reader = context?.reader ?? ((input.signature || ranked) && call && segment ? hlslSignatureArguments(segment, macros) : undefined);
+            const macroArguments = call && context && call.arguments.map(context.reader.macroArgument);
+            if (macroArguments?.some(Boolean) && !projection && !macroViews) await collectMacroViews();
             const hasOutput = ranked && group.some(candidate => candidate.token.parameters.some(parameter =>
                 parameter.qualifier === 'out' || parameter.qualifier === 'inout'));
             const writable = !blockedByArgument && call && reader && hasOutput ? call.arguments.map(reader.writableType) : undefined;
@@ -584,7 +622,8 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
             }
             const macroCall = (input.signature || ranked) && invocations.get(item.source.file)?.some(group => group.some(invocation =>
                 macros.has(invocation.name) && invocation.start <= item.token.start && item.token.end < invocation.close));
-            const uncertainCall = blockedByArgument || uncertain || uncertainNames.has(name) || conditionalScope ||
+            const unresolvedMacroArgument = macroArguments?.some((usesMacro, index) => usesMacro && exact?.[index] === undefined);
+            const uncertainCall = unresolvedMacroArgument || blockedByArgument || uncertain || uncertainNames.has(name) || conditionalScope ||
                 Boolean(unstableSignature || macroCall) || item.token.conditional;
             const unstable = uncertainCall || possible.some(candidate => {
                 if (candidate.token.conditional) return true;
@@ -596,7 +635,7 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
                         (parameter.qualifier === 'out' || parameter.qualifier === 'inout') &&
                         !(canonical ? canHlslWriteBack(writable?.[index], canonical.get(candidate)?.[index]) : writable?.[index] === parameter.type));
             });
-            if (issueSites && issue && !prefix && !uncertainCall && !(context && call?.arguments.some(context.reader.macroArgument)) &&
+            if (issueSites && issue && !prefix && !uncertainCall &&
                 visible.every(candidate => !candidate.token.conditional) &&
                 (issue.code === 'hlsl-no-matching-overload' || !unstable))
                 issueSites[issueSites.length - 1] = issue;

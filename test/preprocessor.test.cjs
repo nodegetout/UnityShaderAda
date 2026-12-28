@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {analyzePreprocessor, unknownMacro} = require('../out/preprocessor');
+const {analyzePreprocessor, unknownMacro, unityVariadicMacroIssues} = require('../out/preprocessor');
 
 test('evaluates active shader branches, snapshots include macros, and preserves offsets', async () => {
     const source = [
@@ -52,4 +52,16 @@ test('evaluates active shader branches, snapshots include macros, and preserves 
     assert.ok(!result.text.includes('#define AMBIGUOUS'));
     assert.equal(result.macros.get('AMBIGUOUS'), unknownMacro);
     assert.ok(!result.macros.has('FEATURE'));
+});
+
+test('Unity macro syntax diagnostics select only active parameter ellipses', async () => {
+    const source = ['#define BODY(x) ...', '#if 0', '#define SKIPPED(...) 4', '#endif',
+        '#if SHADER_API_METAL', '#define UNSURE(x, ...) x', '#endif',
+        '// 🎨', '#define BAD(x, \\', '    ...) x', '#define BAD_NAMED(values...) values'].join('\r\n');
+    const diagnostics = await unityVariadicMacroIssues(source, 11);
+    assert.deepEqual(diagnostics.map(issue => ({
+        text: source.slice(issue.start - 11, issue.end - 11),
+        index: issue.start - 11
+    })), [{text: '...', index: source.indexOf('...) x', source.indexOf('#define BAD'))},
+        {text: '...', index: source.lastIndexOf('...')}]);
 });

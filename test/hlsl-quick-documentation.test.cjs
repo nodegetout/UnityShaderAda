@@ -45,3 +45,9 @@ test('quick documentation presents the selected declaration, namespace and retur
     assert.equal(fn.signature.documentation.summary, 'Reads a pair.');
     assert.equal(hlslQuickDeclaration(segment, source, 'gain', source.indexOf('gain')), undefined);
 });
+
+test('macro documentation preserves a pasted HLSL floating token', () => {
+    const macros = new Map([['PASTE', macroDefinition('(a, b) a ## b')]]);
+    assert.equal(macroExpansionPreview('PASTE', '(1., 5f)', macros), '1.5f');
+    assert.equal(macroExpansionPreview('PASTE', '(.5, e-2)', macros), undefined);
+});

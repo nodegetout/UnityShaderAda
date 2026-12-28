@@ -1,10 +1,14 @@
+import type {HlslExpressionToken} from './hlslExpression';
+
 const identifier = /^[A-Za-z_]\w*$/;
 const functionMacro = '\0function';
 const tokenLimit = 4096;
-const tokenPattern = /"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|0[xX][0-9a-fA-F]+[uUlL]*|0[bB][01]+[uUlL]*|\d+[uUlL]*|[A-Za-z_]\w*|&&|\|\||==|!=|<=|>=|<<|>>|##|[^\s]/g;
+const tokenPattern = /"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|0[xX][0-9a-fA-F]+[uUlL]*|0[bB][01]+[uUlL]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[uUlLhHfF]*|[A-Za-z_]\w*|::|->|\+\+|--|(?:<<|>>|[-+*/%&|^])=|&&|\|\||==|!=|<=|>=|<<|>>|##|[^\s]/g;
 
 interface MacroToken {
     text: string;
+    start: number;
+    end: number;
     spaceBefore?: boolean;
     hidden?: ReadonlySet<string>;
     uncertain?: boolean;
@@ -15,12 +19,12 @@ interface FunctionMacro {
     replacement: string;
 }
 
-function tokenize(text: string): MacroToken[] {
+function tokenize(text: string, offset = 0, span?: MacroToken): MacroToken[] {
     let end = 0;
     return Array.from(text.matchAll(tokenPattern), match => {
         const spaceBefore = match.index > end;
         end = match.index + match[0].length;
-        return {text: match[0], spaceBefore};
+        return {text: match[0], start: span?.start ?? offset + match.index, end: span?.end ?? offset + end, spaceBefore};
     });
 }
 
@@ -137,7 +141,7 @@ function substitute(body: MacroToken[], bindings: ReadonlyMap<string, MacroToken
     return replacement;
 }
 
-function expandMacroTokens(source: string, macros: ReadonlyMap<string, string>, protectDefined = false) {
+function expandMacroTokens(source: string, macros: ReadonlyMap<string, string>, protectDefined = false, offset = 0) {
     let budget = tokenLimit;
 
     function expand(tokens: MacroToken[], depth: number): MacroToken[] | undefined {
@@ -174,8 +178,8 @@ function expandMacroTokens(source: string, macros: ReadonlyMap<string, string>, 
                 const {args, closing} = invocation;
                 if (!args.length && definition.parameters.length === 1) args.push([]);
                 if (args.length !== definition.parameters.length) return;
-                const body = tokenize(definition.replacement);
-                if (body.length > tokenLimit || body.some(({text}) => text === '__VA_ARGS__' || (protectDefined && text === 'defined'))) return;
+                const body = tokenize(definition.replacement, 0, tokens[index]);
+                if (body.length > tokenLimit || body.some(({text}) => text === '__VA_ARGS__' || text === '__VA_OPT__' || (protectDefined && text === 'defined'))) return;
                 // Only tokens hidden on both sides remain hidden through a call.
                 for (const name of blocked) if (!tokens[closing].hidden?.has(name)) blocked.delete(name);
                 const rawBindings = new Map<string, MacroToken[]>();
@@ -193,7 +197,7 @@ function expandMacroTokens(source: string, macros: ReadonlyMap<string, string>, 
                 replacement = substituted;
                 replaced = closing - index + 1;
             } else {
-                replacement = tokenize(value);
+                replacement = tokenize(value, 0, tokens[index]);
                 if (replacement.some(({text}) => text === '#' || text === '##')) return;
             }
             if (tokens.length - replaced + replacement.length > tokenLimit) return;
@@ -204,12 +208,20 @@ function expandMacroTokens(source: string, macros: ReadonlyMap<string, string>, 
         return tokens;
     }
 
-    return expand(tokenize(source), 0);
+    return expand(tokenize(source, offset), 0);
 }
 
 /** Expand preprocessing tokens while keeping the original document text and offsets intact. */
 export function expandPreprocessorTokens(source: string, macros: ReadonlyMap<string, string>, protectDefined = false) {
     return expandMacroTokens(source, macros, protectDefined)?.map(token => token.text);
+}
+
+/** Introduced tokens use the invocation offset. Substituted source tokens retain their locations. */
+export function hlslMacroExpressionTokens(source: string, offset: number, macros: ReadonlyMap<string, string>):
+    HlslExpressionToken[] | undefined {
+    const tokens = expandMacroTokens(source, macros, false, offset);
+    if (tokens && !tokens.some(token => token.uncertain))
+        return tokens.map(({text, start, end}) => ({text, start, end}));
 }
 
 /** Present a single macro invocation using the same expansion as the preprocessor. */
@@ -220,7 +232,7 @@ export function macroExpansionPreview(name: string, tail: string, macros: Readon
     if (isFunctionMacro(value)) {
         const matches = [...tail.slice(0, tokenLimit).matchAll(tokenPattern)];
         if (matches[0]?.[0] !== '(') return;
-        const invocation = argumentsAt(matches.map(match => ({text: match[0]})), 0);
+        const invocation = argumentsAt(matches.map(match => ({text: match[0], start: match.index, end: match.index + match[0].length})), 0);
         if (!invocation) return;
         const closing = matches[invocation.closing];
         input += tail.slice(0, closing.index + 1);
