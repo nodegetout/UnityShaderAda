@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using UnityEditor;
+using UnityEditor.Rendering;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -13,6 +14,7 @@ public static class MacroOperatorSmoke
         public bool testCompute;
         public bool testComputedIncludes;
         public string[] computeDiagnosticNames;
+        public string precisionModel;
     }
 
     public static void Run()
@@ -27,13 +29,29 @@ public static class MacroOperatorSmoke
                 throw new InvalidOperationException("Missing macro operator matrix.");
 
             Debug.Log("UNITY_MACRO_OPERATORS_DEVICE " + Application.unityVersion + " " + SystemInfo.graphicsDeviceType);
+            if (!string.IsNullOrEmpty(matrix.precisionModel))
+            {
+                var model = (ShaderPrecisionModel)Enum.Parse(typeof(ShaderPrecisionModel), matrix.precisionModel);
+                PlayerSettings.SetShaderPrecisionModel(model);
+                AssetDatabase.SaveAssets();
+                Debug.Log($"UNITY_MACRO_OPERATORS_PRECISION {PlayerSettings.GetShaderPrecisionModel()}");
+                foreach (string name in matrix.names)
+                {
+                    Reimport("Assets/" + name + ".shader");
+                }
+                foreach (string name in matrix.computeDiagnosticNames)
+                    Reimport("Assets/" + name + ".compute");
+            }
             foreach (string name in matrix.names)
                 Debug.Log("UNITY_MACRO_OPERATORS_CASE " + name + " " + Observe(name));
             foreach (string name in matrix.computeDiagnosticNames ?? Array.Empty<string>())
             {
                 var shader = LoadCompute(name);
-                foreach (var message in ShaderUtil.GetComputeShaderMessages(shader))
+                var messages = ShaderUtil.GetComputeShaderMessages(shader);
+                foreach (var message in messages)
                     Debug.Log($"UNITY_MACRO_OPERATORS_COMPILER {name} {message.severity} {message.platform} {message.file}:{message.line} {message.message}");
+                if (!string.IsNullOrEmpty(matrix.precisionModel) && !Array.Exists(messages, message => message.severity == ShaderCompilerMessageSeverity.Error))
+                    Debug.Log($"UNITY_MACRO_OPERATORS_PRECISION_COMPUTE {name} value={ReadComputeValue(shader, "Run")}");
             }
             if (matrix.testCompute)
             {
@@ -57,6 +75,11 @@ public static class MacroOperatorSmoke
         }
     }
 
+    private static void Reimport(string path)
+    {
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+    }
+
     private static ComputeShader LoadCompute(string name)
     {
         var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>($"Assets/{name}.compute");
@@ -67,6 +90,14 @@ public static class MacroOperatorSmoke
 
     private static void ReadCompute(ComputeShader shader, string name, uint expected)
     {
+        uint value = ReadComputeValue(shader, name);
+        if (value != expected)
+            throw new InvalidOperationException($"Expected {name} to write {expected}, got {value}.");
+        Debug.Log($"UNITY_MACRO_OPERATORS_COMPUTE {name} value={value}");
+    }
+
+    private static uint ReadComputeValue(ComputeShader shader, string name)
+    {
         int kernel = shader.FindKernel(name);
         var values = new[] { uint.MaxValue };
         using (var buffer = new ComputeBuffer(1, sizeof(uint)))
@@ -76,9 +107,7 @@ public static class MacroOperatorSmoke
             shader.Dispatch(kernel, 1, 1, 1);
             buffer.GetData(values);
         }
-        if (values[0] != expected)
-            throw new InvalidOperationException($"Expected {name} to write {expected}, got {values[0]}.");
-        Debug.Log($"UNITY_MACRO_OPERATORS_COMPUTE {name} value={values[0]}");
+        return values[0];
     }
 
     private static string Observe(string name)

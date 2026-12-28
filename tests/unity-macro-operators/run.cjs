@@ -36,10 +36,14 @@ const includeCases = {
 };
 
 const group = process.env.ADA_MACRO_OPERATORS_GROUP;
-if (group && !['paste', 'include', 'variadic'].includes(group))
-    throw new Error('ADA_MACRO_OPERATORS_GROUP must be paste, include, or variadic.');
+if (group && !['paste', 'include', 'variadic', 'precision'].includes(group))
+    throw new Error('ADA_MACRO_OPERATORS_GROUP must be paste, include, variadic, or precision.');
 const variadic = group === 'variadic' ? require('./variadic.cjs') : undefined;
-const cases = variadic ? variadic.cases : {
+const precision = group === 'precision' ? require('./precision.cjs') : undefined;
+const precisionModel = precision ? process.env.ADA_SHADER_PRECISION_MODEL : '';
+if (precision && !['PlatformDefault', 'Unified'].includes(precisionModel))
+    throw new Error('ADA_SHADER_PRECISION_MODEL must be PlatformDefault or Unified.');
+const cases = variadic ? variadic.cases : precision ? precision.cases : {
     ...(group === 'include' ? {} : pasteCases),
     ...(group === 'paste' ? {} : includeCases),
 };
@@ -57,7 +61,9 @@ function shaderSource(name, directives) {
             ${directives}
             #include "UnityCG.cginc"
             fixed4 frag(v2f_img input) : SV_Target {
-            #if defined(ADA_EXPRESSION_RESULT)
+            #if defined(ADA_PRECISION_PROBE)
+                return fixed4(VALUE / 255.0, 1, 0, 1);
+            #elif defined(ADA_EXPRESSION_RESULT)
                 return ADA_EXPRESSION_RESULT == 1.5 ? fixed4(0, 1, 0, 1) : fixed4(1, 0, 0, 1);
             #elif RESULT
                 return fixed4(0, 1, 0, 1);
@@ -84,11 +90,12 @@ try {
     mkdirSync(join(assets, 'Editor'), {recursive: true});
     writeFileSync(join(project, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
     writeFileSync(join(project, 'Packages', 'manifest.json'), '{"dependencies":{}}\n');
-    const testCompute = group !== 'include' && group !== 'variadic';
-    const testComputedIncludes = group !== 'paste' && group !== 'variadic';
+    const testCompute = group !== 'include' && !variadic && !precision;
+    const testComputedIncludes = group !== 'paste' && !variadic && !precision;
     writeFileSync(join(project, 'MacroOperatorCases.json'),
         JSON.stringify({names: Object.keys(cases), testCompute, testComputedIncludes,
-            computeDiagnosticNames: variadic ? Object.keys(variadic.computeCases) : []}));
+            precisionModel, computeDiagnosticNames: variadic ? Object.keys(variadic.computeCases) :
+                precision ? precision.computeNames : []}));
     if (testComputedIncludes) {
         copyFileSync(join(__dirname, 'Assets', 'ComputedIncludes.compute'), join(assets, 'ComputedIncludes.compute'));
         writeFileSync(join(assets, 'QuotedKernel.hlsl'), '#define KERNEL_VALUE 17\n');
@@ -129,7 +136,10 @@ void ExpandedProfile(uint3 threadID : SV_DispatchThreadID) { Output[threadID.x] 
         }
     }
     for (const [name, directives] of Object.entries(cases)) {
-        writeFileSync(join(assets, name + '.shader'), shaderSource(name, directives));
+        writeFileSync(join(assets, name + '.shader'),
+            shaderSource(name, precision ? '#define ADA_PRECISION_PROBE 1\n' + directives : directives));
+        if (precision?.computeNames.includes(name))
+            writeFileSync(join(assets, name + '.compute'), precision.computeSource(directives));
     }
     copyFileSync(join(__dirname, 'MacroOperatorSmoke.cs'), join(assets, 'Editor', 'MacroOperatorSmoke.cs'));
 
@@ -150,6 +160,13 @@ void ExpandedProfile(uint3 threadID : SV_DispatchThreadID) { Output[threadID.x] 
         'UNITY_MACRO_OPERATORS_COMPUTE StringifiedProfile value=29');
     for (const marker of expected) {
         if (!lines.includes(marker)) throw new Error('Missing expected Unity result: ' + marker);
+    }
+    if (precision) {
+        const settings = readFileSync(join(project, 'ProjectSettings', 'ProjectSettings.asset'), 'utf8');
+        precision.verify(precisionModel, lines, settings);
+        for (const line of lines.filter(line => line.startsWith('UNITY_MACRO_OPERATORS_'))) console.log(line);
+        rmSync(temp, {recursive: true, force: true});
+        process.exit(0);
     }
     const falseCases = new Set(['PasteRawLiteral', 'RawStringifiedAlias']);
     const controls = new Set(['Control', 'HlslProgramControl', 'FloatTokenPaste']);

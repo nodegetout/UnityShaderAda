@@ -55,3 +55,24 @@ All three Editors reported `Variadic macros are not supported.` for `#define M(f
 The nested calls, empty tails, stringification, token pasting, `__VA_OPT__`, and GNU comma cases all failed at the variadic definition. These results cover the Built-in pipeline on Metal.
 
 The expression controls verify `CAT(1., 5f)` in an HLSL fragment expression by reading back the color for 1.5. The separate nested conditional macro in `#if` was rejected with `Invalid conditional expression: unexpected '?'.` on all three Editors.
+
+## Shader precision models on Unity 6.7 Metal
+
+Pass each model to the precision fixture. The runner uses temporary Built-in
+projects and reimports each asset after setting the player setting.
+
+```sh
+ADA_MACRO_OPERATORS_GROUP=precision ADA_SHADER_PRECISION_MODEL=PlatformDefault node tests/unity-macro-operators/run.cjs /path/to/Unity67 6000.7.1f1
+ADA_MACRO_OPERATORS_GROUP=precision ADA_SHADER_PRECISION_MODEL=Unified node tests/unity-macro-operators/run.cjs /path/to/Unity67 6000.7.1f1
+```
+
+| Fixture | PlatformDefault | Unified |
+| --- | --- | --- |
+| `shaderPrecisionModel` in ProjectSettings.asset | `0` | `1` |
+| `UNITY_UNIFIED_SHADER_PRECISION_MODEL` in ShaderLab and Compute | Undefined | Defined |
+| ShaderLab overload pairs that report a redefinition | `half` and `float`, `fixed` and `float`, `fixed` and `half` | `half` and `min16float`, `fixed` and `half` |
+| ShaderLab `Choose(float)` vs `Choose(min16float)` when called with `half` or `fixed` | `float` | `min16float` |
+| Compute overload pairs that both compile and dispatch | `half` and `float`, `half` and `min16float` | `half` and `float`, `half` and `min16float` |
+| Compute `Choose(float)` vs `Choose(min16float)` when called with `half` | `float` | `float` |
+
+The ShaderLab cases use `CGPROGRAM` with the Built-in `UnityCG.cginc` header. The standalone Compute cases use no includes.
