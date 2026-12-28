@@ -26,6 +26,11 @@ exports.run = async () => {
     assert.match(await hover('Blend One Zero', 'Blend', 'Blend'), /Blend <src> <dst>/);
     assert.match(await hover('Pass Keep', 'Pass', 'Stencil'), /stencil and depth/);
     assert.match(await hover('"Blend", Color', 'Color', 'Properties'), /RGBA/);
+    assert.match(await hover('Name "PREVIEW"', 'Name', 'Name'), /UsePass/);
+    assert.match(await hover('LOD 100', 'LOD', 'ShaderLOD'), /detail level/);
+    assert.match(await hover('AlphaToMask On', 'AlphaToMask', 'AlphaToMask'), /sample coverage/);
+    assert.match(await hover('CompFront Always', 'CompFront', 'Stencil'), /front-facing/);
+    assert.match(await hover('PassBack Keep', 'PassBack', 'Stencil'), /back-facing/);
 
     const complete = async (anchor, word, wanted) => {
         const result = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, position(anchor, word));
@@ -37,10 +42,16 @@ exports.run = async () => {
     };
     await complete('BlendOp Add', 'Add', 'RevSub');
     await complete('Pass Keep', 'Keep', 'Replace');
-    await complete('Comp Always', 'Always', 'LEqual');
+    await complete('CompFront Always', 'Always', 'LEqual');
+    await complete('PassBack Keep', 'Keep', 'Invert');
     const blend = await complete('Blend One Zero', 'One', 'SrcAlpha');
-    assert.ok(await editor.edit(edit => edit.replace(blend.range, blend.insertText ?? blend.label)));
+    const alphaToMask = await complete('AlphaToMask On', 'On', 'Off');
+    assert.ok(await editor.edit(edit => {
+        edit.replace(blend.range, blend.insertText ?? blend.label);
+        edit.replace(alphaToMask.range, alphaToMask.insertText ?? alphaToMask.label);
+    }));
     assert.match(doc.getText(), /Blend SrcAlpha Zero \/\/ keep destination/);
+    assert.match(doc.getText(), /AlphaToMask Off \/\/ keep alpha setting/);
     assert.equal(readFileSync(uri.fsPath, 'utf8'), original);
     const output = process.env.ADA_SHADERLAB_INSIGHT_RESULT;
     if (output) {

@@ -69,10 +69,12 @@ async function main() {
         const base = fs.readFileSync(path.join(root, 'tests/unity-live-render/Assets/Preview.shader'), 'utf8');
         write('Assets/RenderState.shader', base
             .replace('    SubShader', '    Properties { _Tint("Blend", Color) = (1, 1, 1, 1) }\n    SubShader')
+            .replace('        Cull Off', '        LOD 100\n        Cull Off')
             .replace('            Name "PREVIEW"', [
                 '            Name "PREVIEW"', '            Blend One Zero // keep destination',
-                '            BlendOp Add', '            ColorMask RGBA',
-                '            Stencil {', '                Ref 1', '                Comp Always',
+                '            BlendOp Add', '            ColorMask RGBA', '            AlphaToMask On // keep alpha setting',
+                '            Stencil {', '                Ref 1',
+                '                CompFront Always', '                PassBack Keep',
                 '                Pass Keep', '            }'
             ].join('\n')));
     }
