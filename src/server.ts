@@ -24,7 +24,7 @@ import { bindHlslMember, HlslMemberSource, type HlslCallTypeResolver, type HlslM
 import { hlslNumericShape, hlslSwizzleCompletions } from './hlslNumericTypes';
 import { activeHlslIndexSite, hlslEditorExpressionReader, hlslExpressionMemberAccess } from './hlslEditorExpressions';
 import { hlslResourceArgumentMismatch, hlslResourceIndex, hlslResourceMethod, hlslResourceMethods, hlslResourceParameterLabel,
-    hlslResourceType, hlslResourceMethodNames, hlslResourceTypeNames } from './hlslResources';
+    hlslResourceType, hlslResourceSampleMember, hlslResourceMethodNames, hlslResourceTypeNames } from './hlslResources';
 import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import {hlslDocumentationAt} from './hlslDocumentation';
@@ -2028,16 +2028,21 @@ connection.onCompletion(async (request, token) => {
     const member = active && hlslMemberAccess(active, offset);
     const expressionMember = active && hlslExpressionMemberAccess(active, offset);
     if (member || expressionMember) {
-        const resourcePrefix = expressionMember && hlslResourceMethodNames.some(name => name.startsWith(expressionMember.prefix));
+        const resourcePrefix = expressionMember && (hlslResourceMethodNames.some(name => name.startsWith(expressionMember.prefix)) ||
+            'sample'.startsWith(expressionMember.prefix));
         const context = expressionMember && (!member || resourcePrefix || /\[|^\(/.test(
             active!.text.slice(expressionMember.receiverStart - active!.offset, expressionMember.receiverEnd - active!.offset)));
         const expression = context && expressionMember && await hlslExpressionMemberBinding(doc, embedded, evaluated, expressionMember, token);
         const binding = expression || (member && await hlslMemberBinding(doc, embedded, evaluated, member, token, true));
         const selector = (expressionMember ?? member)!;
         const range = sourceRange(doc, selector);
-        if (binding && 'methods' in binding && binding.methods) return binding.methods.filter(name => name.startsWith(selector.prefix)).map(name => ({
-            label: name, kind: CompletionItemKind.Method, detail: binding.type, textEdit: TextEdit.replace(range, name)
-        }));
+        if (binding && 'methods' in binding && binding.methods) {
+            const sample = hlslResourceSampleMember(binding.type);
+            return [...binding.methods, ...(sample ? [sample] : [])].filter(name => name.startsWith(selector.prefix)).map(name => ({
+                label: name, kind: name === sample ? CompletionItemKind.Field : CompletionItemKind.Method,
+                detail: binding.type, textEdit: TextEdit.replace(range, name)
+            }));
+        }
         if (binding?.uri === '') return hlslSwizzleCompletions(binding.type, selector.prefix).map(label => ({
             label, kind: CompletionItemKind.Field, detail: binding.type, textEdit: TextEdit.replace(range, label)
         }));
@@ -2291,6 +2296,7 @@ async function hlslExpressionMemberBinding(doc: TextDocument, program: Segment[]
     const result = reader.read(access.receiverStart, access.receiverEnd);
     if (result?.invalid) return {type: '', uri: '', fields: []};
     if (!result?.type) return;
+    if (result.type.multisampleSelector) return {type: '', uri: '', fields: []};
     if (hlslResourceType(result.type.type)) return {type: result.type.type, methods: hlslResourceMethods(result.type.type)};
     if (hlslNumericShape(result.type.type)) return {type: result.type.type, uri: '', fields: []};
     return reader.structure(result.type);
@@ -2309,12 +2315,14 @@ async function resourceSignatureHelp(doc: TextDocument, segments: Segment[], eva
     if (!reader) return;
     if (indexAccess) {
         const indexed = reader.read(indexAccess.receiverStart, indexAccess.receiverEnd);
-        const resourceIndex = indexed?.type && !indexed.invalid && hlslResourceIndex(indexed.type.type);
+        const resourceIndex = indexed?.type && !indexed.invalid && hlslResourceIndex(indexed.type.type, indexed.type.multisampleSelector);
         if (resourceIndex) {
             const operation = resourceIndex.writable ? 'Read or write' : 'Read';
-            const position = resourceIndex.name === 'index' ? 'a scalar index' : 'texel coordinates';
+            const position = resourceIndex.name === 'index' ? 'a scalar index' :
+                resourceIndex.name === 'sampleIndex' ? 'a sample index' : 'texel coordinates';
             const documentation = `${operation} an element using ${position}.`;
-            const returns = resourceIndex.kind.endsWith('StructuredBuffer') ?
+            const returns = resourceIndex.name === 'sampleIndex' ? indexed.type!.type + '.sample' :
+                resourceIndex.kind.endsWith('StructuredBuffer') ?
                 (resourceIndex.writable ? '' : 'const ') + resourceIndex.element + '&' : resourceIndex.element;
             const signature = makeHlslSignature(returns, 'operator[]', [`${resourceIndex.type} ${resourceIndex.name}`]);
             return {signatures: [{label: signature.label, parameters: signature.parameters.map(label => ({label})), documentation}],
@@ -2324,18 +2332,25 @@ async function resourceSignatureHelp(doc: TextDocument, segments: Segment[], eva
     if (!call || !methodAccess) return;
     const receiver = reader.read(methodAccess.receiverStart, methodAccess.receiverEnd);
     if (!receiver?.type || receiver.invalid) return;
-    const method = hlslResourceMethod(receiver.type, call.name);
-    if (!method) return hlslResourceType(receiver.type.type) ? null : undefined;
+    const typeArgument = call.template && reader.readTypeArgument(call.template.type, scope.offset + call.template.start);
+    if (call.template && !typeArgument) return;
+    const baseMethod = hlslResourceMethod(receiver.type, call.name, typeArgument);
+    if (!baseMethod) return hlslResourceType(receiver.type.type) ? null : undefined;
+    const complete = (baseMethod.overloads.length > 1 || !typeArgument && call.name === 'Store') &&
+        scanHlslFunctionBindings(scope).calls.find(site => site.start === name);
+    const arguments_ = complete ? complete.arguments :
+        call.arguments.map(range => ({start: scope.offset + range.start, end: scope.offset + range.end}));
+    const storeValue = !typeArgument && call.name === 'Store' && arguments_[1] ?
+        reader.read(arguments_[1].start, arguments_[1].end)?.type : undefined;
+    const method = storeValue ? hlslResourceMethod(receiver.type, call.name, typeArgument, storeValue) ?? baseMethod : baseMethod;
+    const methodName = call.name + (call.template ? '<' + call.template.type + '>' : '');
     const signatures = method.overloads.map(parameters => {
-        const signature = makeHlslSignature(method.returnLabel, call.name, parameters.map(hlslResourceParameterLabel));
+        const signature = makeHlslSignature(method.returnLabel, methodName, parameters.map(hlslResourceParameterLabel));
         return {label: signature.label, parameters: signature.parameters.map((label, parameter) =>
             ({label, documentation: parameters[parameter].documentation}))};
     });
-    const complete = method.overloads.length > 1 && scanHlslFunctionBindings(scope).calls.find(site => site.start === name);
-    const arguments_ = complete ? complete.arguments :
-        call.arguments.map(range => ({start: scope.offset + range.start, end: scope.offset + range.end}));
     const targetCount = complete ? arguments_.length : undefined;
-    const argumentTypes = arguments_.map(range => reader.read(range.start, range.end)?.type);
+    const argumentTypes = method.overloads.length > 1 ? arguments_.map(range => reader.read(range.start, range.end)?.type) : [];
     const ranked = method.overloads.map((parameters, index) => ({
         index, count: parameters.length,
         mismatches: argumentTypes.filter((type, argument) =>

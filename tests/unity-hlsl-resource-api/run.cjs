@@ -7,7 +7,19 @@ const {cases, source} = require('./fixtures.cjs');
 const metalBufferSize = 'Metal shading language does not support buffer size query from shader';
 const badIndex = 'invalid type for index';
 const noIndex = 'indexable object type expected';
+const metalGatherCompare = 'Metal supports gather compare only for the first component';
 const expectedErrors = {
+    GatherCmpGreen: metalGatherCompare,
+    GatherBadOffsetCount: "'GatherGreen': no matching",
+    MsBadLocation: "'Load': no matching",
+    MsBadStatus: 'l-value specifies const object',
+    OneDArrayBadLocation: "'Sample': no matching",
+    TypedByteLoad: "invalid subscript 'Load'",
+    TypedByteLoadStruct: "invalid subscript 'Load'",
+    TypedByteLoadStatus: "invalid subscript 'Load'",
+    TypedRWByteStore: "invalid subscript 'Store'",
+    TypedRWByteStoreDeduced: "'Store': no matching",
+    TypedByteLoadStatusDxc: '(RW)ByteAddressBuffer::Load(in address, out status) not supported',
     CmpSampler: "'SampleCmp': no matching 3 parameter intrinsic method",
     CmpSwizzle: "invalid subscript 'y'",
     GatherBadWidth: "'Gather': no matching 2 parameter intrinsic method",
@@ -89,7 +101,8 @@ try {
         const file = name + (item.compute ? '.compute' : '.shader') + ':' + lineNumber + ' ';
         const severity = diagnostic ? 'Error' : 'Warning';
         const compiler = 'UNITY_RESOURCE_API_COMPILER ' + name + ' ' + severity + ' Metal ';
-        const locations = diagnostic === metalBufferSize ? [':0 '] : ['Assets/' + file, file];
+        const locations = diagnostic === metalBufferSize ? [':0 '] : diagnostic === metalGatherCompare ?
+            ['Assets/' + name + '.shader:0 ', name + '.shader:0 '] : ['Assets/' + file, file];
         if (!lines.some(line => locations.some(location => line.startsWith(compiler + location)) &&
             line.includes(diagnostic ?? 'implicit truncation of vector type')))
             throw new Error('Missing expected Unity ' + severity.toLowerCase() + ' for ' + name);

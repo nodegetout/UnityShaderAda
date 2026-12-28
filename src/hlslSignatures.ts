@@ -1,3 +1,4 @@
+import {hlslRawTypeArgument} from './hlslResources';
 import {Segment} from './shader';
 import {inCommentOrString} from './shaderCompletion';
 import {hlslDocumentationAt} from './hlslDocumentation';
@@ -26,17 +27,27 @@ export function activeHlslCallSite(source: string, offset: number) {
     if (inCommentOrString(prefix)) return;
     const clean = cleanHlsl(prefix);
     const sourceTokens = hlslTokens(clean);
-    const stack: {close: string; call?: {name: string; start: number; qualified: boolean; argumentStart: number;
+    const word = (index: number) => sourceTokens[index]?.[0] ?? '';
+    const memberTemplates = new Map<number, {type: string; nameIndex: number; start: number}>();
+    const stack: {close: string; call?: {name: string; start: number; qualified: boolean; argumentStart: number; template?: {type: string; start: number};
         arguments: {start: number; end: number}[]}}[] = [];
     for (let i = 0; i < sourceTokens.length; i++) {
         const token = sourceTokens[i][0];
         const previous = sourceTokens[i - 1]?.[0] ?? '';
         const current = stack.at(-1);
+        if (token === '<') {
+            const generic = hlslRawTypeArgument(word, i);
+            if (generic) memberTemplates.set(generic.next, {type: generic.type, nameIndex: i - 1, start: sourceTokens[i + 1].index!});
+        }
         if (token === '(' || token === '[' || token === '{') {
-            const name = token === '(' && identifier.test(previous) && !notFunction.test(previous) ? previous : undefined;
+            const template = memberTemplates.get(i);
+            const nameIndex = template?.nameIndex ?? i - 1;
+            const candidate = word(nameIndex);
+            const name = token === '(' && identifier.test(candidate) && !notFunction.test(candidate) ? candidate : undefined;
             const close = token === '(' ? ')' : token === '[' ? ']' : '}';
-            const qualified = ['.', '::', '->'].includes(sourceTokens[i - 2]?.[0] ?? '');
-            stack.push({close, call: name ? {name, start: sourceTokens[i - 1].index!, qualified,
+            const qualified = ['.', '::', '->'].includes(word(nameIndex - 1));
+            stack.push({close, call: name ? {name, start: sourceTokens[nameIndex].index!, qualified,
+                ...(template && {template: {type: template.type, start: template.start}}),
                 argumentStart: sourceTokens[i].index! + 1, arguments: []} : undefined});
         } else if (token === '<' && identifier.test(previous) && /^\w*Buffer$|^Texture|^RWTexture|^(?:vector|matrix)$/.test(previous)) {
             stack.push({close: '>'});
@@ -52,9 +63,9 @@ export function activeHlslCallSite(source: string, offset: number) {
         const scope = stack[i];
         if (scope.close === '}') break;
         if (scope.call) {
-            const {name, start, qualified, argumentStart, arguments: completed} = scope.call;
+            const {name, start, qualified, template, argumentStart, arguments: completed} = scope.call;
             const current = clean.slice(argumentStart).trim() ? [{start: argumentStart, end: offset}] : [];
-            return {name, start, qualified, argument: completed.length, arguments: [...completed, ...current],
+            return {name, start, qualified, ...(template && {template}), argument: completed.length, arguments: [...completed, ...current],
                 closing: stack.map(item => item.close).reverse().join('')};
         }
     }

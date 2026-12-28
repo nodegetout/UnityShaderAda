@@ -21,6 +21,7 @@ export interface HlslMemberType {
     declaration?: {uri: string; name: string; start: number};
     resourceElement?: HlslMemberType;
     resourceResult?: true;
+    multisampleSelector?: 'sample' | 'location';
     readOnly?: true;
 }
 

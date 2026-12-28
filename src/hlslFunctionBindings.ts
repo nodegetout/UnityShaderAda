@@ -1,3 +1,4 @@
+import {hlslRawTypeArgument} from './hlslResources';
 import { cleanHlsl, hlslTokens } from './hlslSignatures';
 import { hlslNumericShape } from './hlslNumericTypes';
 import { hlslPragmaEntries, type HlslPragmaEntry } from './hlslPragmaEntries';
@@ -172,6 +173,11 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
 
     for (const [index, token] of tokens.entries()) {
         const glyph = token[0];
+        const resourceTemplate = glyph === '<' && hlslRawTypeArgument(word, index);
+        if (resourceTemplate) {
+            delimiters.push({index, expected: '>'});
+            continue;
+        }
         const expected = glyph === '(' ? ')' : glyph === '[' ? ']' : glyph === '{' ? '}' :
             glyph === '<' && templateType.test(word(index - 1)) ? '>' : undefined;
         if (expected) delimiters.push({index, expected});
@@ -214,12 +220,13 @@ export function scanHlslFunctionBindings(segment: Segment): HlslFunctionBindings
             continue;
         }
         if (!identifier.test(name) || nonFunctions.test(name)) continue;
-        if (word(i + 1) === '<' && !templateType.test(name)) {
+        const resourceTemplate = hlslRawTypeArgument(word, i + 1);
+        if (word(i + 1) === '<' && !resourceTemplate && !templateType.test(name)) {
             const tail = source.slice(tokens[i + 1].index);
             if (/^<[^;{}\r\n]+>\s*\(/.test(tail)) parsed.uncertainNames.add(name);
         }
         const generic = (name === 'vector' || name === 'matrix') && word(i + 1) === '<' ? close.get(i + 1) : undefined;
-        const open = generic === undefined ? i + 1 : generic + 1;
+        const open = resourceTemplate?.next ?? (generic === undefined ? i + 1 : generic + 1);
         if (word(open) !== '(') continue;
         const end = close.get(open);
         if (end === undefined) {

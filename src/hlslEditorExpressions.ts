@@ -1,6 +1,7 @@
 import {hlslExpressionTokens, hlslIdentifier, parseHlslExpression} from './hlslExpression';
 import {hlslExpressionValue, type HlslExpressionIssue} from './hlslExpressionValue';
 import {hlslMemberLookup, type HlslCallTypeResolver, type HlslMemberSource, type HlslMemberTypeResolver} from './hlslMemberBindings';
+import {hlslRawTypeArgument} from './hlslResources';
 import {hlslNumericShape} from './hlslNumericTypes';
 import {cleanHlsl} from './hlslSignatures';
 import type {Segment} from './shader';
@@ -72,7 +73,11 @@ function postfixReceiver(segment: Segment, clean: string, end: number) {
         if (name === ']' || (hlslIdentifier.test(before) && !reserved.test(before)) || before === ']' || before === ')')
             return receiver(opening - 1, depth + 1);
         // A generic constructor needs its type spelling to be parsed with the call.
-        if (before === '>') {
+        if (before === '>' || before === '>>') {
+            for (let angle = opening - 2; angle >= Math.max(0, opening - 25); angle--) {
+                if (word(angle) === '<' && hlslRawTypeArgument(word, angle)?.next === opening)
+                    return receiver(angle - 1, depth + 1);
+            }
             let angle = opening - 2;
             while (angle >= opening - 12 && /^(?:[A-Za-z_]\w*|[1-4]|,|::)$/.test(word(angle))) angle--;
             return word(angle) === '<' ? receiver(angle - 1, depth + 1) : undefined;
@@ -110,6 +115,7 @@ export function hlslEditorExpressionReader(program: readonly Segment[], active: 
             value: (name, offset) => safeType(lookup.value(name, offset)),
             call: (name, offset) => safeType(lookup.call(name, offset, false)),
             member: (type, name) => safeType(lookup.member(type, name)),
+            resolveResourceTypeArgument: readTypeArgument,
             structure: lookup.structure,
             report(issue) {
                 invalid = true;
@@ -125,5 +131,9 @@ export function hlslEditorExpressionReader(program: readonly Segment[], active: 
         return cache.get(key);
     }
 
-    return {read, structure: lookup.structure};
+    function readTypeArgument(type: string, position: number) {
+        return safeType(lookup.readType(active, position, type));
+    }
+
+    return {read, readTypeArgument, structure: lookup.structure};
 }

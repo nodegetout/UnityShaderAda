@@ -245,7 +245,58 @@ async function resourceApi(open) {
     const appended = await openClean('Append.compute');
     await expectSignature(appended, 'ProbeResource.Append(payload)', 'payload', 0, /^void Append\(Payload value\)$/, 1);
 
+    const gatherOffsets = await openClean('GatherFourOffsets.shader');
+    const offsets = 'ProbeResource.GatherGreen(ProbePointClampSampler, float3(0, 0, 0), int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 1), status)';
+    await replaceCompletion(gatherOffsets, offsets, 'GatherGreen', ['GatherGreen', 'GatherCmpGreen'], ['GetSamplePosition'], 6);
+    await expectSignature(gatherOffsets, offsets, 'int2(1, 1)', 5,
+        /^float4 GatherGreen\(SamplerState sampler, float3 location, int2 offset1, int2 offset2, int2 offset3, int2 offset4, out uint status\)$/, 7);
+
+    const msArray = await openClean('MsArrayLoad.shader');
+    const msLoad = 'ProbeResource.Load(int3(0, 0, 0), 0, int2(0, 0))';
+    await replaceCompletion(msArray, msLoad, 'Load', ['Load', 'GetSamplePosition', 'GetDimensions', 'sample'], ['Sample', 'Gather']);
+    await expectSignature(msArray, msLoad, 'int2(0, 0)', 2, /^float2 Load\(int3 location, int sampleIndex, int2 offset\)$/, 3);
+    await replaceCompletion(msArray, msLoad + '.y', 'y', ['x', 'y', 'r', 'g'], ['z', 'w']);
+
+    const msDims = await openClean('MsArrayDims.shader');
+    await expectSignature(msDims, 'ProbeResource.GetDimensions(width, height, elements, samples)', 'samples', 3,
+        /^void GetDimensions\(out float width, out float height, out float elements, out float samples\)$/, 4);
+    const msPosition = await openClean('MsPosition.shader');
+    await expectSignature(msPosition, 'ProbeResource.GetSamplePosition(0)', '0', 0, /^float2 GetSamplePosition\(int sampleIndex\)$/, 1);
+    const msSample = await openClean('MsSampleIndex.shader');
+    const indexed = 'ProbeResource.sample[0][int2(0, 0)].y';
+    await expectSignature(msSample, indexed, 'int2(0, 0)', 0, /^float2 operator\[\]\(uint2 location\)$/, 1);
+    await replaceCompletion(msSample, indexed, 'y', ['x', 'y'], ['z', 'w']);
+
+    const line = await openClean('OneDArrayGrad.shader');
+    const grad = 'ProbeResource.SampleGrad(ProbePointClampSampler, float2(0.5, 0), 0.25, 0.5)';
+    await replaceCompletion(line, grad, 'SampleGrad', ['SampleGrad', 'SampleCmp', 'Load'], ['GatherRed', 'GetSamplePosition'], 0);
+    await expectSignature(line, grad, '0.25', 2, /^float2 SampleGrad\(SamplerState sampler, float2 location, float ddx, float ddy\)$/, 4);
+
+    const rawLoad = await openClean('TypedByteLoad.compute');
+    const loadPair = 'ProbeResource.Load<float2>(0)';
+    await expectSignature(rawLoad, loadPair, '0', 0, /^float2 Load<float2>\(uint address\)$/, 1);
+    await replaceCompletion(rawLoad, loadPair + '.y', 'y', ['x', 'y', 'r', 'g'], ['z', 'w']);
+    const rawStatus = await openClean('TypedByteLoadStatus.compute');
+    await expectSignature(rawStatus, 'ProbeResource.Load<float2>(0, status)', 'status', 1,
+        /^float2 Load<float2>\(uint address, out uint status\)$/, 2);
+    const rawStruct = await openClean('TypedByteLoadStruct.compute');
+    await replaceCompletion(rawStruct, 'ProbeResource.Load<Payload>(0).value', 'value', ['value'], ['w'], 0);
+    const rawStore = await openClean('TypedRWByteStore.compute');
+    await expectSignature(rawStore, 'ProbeResource.Store<Payload>(0, payload)', 'payload', 1,
+        /^void Store<Payload>\(uint address, Payload value\)$/, 2);
+    const rawArray = await openClean('TypedRWByteArrayDxc.compute');
+    await expectSignature(rawArray, 'ProbeResource.Store<float2[2]>(16, values)', 'values', 1,
+        /^void Store<float2\[2\]>\(uint address, float2\[2\] value\)$/, 2);
+    const deducedStore = await openClean('TypedRWByteStoreDeduced.compute');
+    await expectSignature(deducedStore, 'ProbeResource.Store(0, payload)', 'payload', 1,
+        /^void Store\(uint address, Payload value\)$/, 2);
+
     const negatives = [
+        ['GatherBadOffsetCount.shader', resource, 'ProbeResource.GatherGreen(ProbePointClampSampler, float2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0))',
+            'ProbeResource.GatherGreen(ProbePointClampSampler, float2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0))'],
+        ['MsBadLocation.shader', resource, 'ProbeResource.Load(int2(0, 0), 0)', 'int2(0, 0)'],
+        ['MsBadStatus.shader', resource, 'int2(0, 0), 0u)', '0u'],
+        ['OneDArrayBadLocation.shader', resource, 'ProbeResource.Sample(ProbePointClampSampler, float1(0.5))', 'float1(0.5)'],
         ['CmpSampler.shader', resource, 'SampleCmp(ProbePointClampSampler,', 'ProbePointClampSampler'],
         ['CmpSwizzle.shader', 'hlsl-invalid-swizzle', '0.5).y;', 'y'],
         ['GatherBadWidth.shader', resource, 'Gather(ProbePointClampSampler, float2(0, 0))', 'float2(0, 0)'],

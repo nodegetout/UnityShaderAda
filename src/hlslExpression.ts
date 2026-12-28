@@ -1,3 +1,4 @@
+import {hlslRawTypeArgument} from './hlslResources';
 import {hlslNumericLiteral, hlslNumericShape} from './hlslNumericTypes';
 
 export const hlslIdentifier = /^[A-Za-z_]\w*$/;
@@ -17,6 +18,7 @@ export interface HlslExpression {
     children: HlslExpression[];
     operator?: HlslExpressionToken;
     nameStart?: number;
+    typeArgument?: {type: string; start: number};
 }
 
 const lexemes = /"(?:\\.|[^"\\\r\n])*"|[A-Za-z_]\w*|0[xX][\da-fA-F]+[uUlL]*|0[bB][01]+[uUlL]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[uUlLhHfF]*|::|->|\+\+|--|(?:<<|>>|[-+*/%&|^])=|&&|\|\||==|!=|<=|>=|<<|>>|\S/g;
@@ -176,6 +178,11 @@ export function parseHlslExpression(tokens: readonly HlslExpressionToken[], star
                 cursor++;
                 node = make('member', member, node.start, [node]);
                 node.operator = selector;
+                const generic = hlslRawTypeArgument(index => index < end ? tokens[index]?.text ?? '' : '', cursor);
+                if (generic) {
+                    node.typeArgument = {type: generic.type, start: tokens[cursor + 1].start};
+                    cursor = generic.next;
+                }
             } else if (next === '[') {
                 cursor++;
                 const index = read(0, depth + 1);

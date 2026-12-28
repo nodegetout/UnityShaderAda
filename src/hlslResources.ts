@@ -11,18 +11,19 @@ interface ResourceParameter {
 
 interface ResourceMethod {
     overloads: readonly (readonly ResourceParameter[])[];
-    returns: 'element' | 'gather' | 'void' | 'float' | 'uint' | 'uint2' | 'uint3' | 'uint4';
+    returns: 'element' | 'gather' | 'void' | 'float' | 'float2' | 'float4' | 'uint' | 'uint2' | 'uint3' | 'uint4';
 }
 
 interface ResourceIndex {
     type: string;
-    name: 'index' | 'location';
+    name: 'index' | 'location' | 'sampleIndex';
     writable: boolean;
 }
 
 interface ResourceDefinition {
     methods: Readonly<Record<string, ResourceMethod>>;
     index?: ResourceIndex;
+    multisampled?: true;
     defaultElement?: string;
 }
 
@@ -40,6 +41,12 @@ const clamp = input('float', 'clamp', 'The minimum mip level to sample.');
 const lod = input('float', 'lod', 'The mip level to sample.');
 const mipLevel = input('uint', 'mipLevel', 'The mip level to query.');
 const texelIndex = input('int', 'location');
+const sampleIndex = input('int', 'sampleIndex', 'The zero-based sample index.');
+const offset1 = input('int', 'offset');
+const offset2 = input('int2', 'offset');
+const widthHeight = ['width', 'height'];
+const arrayDimensions = ['width', 'height', 'elements'];
+const volumeDimensions = ['width', 'height', 'depth'];
 const bufferIndex = input('uint', 'index');
 const address = input('uint', 'address', 'The byte offset into the buffer.');
 
@@ -76,7 +83,21 @@ function sampledTexture(dimensions: string[], location: ResourceParameter, gradi
     if (!volume) {
         methods.SampleCmp = optional('float', compare, sampleOptions);
         methods.SampleCmpLevelZero = optional('float', compare, [...offsets, status]);
+    }
+    if (cube || offset === offset2) {
         methods.Gather = optional('gather', sampling, [...offsets, status]);
+        methods.GatherCmp = optional('float4', compare, [...offsets, status]);
+        const perTexelOffsets = [1, 2, 3, 4].map(index => input('int2', 'offset' + index));
+        for (const channel of ['Red', 'Green', 'Blue', 'Alpha']) {
+            for (const [name, returns, parameters] of [
+                ['Gather' + channel, 'gather', sampling],
+                ['GatherCmp' + channel, 'float4', compare]
+            ] as const) {
+                const method = optional(returns, parameters, [...offsets, status]);
+                methods[name] = offset ? {...method, overloads: [...method.overloads,
+                    [...parameters, ...perTexelOffsets], [...parameters, ...perTexelOffsets, status]]} : method;
+            }
+        }
     }
     return {methods, defaultElement: 'float4', index: cube ? undefined : textureIndex(dimensions.length, false)};
 }
@@ -89,11 +110,21 @@ function writableTexture(dimensions: string[]): ResourceDefinition {
     }};
 }
 
-const widthHeight = ['width', 'height'];
-const arrayDimensions = ['width', 'height', 'elements'];
-const volumeDimensions = ['width', 'height', 'depth'];
-const offset2 = input('int2', 'offset');
+function multisampledTexture(dimensions: string[], texel: ResourceParameter): ResourceDefinition {
+    return {defaultElement: 'float4', multisampled: true, index: textureIndex(dimensions.length, false), methods: {
+        Load: optional('element', [texel, sampleIndex], [offset2, status]),
+        GetDimensions: textureDimensions([...dimensions, 'samples'], false),
+        GetSamplePosition: fixed('float2', sampleIndex)
+    }};
+}
+
 const textures = {
+    Texture1D: sampledTexture(['width'], input('float', 'location', 'The U coordinate.'),
+        'float', input('int2', 'location', 'Texel X and mip level.'), offset1),
+    Texture1DArray: sampledTexture(['width', 'elements'], input('float2', 'location', 'The U coordinate and array slice.'),
+        'float', input('int3', 'location', 'Texel X, array slice, and mip level.'), offset1),
+    Texture2DMS: multisampledTexture(widthHeight, input('int2', 'location', 'Texel X and texel Y.')),
+    Texture2DMSArray: multisampledTexture(arrayDimensions, input('int3', 'location', 'Texel X, texel Y, and array slice.')),
     Texture2D: sampledTexture(widthHeight, input('float2', 'location', 'UV coordinates.'),
         'float2', input('int3', 'location', 'Texel X, texel Y, and mip level.'), offset2),
     Texture2DArray: sampledTexture(arrayDimensions, input('float3', 'location', 'UV coordinates followed by the array slice.'),
@@ -156,22 +187,54 @@ const buffers: Record<string, ResourceDefinition> = {
 };
 
 const resources: Record<string, ResourceDefinition> = {...textures, ...buffers};
+const msSampleIndex: ResourceIndex = {type: 'uint', name: 'sampleIndex', writable: false};
 
 export const hlslResourceTypeNames = Object.keys(resources);
 export const hlslResourceMethodNames = [...new Set(Object.values(resources).flatMap(resource => Object.keys(resource.methods)))];
+
+const withoutArrayDimensions = (type: string) => type.replace(/(?:\[(?:[A-Za-z_]\w*|\d+)\])+$/, '');
+
+export function hlslRawTypeArgument(word: (index: number) => string, opening: number) {
+    if (word(opening - 2) !== '.' || !/^(?:Load|Store)$/.test(word(opening - 1)) || word(opening) !== '<') return;
+    let depth = 1;
+    let spelling = '';
+    for (let index = opening + 1; index <= opening + 24; index++) {
+        const token = word(index);
+        if (token === '<') depth++;
+        else if (token === '>' || token === '>>') {
+            depth -= token.length;
+            if (depth === 0 && word(index + 1) === '(') {
+                const type = spelling + token.slice(1);
+                const base = withoutArrayDimensions(type);
+                if (/^(?:::)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/.test(base) || hlslNumericShape(base))
+                    return {type, next: index + 1};
+                return;
+            }
+            if (depth <= 0) return;
+        } else if (!/^(?:[A-Za-z_]\w*|\d+|::|,|\[|\])$/.test(token)) return;
+        spelling += token;
+    }
+}
 
 export function hlslResourceType(type: string) {
     if (/\]$/.test(type)) return;
     const match = /^(\w+)<(.+)>$/.exec(type);
     const kind = match?.[1] ?? type;
     if (!Object.hasOwn(resources, kind)) return;
-    const element = match?.[2] ?? resources[kind].defaultElement;
+    const resource = resources[kind];
+    const element = (resource.multisampled ? match?.[2].replace(/,[^<>]+$/, '').trim() : match?.[2]) ??
+        resource.defaultElement;
     if (element) return {kind, element};
 }
 
-export function hlslResourceIndex(type: string) {
+export function hlslResourceSampleMember(type: string) {
     const resource = hlslResourceType(type);
-    const index = resource && resources[resource.kind].index;
+    return resource && resources[resource.kind].multisampled ? 'sample' : undefined;
+}
+
+export function hlslResourceIndex(type: string, selector?: HlslMemberType['multisampleSelector']) {
+    const resource = hlslResourceType(type);
+    const index = resource && (selector === 'sample' ? msSampleIndex : resources[resource.kind].index);
     if (resource && index) return {...index, ...resource};
 }
 
@@ -185,13 +248,21 @@ function gatherReturn(type: string) {
     return hlslNumericShape(type) && hlslNumericShape(base)?.kind === 'scalar' ? {type: base + '4'} : undefined;
 }
 
-export function hlslResourceMethod(receiver: HlslMemberType, name: string) {
+export function hlslResourceMethod(receiver: HlslMemberType, name: string, typeArgument?: HlslMemberType,
+    storeValue?: HlslMemberType) {
     const resource = hlslResourceType(receiver.type);
     if (!resource) return;
     const methods = resources[resource.kind].methods;
     if (!Object.hasOwn(methods, name)) return;
-    const method = methods[name];
-    const element = receiver.resourceElement ?? {type: resource.element};
+    const raw = resource.kind === 'ByteAddressBuffer' || resource.kind === 'RWByteAddressBuffer';
+    if (typeArgument && (!raw || name !== 'Load' && name !== 'Store')) return;
+    const canDeduce = storeValue && !hlslResourceType(storeValue.type) &&
+        (storeValue.declaration || hlslNumericShape(withoutArrayDimensions(storeValue.type)));
+    const deduced = resource.kind === 'RWByteAddressBuffer' && name === 'Store' && canDeduce ? storeValue : undefined;
+    const typed = typeArgument ?? deduced;
+    const method = typed ? (name === 'Load' ? optional('element', [address], [status]) :
+        fixed('void', address, input('element', 'value'))) : methods[name];
+    const element = typed ?? receiver.resourceElement ?? {type: resource.element};
     const returns = method.returns === 'element' ? {...element, resourceResult: true as const} :
         method.returns === 'gather' ? gatherReturn(element.type) : {type: method.returns};
     const overloads = method.overloads.map(parameters => parameters.map(parameter =>

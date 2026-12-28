@@ -7,6 +7,38 @@ const compute = (kind, probe, setup = '') => ({
 });
 
 const cases = {
+    GatherBadOffsetCount: sample('Texture2D<float4>', 'return ProbeResource.GatherGreen(ProbePointClampSampler, float2(0, 0), int2(0, 0), int2(0, 0), int2(0, 0)).w;'),
+    MsBadLocation: sample('Texture2DMSArray<float2, 4>', 'return ProbeResource.Load(int2(0, 0), 0).y;'),
+    MsBadStatus: sample('Texture2DMS<float2>', 'return ProbeResource.Load(int2(0, 0), 0, int2(0, 0), 0u).y;'),
+    OneDArrayBadLocation: sample('Texture1DArray<float2>', 'return ProbeResource.Sample(ProbePointClampSampler, float1(0.5)).y;'),
+    GatherChannels: sample('Texture2D<float4>', 'return ProbeResource.GatherRed(ProbePointClampSampler, float2(0, 0)).x + ProbeResource.GatherGreen(ProbePointClampSampler, float2(0, 0)).y + ProbeResource.GatherBlue(ProbePointClampSampler, float2(0, 0)).z + ProbeResource.GatherAlpha(ProbePointClampSampler, float2(0, 0)).w;'),
+    GatherChannelNarrow: sample('Texture2D<float2>', 'return ProbeResource.GatherAlpha(ProbePointClampSampler, float2(0, 0)).w;'),
+    GatherFourOffsets: sample('Texture2DArray<float4>', 'return ProbeResource.GatherGreen(ProbePointClampSampler, float3(0, 0, 0), int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 1), status).w + status;', 'uint status;'),
+    GatherCmpChannel: sample('Texture2DArray<float4>', 'return ProbeResource.GatherCmpRed(ProbeLinearClampCompareSampler, float3(0, 0, 0), 0.5).w;'),
+    GatherCmpGreen: sample('Texture2D<float4>', 'return ProbeResource.GatherCmpGreen(ProbeLinearClampCompareSampler, float2(0, 0), 0.5).w;'),
+    GatherCubeChannel: sample('TextureCubeArray<float4>', 'return ProbeResource.GatherBlue(ProbePointClampSampler, float4(1, 0, 0, 0), status).w + status;', 'uint status;'),
+    MsLoad: sample('Texture2DMS<float2, 4>', 'return ProbeResource.Load(int2(0, 0), 0).y;'),
+    MsLoadStatus: sample('Texture2DMS<float2>', 'return ProbeResource.Load(int2(0, 0), 0, int2(0, 0), status).y + status;', 'uint status;'),
+    MsArrayLoad: sample('Texture2DMSArray<float2, 4>', 'return ProbeResource.Load(int3(0, 0, 0), 0, int2(0, 0)).y;'),
+    MsDims: sample('Texture2DMS<float2>', 'ProbeResource.GetDimensions(width, height, samples); return width + height + samples;', 'uint width, height, samples;'),
+    MsArrayDims: sample('Texture2DMSArray<float2, 4>', 'ProbeResource.GetDimensions(width, height, elements, samples); return width + height + elements + samples;', 'float width, height, elements, samples;'),
+    MsPosition: sample('Texture2DMS<float2, 4>', 'return ProbeResource.GetSamplePosition(0).y;'),
+    MsArrayPosition: sample('Texture2DMSArray<float2, 4>', 'return ProbeResource.GetSamplePosition(0).y;'),
+    MsIndex: sample('Texture2DMS<float2, 4>', 'return ProbeResource[int2(0, 0)].y;'),
+    MsArrayIndex: sample('Texture2DMSArray<float2, 4>', 'return ProbeResource[int3(0, 0, 0)].y;'),
+    MsSampleIndex: sample('Texture2DMS<float2, 4>', 'return ProbeResource.sample[0][int2(0, 0)].y;'),
+    MsArraySampleIndex: sample('Texture2DMSArray<float2, 4>', 'return ProbeResource.sample[0][int3(0, 0, 0)].y;'),
+    OneDSample: sample('Texture1D<float2>', 'return ProbeResource.Sample(ProbePointClampSampler, 0.5).y;'),
+    OneDArrayGrad: sample('Texture1DArray<float2>', 'return ProbeResource.SampleGrad(ProbePointClampSampler, float2(0.5, 0), 0.25, 0.5).y;'),
+    OneDArrayLoad: sample('Texture1DArray<float2>', 'return ProbeResource.Load(int3(0, 0, 0), 0).y;'),
+    OneDIndex: sample('Texture1D<float2>', 'return ProbeResource[0].y;'),
+    OneDArrayIndex: sample('Texture1DArray<float2>', 'return ProbeResource[uint2(0, 0)].y;'),
+    TypedByteLoad: compute('ByteAddressBuffer', 'Output[0] = ProbeResource.Load<float2>(0).y;'),
+    TypedByteLoadStruct: compute('ByteAddressBuffer', 'Output[0] = ProbeResource.Load<Payload>(0).value.y;'),
+    TypedByteLoadStatus: compute('ByteAddressBuffer', 'Output[0] = ProbeResource.Load<float2>(0, status).y + status;', 'uint status;'),
+    TypedRWByteStore: compute('RWByteAddressBuffer', 'ProbeResource.Store<Payload>(0, payload); Output[0] = ProbeResource.Load<Payload>(0).value.y;', 'Payload payload; payload.value = float2(1, 2);'),
+    TypedRWByteStoreDeduced: compute('RWByteAddressBuffer', 'ProbeResource.Store(0, payload); Output[0] = 1;', 'Payload payload; payload.value = float2(1, 2);'),
+
     Bias: sample('Texture2D<float2>', 'return ProbeResource.SampleBias(ProbePointClampSampler, float2(0, 0), 0.5).y;'),
     BiasStatus: sample('Texture2DArray<float2>', 'return ProbeResource.SampleBias(ProbePointClampSampler, float3(0, 0, 0), 0.5, int2(0, 0), 0.0, status).y + status;', 'uint status;'),
     Cmp: sample('Texture2D<float2>', 'return ProbeResource.SampleCmp(ProbeLinearClampCompareSampler, float2(0, 0), 0.5);'),
@@ -99,9 +131,16 @@ const cases = {
     ConsumeDims: compute('ConsumeStructuredBuffer<Payload>', 'ProbeResource.GetDimensions(count, stride); Output[0] = count + stride;', 'uint count, stride;')
 };
 
-function source(name, {compute, declarations, probe, setup}) {
+const dxcCases = Object.fromEntries([
+    'TypedByteLoad', 'TypedByteLoadStruct', 'TypedByteLoadStatus', 'TypedRWByteStore', 'TypedRWByteStoreDeduced'
+].map(name => [name + 'Dxc', {...cases[name], useDxc: true}]));
+dxcCases.TypedRWByteArrayDxc = {...compute('RWByteAddressBuffer',
+    'ProbeResource.Store<float2[2]>(16, values); Output[0] = values[1].y;',
+    'float2 values[2] = ProbeResource.Load<float2[2]>(0);'), useDxc: true};
+
+function source(name, {compute, declarations, probe, setup, useDxc}) {
     if (compute) return `#pragma kernel Probe
-${declarations}
+${useDxc ? '#pragma use_dxc\n' : ''}${declarations}
 SamplerState ProbePointClampSampler;
 RWStructuredBuffer<float> Output;
 [numthreads(1, 1, 1)]
@@ -129,9 +168,12 @@ void Probe(uint3 id : SV_DispatchThreadID) {
 }
 
 const hostCases = [
+    'GatherChannels', 'GatherFourOffsets', 'GatherCmpChannel', 'GatherBadOffsetCount', 'MsBadLocation', 'MsBadStatus',
+    'MsLoad', 'MsArrayLoad', 'MsArrayDims', 'MsPosition', 'MsSampleIndex', 'OneDArrayGrad', 'OneDArrayBadLocation',
+    'TypedByteLoad', 'TypedByteLoadStruct', 'TypedByteLoadStatus', 'TypedRWByteStore', 'TypedRWByteStoreDeduced', 'TypedRWByteArrayDxc',
     'Bias', 'Cmp', 'CubeGatherStatus', 'VolumeLoad', 'DimsMip', 'Write2D', 'BufferLoad', 'ByteLoad', 'Consume', 'Append',
     'CmpSampler', 'CmpSwizzle', 'GatherBadWidth', 'DimsExpr', 'DimsReadOnly', 'DimsVector', 'DimsVoid', 'CubeLoad',
     'CubeGatherOffset', 'Read2DIndexWide', 'Write2DScalar', 'ByteIndex', 'RWByteStoreWidth', 'AppendBad'
 ];
 
-module.exports = {cases, hostCases, source};
+module.exports = {cases: {...cases, ...dxcCases}, hostCases, source};

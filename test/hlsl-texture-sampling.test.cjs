@@ -36,7 +36,9 @@ test('recognizes texture array element typing, resource-specific methods, and te
     assert.deepEqual(hlslResourceType('Texture2DArray'), {kind: 'Texture2DArray', element: 'float4'});
     assert.deepEqual(hlslResourceType('Texture2DArray<float2>'), {kind: 'Texture2DArray', element: 'float2'});
     assert.deepEqual(new Set(hlslResourceMethods('Texture2DArray<float2>')),
-        new Set(['Load', 'Sample', 'SampleLevel', 'SampleGrad', 'SampleBias', 'SampleCmp', 'SampleCmpLevelZero', 'Gather', 'GetDimensions']));
+        new Set(['Load', 'Sample', 'SampleLevel', 'SampleGrad', 'SampleBias', 'SampleCmp', 'SampleCmpLevelZero', 'Gather', 'GatherRed',
+            'GatherGreen', 'GatherBlue', 'GatherAlpha', 'GatherCmp', 'GatherCmpRed', 'GatherCmpGreen', 'GatherCmpBlue',
+            'GatherCmpAlpha', 'GetDimensions']));
     assert.equal(hlslResourceMethod({type: 'StructuredBuffer<float2>'}, 'SampleGrad'), undefined);
     assert.equal(hlslResourceMethod({type: 'Texture2DArray<float2>'}, 'Load').overloads[0][0].type, 'int4');
     assert.deepEqual(hlslResourceMethod({type: 'Texture2DArray<float2>'}, 'SampleGrad').overloads[0]

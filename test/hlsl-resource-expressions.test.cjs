@@ -8,6 +8,10 @@ function fixture(expressions) {
         '// 🎨 CRLF and UTF-16 offsets',
         'struct Payload { float2 value; };',
         'Texture2D<float4> image;',
+        'Texture1D<float2> strip;',
+        'Texture1DArray<uint2> strips;',
+        'Texture2DMS<float2, 4> multisampled;',
+        'Texture2DMSArray<uint2, 8> multisampledArray;',
         'Texture2DArray<uint2> layers;',
         'TextureCube<float2> cube;',
         'Texture3D<float2> volume;',
@@ -26,6 +30,8 @@ function fixture(expressions) {
         '    uint width, height, levels;',
         '    float fwidth;',
         '    float2 pair;',
+        '    float2 pairs[2];',
+        '    Payload payload;',
         '    const uint fixedWidth = 0;',
         ...expressions.map(expression => '    ' + expression + ';'),
         '}'
@@ -47,6 +53,61 @@ function fixture(expressions) {
         }
     };
 }
+
+test('resolves channel Gather, 1D and MSAA sampling, and explicit raw buffer type arguments', () => {
+    const positives = {
+        'layers.GatherGreen(linearSampler, float3(0, 0, 0), int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 1), width)': 'uint4',
+        'cube.GatherCmpRed(compareSampler, float3(1, 0, 0), 0.5, width)': 'float4',
+        'strip.SampleLevel(linearSampler, 0.5, 0, 0, width)': 'float2',
+        'strips.SampleGrad(linearSampler, float2(0.5, 0), 0.25, 0.5)': 'uint2',
+        'strips.Load(int3(0, 0, 0), 0)': 'uint2',
+        'multisampled.GetSamplePosition(2)': 'float2',
+        'multisampledArray.GetDimensions(width, height, levels, fwidth)': 'void',
+        'multisampled.Load(int2(0, 0), 2, int2(0, 0), width)': 'float2',
+        'multisampledArray.Load(int3(0, 0, 0), 2)': 'uint2',
+        'multisampledArray[uint3(0, 0, 0)]': 'uint2',
+        'multisampled.sample[2][uint2(0, 0)]': 'float2',
+        'raw.Load<float2>(0, width)': 'float2',
+        'raw.Load<vector<float,2>>(0).y': 'float',
+        'raw.Load<float2[2]>(0)[1].y': 'float',
+        'writableRaw.Store<float2[2]>(0, pairs)': 'void',
+        'writableRaw.Store(0, pairs)': 'void',
+        'writableRaw.Load<Payload>(0).value': 'float2',
+        'writableRaw.Store<Payload>(0, payload)': 'void',
+        'writableRaw.Store(0, payload)': 'void',
+        'writableRaw.Store<float2>(0, raw.Load<float2>(8))': 'void',
+        'image.Load(int3(0, 0, 0)).x < width': 'bool'
+    };
+    const testFixture = fixture(Object.keys(positives));
+    for (const [expression, type] of Object.entries(positives))
+        assert.equal(testFixture.read(expression)?.type?.type, type, expression);
+    assert.deepEqual(testFixture.issues, []);
+    assert.ok(!hlslResourceMethods('Texture1DArray').includes('GatherRed'));
+    assert.deepEqual(hlslResourceMethods('Texture2DMS<float2,8>'), ['Load', 'GetDimensions', 'GetSamplePosition']);
+    assert.deepEqual(hlslResourceMethods('Texture2DMS<vector<float,2>,8>'), ['Load', 'GetDimensions', 'GetSamplePosition']);
+    assert.equal(hlslResourceMethod({type: 'Texture2DMS<vector<float,2>,8>'}, 'Load').returns.type, 'vector<float,2>');
+    assert.equal(hlslResourceMethod({type: 'Texture2DMS<float2,SampleCount>'}, 'Load').returns.type, 'float2');
+    assert.equal(hlslResourceMethod({type: 'Texture2DMS<vector<float,2>>'}, 'Load').returns.type, 'vector<float,2>');
+});
+
+test('rejects incompatible extra resource arguments and retains exact expression spans', () => {
+    const negatives = [
+        ['layers.GatherGreen(linearSampler, float3(0, 0, 0), int2(0, 0), int2(1, 1))', 'hlsl-resource-arguments', 'int2(1, 1)'],
+        ['multisampledArray.Load(int2(0, 0), 2)', 'hlsl-resource-arguments', 'int2(0, 0)'],
+        ['multisampled.Load(int2(0, 0), 2, int2(0, 0), 0u)', 'hlsl-resource-arguments', '0u'],
+        ['multisampled.sample[uint2(0, 0)][uint2(0, 0)]', 'hlsl-invalid-index', 'uint2(0, 0)'],
+        ['multisampledArray.sample[0][uint2(0, 0)]', 'hlsl-invalid-index', 'uint2(0, 0)'],
+        ['raw.Load<float2>(0, 0u)', 'hlsl-resource-arguments', '0u'],
+        ['writableRaw.Store<Payload>(0, pair)', 'hlsl-resource-arguments', 'pair']
+    ];
+    const testFixture = fixture(negatives.map(([expression]) => expression));
+    for (const [expression, code, span = expression] of negatives) {
+        assert.equal(testFixture.read(expression)?.invalid, true, expression);
+        const issue = testFixture.issues.at(-1);
+        assert.equal(issue.code, code, expression);
+        assert.equal(testFixture.active.text.slice(issue.start - testFixture.active.offset, issue.end - testFixture.active.offset), span);
+    }
+});
 
 test('infers Texture2D sample and load results for native-proven coordinate conversions', () => {
     const expressions = [

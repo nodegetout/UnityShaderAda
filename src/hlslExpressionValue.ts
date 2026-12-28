@@ -2,7 +2,7 @@ import type {HlslExpression} from './hlslExpression';
 import type {HlslMemberType} from './hlslMemberBindings';
 import {hlslNumericShape, hlslSwizzle, type HlslNumericShape} from './hlslNumericTypes';
 import {hlslResourceArgumentMismatch, hlslResourceIndex, hlslResourceIndexMismatch, hlslResourceMethod,
-    hlslResourceMethodNames, hlslResourceType} from './hlslResources';
+    hlslResourceMethodNames, hlslResourceSampleMember, hlslResourceType} from './hlslResources';
 
 export interface HlslExpressionIssue {
     start: number;
@@ -17,6 +17,7 @@ interface Environment {
     call: (name: string, offset: number) => HlslMemberType | null | undefined;
     member: (type: HlslMemberType, name: string) => HlslMemberType | undefined;
     literal?: (node: HlslExpression) => string | undefined;
+    resolveResourceTypeArgument?: (type: string, offset: number) => HlslMemberType | undefined;
     structure?: (type: HlslMemberType) => {type: string; complete: boolean} | undefined;
     report?: (issue: HlslExpressionIssue) => void;
 }
@@ -114,11 +115,15 @@ export function hlslExpressionValue(environment: Environment) {
             if (callee.kind !== 'member') return;
             const receiver = evaluate(callee.children[0]);
             const resource = receiver && hlslResourceType(receiver.type);
-            if (!receiver || !resource) return;
-            const method = hlslResourceMethod(receiver, callee.text);
+            if (!receiver || !resource || receiver.multisampleSelector) return;
+            const generic = callee.typeArgument;
+            const typeArgument = generic && (environment.resolveResourceTypeArgument?.(generic.type, generic.start) ??
+                {type: generic.type});
+            const method = hlslResourceMethod(receiver, callee.text, typeArgument, types[1]);
             if (!method) {
                 if (callee.operator && hlslResourceMethodNames.includes(callee.text))
-                    report(callee.operator, 'hlsl-unknown-member', `${resource.kind} has no method '${callee.text}'.`);
+                    report(callee.operator, 'hlsl-unknown-member',
+                        resource.kind + " has no " + (generic ? 'generic ' : '') + "method '" + callee.text + "'.");
                 return;
             }
             let candidates = method.overloads.filter(parameters => parameters.length === args.length);
@@ -164,7 +169,7 @@ export function hlslExpressionValue(environment: Environment) {
             const extent = arraySuffix.exec(left.type);
             const resource = !extent && hlslResourceType(left.type);
             if (resource) {
-                const index = hlslResourceIndex(left.type);
+                const index = hlslResourceIndex(left.type, left.multisampleSelector);
                 if (!index) {
                     report(selector, 'hlsl-invalid-index', `${resource.kind} does not support bracket indexing.`);
                     return;
@@ -176,6 +181,7 @@ export function hlslExpressionValue(environment: Environment) {
                     return;
                 }
                 if (!hlslNumericShape(right.type)) return;
+                if (left.multisampleSelector === 'sample') return {...left, multisampleSelector: 'location'};
                 return {...left.resourceElement ?? {type: resource.element}, resourceResult: true,
                     ...(!index.writable ? {readOnly: true} : {})};
             }
@@ -203,6 +209,8 @@ export function hlslExpressionValue(environment: Environment) {
                 ...(left.readOnly ? {readOnly: true} : {})};
         }
         if (node.kind === 'member') {
+            if (!left.multisampleSelector && node.text === hlslResourceSampleMember(left.type))
+                return {...left, multisampleSelector: 'sample', readOnly: true};
             if (!leftShape) {
                 const member = environment.member(left, node.text);
                 if (member) return {...member, ...(left.resourceResult ? {resourceResult: true} : {}),
