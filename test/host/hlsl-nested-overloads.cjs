@@ -263,13 +263,57 @@ async function checkAmbiguous(fixture, verify) {
     }
 }
 
+async function checkMacros(fixture, verify) {
+    const [shader, compute, header] = await Promise.all(
+        ['NestedOverloads.shader', 'NestedOverloads.compute', 'NestedOverloads.hlsl'].map(fixture.open));
+    for (const [key, expression] of [
+        ['makeScalar', 'Make(PROBE_NUMBER)'],
+        ['makeVector', 'Make(PROBE_CAST(float3, PROBE_VECTOR))']
+    ]) {
+        const declaration = site(header, labels[key], 'Make');
+        const uses = [shader, compute].map(doc => site(doc, expression, 'Make'));
+        const extra = key === 'makeScalar' ? [shader, compute].flatMap(doc =>
+            ['nested-struct', 'nested-field'].map(marker => site(doc, markedLine(doc, marker), 'Make'))) : [];
+        const expected = [declaration, ...uses, ...extra].map(siteKey).sort();
+        for (const source of uses) {
+            await vscode.window.showTextDocument(source.doc);
+            const position = site(source.doc, expression, expression).range.end.translate(0, -1);
+            await waitForSignature(source.doc, position);
+            await verify(basename(source.doc.fileName) + ' ' + key + ' signature', () =>
+                assertSignature(source.doc, position, makeFamily, labels[key], 0));
+            await verify(basename(source.doc.fileName) + ' ' + key + ' hover and F12', async () => {
+                await assertHover(source, labels[key]);
+                assert.deepEqual(await definitionKeys(source), [siteKey(declaration)]);
+            });
+        }
+        await verify(key + ' references and rename', async () => {
+            assert.deepEqual(await referenceKeys(uses[1]), expected);
+            await assertRename(uses[1], expected, key + 'NewName');
+        });
+    }
+    const doc = await fixture.open('Variadic.compute');
+    await vscode.window.showTextDocument(doc);
+    await verify('only the active ellipsis receives a diagnostic', async () => {
+        const expected = [siteKey(site(doc, '#define INVALID(first, ...)', '...'))];
+        let actual = [];
+        const deadline = Date.now() + 6000;
+        do {
+            actual = vscode.languages.getDiagnostics(doc.uri).filter(issue => issue.code === 'hlsl-variadic-macro')
+                .map(issue => locationKey(doc.uri, issue.range));
+            if (JSON.stringify(actual) === JSON.stringify(expected)) break;
+            await delay(75);
+        } while (Date.now() < deadline);
+        assert.deepEqual(actual, expected);
+    });
+}
+
 exports.run = async () => {
     const root = vscode.workspace.workspaceFolders[0].uri;
     const open = name => vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, 'Assets', name));
     const extension = vscode.extensions.getExtension('nodegetout.unity-shader-ada');
     await extension.activate();
     const phase = process.env.ADA_NESTED_OVERLOAD_CASE;
-    assert.ok(phase === 'positive' || phase === 'ambiguous', phase);
+    assert.ok(['positive', 'ambiguous', 'macros'].includes(phase), phase);
     console.log('Testing UnityShaderAda ' + extension.packageJSON.version + ' with ' + phase + ' nested calls');
 
     const failures = [];
@@ -282,7 +326,7 @@ exports.run = async () => {
         }
     }
     const fixture = useFixture(open, verify);
-    await (phase === 'positive' ? checkPositive : checkAmbiguous)(fixture, verify);
+    await ({positive: checkPositive, ambiguous: checkAmbiguous, macros: checkMacros}[phase])(fixture, verify);
     await fixture.assertUnchanged();
     assert.deepEqual(failures, [], 'UnityShaderAda failed the ' + phase + ' nested overload regression');
     console.log('ADA_CHECK ShaderLab and Compute ' + phase + ' nested overloads');

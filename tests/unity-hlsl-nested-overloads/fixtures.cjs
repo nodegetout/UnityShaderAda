@@ -25,4 +25,16 @@ for (const [caseName, functionName, expression] of [
     }
 }
 
-module.exports = {files, negativeFiles, expectedAmbiguities};
+const macroFiles = Object.fromEntries(Object.entries(files).map(([file, source]) => [
+    file, file.endsWith('.hlsl') ? source.replace('#define ADA_NESTED_OVERLOADS_INCLUDED',
+        ['#define ADA_NESTED_OVERLOADS_INCLUDED',
+            '#define PROBE_JOIN(a, b) a ## b',
+            '#define PROBE_NUMBER PROBE_JOIN(2., 0f)',
+            '#define PROBE_CAST(type, value) ((type)(value))',
+            '#define PROBE_VECTOR float3(1.0f, 2.0f, 3.0f)'
+        ].join('\n'))
+        : source.replace('Nested::Make(2.0f)', 'Nested::Make(PROBE_NUMBER)')
+            .replace('Nested::Make(float3(1.0f, 2.0f, 3.0f))', 'Nested::Make(PROBE_CAST(float3, PROBE_VECTOR))')
+]));
+
+module.exports = {files, negativeFiles, expectedAmbiguities, macroFiles};
