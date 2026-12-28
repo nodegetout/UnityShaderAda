@@ -267,6 +267,8 @@ test('binds provable macro arguments at each use across includes and macro redef
         '#define NUMERIC_CAT(a, b) a ## b',
         '#define COERCE(t, expr) ((t)(expr))',
         '#define COMPONENT(v) ((v).y)',
+        '#define VECTOR_NAME int4',
+        'typedef VECTOR_NAME MacroVector;',
         'namespace MacroProbe {',
         'float Select(float value) { return value; }',
         'float Select(int4 value) { return value.x; }',
@@ -279,7 +281,7 @@ test('binds provable macro arguments at each use across includes and macro redef
         '    int4 lanes = int4(1, 2, 3, 4);',
         '    MacroProbe::Select(ARGUMENT);',
         '    MacroProbe::Select(COMPONENT(lanes) + 1.0f);',
-        '    MacroProbe::Convert(COERCE(int4, lanes));',
+        '    MacroProbe::Convert(COERCE(MacroVector, lanes));',
         '#undef ARGUMENT',
         '#define ARGUMENT lanes',
         '    MacroProbe::Select(ARGUMENT + int4(1, 1, 1, 1));',
@@ -290,7 +292,7 @@ test('binds provable macro arguments at each use across includes and macro redef
     for (const [call, type] of [
         ['MacroProbe::Select(ARGUMENT)', 'float'],
         ['MacroProbe::Select(COMPONENT(lanes) + 1.0f)', 'float'],
-        ['MacroProbe::Convert(COERCE(int4, lanes))', 'float4'],
+        ['MacroProbe::Convert(COERCE(MacroVector, lanes))', 'float4'],
         ['MacroProbe::Select(ARGUMENT + int4(1, 1, 1, 1))', 'int4'],
     ]) {
         assert.equal(result.returns.get(result.offset(call))?.token.parameters[0].type, type, call);

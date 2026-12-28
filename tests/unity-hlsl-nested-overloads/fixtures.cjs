@@ -31,10 +31,12 @@ const macroFiles = Object.fromEntries(Object.entries(files).map(([file, source])
             '#define PROBE_JOIN(a, b) a ## b',
             '#define PROBE_NUMBER PROBE_JOIN(2., 0f)',
             '#define PROBE_CAST(type, value) ((type)(value))',
-            '#define PROBE_VECTOR float3(1.0f, 2.0f, 3.0f)'
+            '#define PROBE_VECTOR float3(1.0f, 2.0f, 3.0f)',
+            '#define PROBE_VECTOR_TYPE float3',
+            'typedef PROBE_VECTOR_TYPE MacroVector;'
         ].join('\n'))
         : source.replace('Nested::Make(2.0f)', 'Nested::Make(PROBE_NUMBER)')
-            .replace('Nested::Make(float3(1.0f, 2.0f, 3.0f))', 'Nested::Make(PROBE_CAST(float3, PROBE_VECTOR))')
+            .replace('Nested::Make(float3(1.0f, 2.0f, 3.0f))', 'Nested::Make(PROBE_CAST(MacroVector, PROBE_VECTOR))')
 ]));
 
 module.exports = {files, negativeFiles, expectedAmbiguities, macroFiles};

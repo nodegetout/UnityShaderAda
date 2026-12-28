@@ -268,7 +268,7 @@ async function checkMacros(fixture, verify) {
         ['NestedOverloads.shader', 'NestedOverloads.compute', 'NestedOverloads.hlsl'].map(fixture.open));
     for (const [key, expression] of [
         ['makeScalar', 'Make(PROBE_NUMBER)'],
-        ['makeVector', 'Make(PROBE_CAST(float3, PROBE_VECTOR))']
+        ['makeVector', 'Make(PROBE_CAST(MacroVector, PROBE_VECTOR))']
     ]) {
         const declaration = site(header, labels[key], 'Make');
         const uses = [shader, compute].map(doc => site(doc, expression, 'Make'));
