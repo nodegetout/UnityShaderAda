@@ -41,7 +41,8 @@ const compilers = new Map<string, Promise<Compiler | undefined>>();
 const tempDirectories = new Set<string>();
 
 interface EditorCompilation {
-    responses: string[];
+    responses?: string[];
+    projectData?: string;
     editorDirectory?: string;
 }
 
@@ -137,6 +138,17 @@ export function mergeCsharpShaderConfigurations(configurations: readonly CsharpS
     return {files, completion: configurations.find(config => config.completion)?.completion, failed: failed ? true : undefined};
 }
 
+async function msbuildCompilations(root: string): Promise<EditorCompilation[]> {
+    const msbuild = path.join(root, 'Library', 'MSBuild');
+    const data = path.join(msbuild, 'ProjectData');
+    const entries = (await readdir(data).catch(() => [])).filter(file => /^(Editor|Player)(Debug|Release)\.json$/.test(file));
+    if (!entries.length) return [];
+    const location = await readFile(path.join(msbuild, 'unitylocation.txt'), 'utf8').then(text => text.trim())
+        .catch(() => undefined);
+    const editorDirectory = location && path.isAbsolute(location) ? location : undefined;
+    return entries.sort().map(file => ({projectData: path.join(data, file), editorDirectory}));
+}
+
 async function prepareCompiler(dotnet: string): Promise<Compiler | undefined> {
     const listing = await exec(dotnet, ['--list-sdks'], {cwd: tmpdir(), timeout: 5_000})
         .catch(() => undefined);
@@ -210,7 +222,8 @@ function run(compiler: Compiler, payload: string) {
 }
 
 export async function csharpShaderProject({root, version, drafts, file, offset}: Query): Promise<CsharpShaderProject | undefined> {
-    const contexts = await beeCompilations(root, version);
+    const bee = await beeCompilations(root, version);
+    const contexts = bee.length ? bee : await msbuildCompilations(root);
     if (!contexts.length) return;
     const worker = await compiler(await localEditorDirectory(version));
     if (!worker) return;
@@ -220,7 +233,7 @@ export async function csharpShaderProject({root, version, drafts, file, offset}:
     // Each graph gets its own compilation and assembly references. The helper reads the compiler
     // arguments as data and does not run project builds or analyzers.
     for (const context of contexts) {
-        if (!context.responses.length) continue;
+        if (!context.projectData && !context.responses?.length) continue;
         const result = await run(worker, JSON.stringify({root, ...context, file, offset, drafts: overlays}))
             .catch(() => ({files: [], failed: true as const}));
         configurations.push(result);

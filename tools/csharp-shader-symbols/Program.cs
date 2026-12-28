@@ -9,8 +9,11 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
-record Request(string Root, string[] Responses, Dictionary<string, string> Drafts,
-    string? File, int? Offset, string? EditorDirectory);
+record Request(string Root, string[]? Responses, Dictionary<string, string> Drafts,
+    string? File, int? Offset, string? EditorDirectory, string? ProjectData);
+record MSBuildData(MSBuildAssembly[] Projects);
+record MSBuildAssembly(string Name, string OutputPath, string LangVersion, bool AllowUnsafeBlocks,
+    string[] SourceFiles, string[] Defines, string[] ReferencedAssemblyNames, string[] ReferencePaths);
 record Part(string Name, int Start, int End, string Style);
 record Use(string Name, int Start, int End, string Style, Part[]? Parts,
     int ExpressionStart, int ExpressionEnd, bool RenameBlocked);
@@ -45,17 +48,57 @@ static class Program
         {
             this.request = request;
             drafts = new(request.Drafts, Paths);
-            assemblies = request.Responses.Select(file =>
-            {
-                if (!File.Exists(file)) throw new IOException("Unity compiler response is missing");
-                return CSharpCommandLineParser.Default.Parse(new[] { "@" + file }, request.Root, sdkDirectory: null);
-            }).ToArray();
+            var arguments = request.ProjectData is string projectData
+                ? MSBuildArguments(projectData)
+                : (request.Responses ?? Array.Empty<string>()).Select(file =>
+                {
+                    if (!File.Exists(file)) throw new IOException("Unity compiler response is missing");
+                    return new[] { "@" + file };
+                });
+            assemblies = arguments.Select(args =>
+                CSharpCommandLineParser.Default.Parse(args, request.Root, sdkDirectory: null)).ToArray();
             foreach (var assembly in assemblies)
             {
                 if (assembly.OutputFileName != null)
                     outputs[Path.GetFullPath(Path.Combine(assembly.OutputDirectory, assembly.OutputFileName), request.Root)] = assembly;
                 if (assembly.OutputRefFilePath != null)
                     outputs[Path.GetFullPath(assembly.OutputRefFilePath, request.Root)] = assembly;
+            }
+        }
+
+        IEnumerable<string[]> MSBuildArguments(string projectData)
+        {
+            var data = JsonSerializer.Deserialize<MSBuildData>(File.ReadAllText(projectData), Json)
+                ?? throw new InvalidOperationException("Unity MSBuild compilation inputs are missing");
+            var byName = data.Projects.ToDictionary(assembly => assembly.Name, StringComparer.Ordinal);
+            var msbuild = Path.Combine(request.Root, "Library", "MSBuild");
+            var bins = Path.Combine(msbuild, "bin");
+            foreach (var assembly in data.Projects)
+            {
+                var references = assembly.ReferencePaths.Select(file =>
+                {
+                    var name = Path.GetFileNameWithoutExtension(file);
+                    // MSBuild references intermediate copies. Link live source via the graph's declared project edges.
+                    if (IsWithin(bins, file) && assembly.ReferencedAssemblyNames.Contains(name, StringComparer.Ordinal) &&
+                        byName.TryGetValue(name, out var dependency))
+                        return dependency.OutputPath;
+                    return file;
+                });
+                var args = new List<string>
+                {
+                    "-target:library",
+                    "-nostdlib+",
+                    "-out:" + Quote(assembly.OutputPath),
+                    "-langversion:" + assembly.LangVersion,
+                    assembly.AllowUnsafeBlocks ? "-unsafe+" : "-unsafe-",
+                };
+                args.AddRange(assembly.Defines.Select(define => "-define:" + define));
+                args.AddRange(references.Select(file => "-reference:" + Quote(file)));
+                args.AddRange(assembly.SourceFiles.Select(Quote));
+                var response = Path.Combine(msbuild, "ResponseFiles", assembly.Name + ".rsp");
+                if (IsWithin(Path.Combine(msbuild, "ResponseFiles"), response) && File.Exists(response))
+                    args.Add("@" + response);
+                yield return args.ToArray();
             }
         }
 
@@ -215,6 +258,8 @@ static class Program
             return text;
         }
     }
+
+    static string Quote(string path) => "\"" + path + "\"";
 
     static bool IsWithin(string directory, string file)
     {

@@ -30,10 +30,16 @@ public static class ShaderFindSymbolSmoke
             {
                 target = BuildTarget.StandaloneOSX,
                 group = BuildTargetGroup.Standalone,
+#if !UNITY_7000_0_OR_NEWER
                 options = ScriptCompilationOptions.DevelopmentBuild,
+#endif
             };
             var player = PlayerBuildInterface.CompilePlayerScripts(settings, "Library/AdaPlayerScripts");
+#if UNITY_7000_0_OR_NEWER
+            if (!System.IO.File.Exists("Library/PlayerScriptAssemblies/Ada.ShaderLookup.dll"))
+#else
             if (!System.Linq.Enumerable.Any(player.assemblies))
+#endif
                 throw new InvalidOperationException("Player script compilation produced no assemblies");
             Debug.Log("UNITY_SHADER_FIND_PLAYER_COMPILED");
             Debug.Log("UNITY_SHADER_FIND_SYMBOL_PASS " + Application.unityVersion);
