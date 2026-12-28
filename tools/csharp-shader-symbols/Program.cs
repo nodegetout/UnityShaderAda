@@ -148,9 +148,13 @@ static class Program
                     !Paths.Equals(Path.GetFileName(file), "UnityEngine.CoreModule.dll")) continue;
                 if (request.EditorDirectory is string directory)
                 {
-                    var relative = Path.GetRelativePath(directory, file);
-                    if (Path.IsPathFullyQualified(relative) || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-                        continue;
+                    var siblingPlaybackEngines = OperatingSystem.IsMacOS() &&
+                        Path.GetDirectoryName(directory) is string macApp &&
+                        macApp.EndsWith(".app", StringComparison.OrdinalIgnoreCase) &&
+                        Path.GetDirectoryName(macApp) is string install
+                            ? Path.Combine(install, "PlaybackEngines") : null;
+                    if (!IsWithin(directory, file) &&
+                        (siblingPlaybackEngines == null || !IsWithin(siblingPlaybackEngines, file))) continue;
                 }
                 if (compilation.GetAssemblyOrModuleSymbol(reference) is not IAssemblySymbol assembly ||
                     assembly.Identity.Name != "UnityEngine.CoreModule") continue;
@@ -210,6 +214,13 @@ static class Program
             }
             return text;
         }
+    }
+
+    static bool IsWithin(string directory, string file)
+    {
+        var relative = Path.GetRelativePath(directory, file);
+        return !Path.IsPathFullyQualified(relative) &&
+            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
 
     static bool IsGeneratedName(string file) =>

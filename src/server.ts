@@ -1109,7 +1109,7 @@ async function shaderReferenceMatches(token: CancellationToken, target: Awaited<
     const matches = index.files.map(file => ({
         ...file, uses: file.uses.filter(use => sameShaderIdentity(use, target.use))
     })).filter(file => file.uses.length > 0);
-    const declarations = matches.filter(file => file.uses.some(use => use.declaration));
+    const declarations = matches.flatMap(file => file.uses.filter(use => use.declaration));
     return {target, env, index, matches, declarations};
 }
 
