@@ -49,20 +49,22 @@ const cases = variadic ? variadic.cases : precision ? precision.cases : {
 };
 
 function shaderSource(name, directives) {
-    const hlsl = name.startsWith('HlslProgram');
+    const plain = name.startsWith('Plain');
+    const hlsl = plain || name.startsWith('HlslProgram');
     return `Shader "Hidden/UnityShaderAda/MacroOperators/${name}" {
     SubShader {
         Pass {
             Name "ObserveOperator"
             ZTest Always ZWrite Off Cull Off
             ${hlsl ? 'HLSLPROGRAM' : 'CGPROGRAM'}
-            #pragma vertex vert_img
+            ${plain ? '#pragma target 4.5' : ''}
+            #pragma vertex ${plain ? 'vert' : 'vert_img'}
             #pragma fragment frag
             ${directives}
-            #include "UnityCG.cginc"
-            fixed4 frag(v2f_img input) : SV_Target {
+            ${plain ? 'float4 vert(uint id : SV_VertexID) : SV_POSITION { return float4(float2(id & 1, (id >> 1) & 1) * 4.0 - 1.0, 0.0, 1.0); }' : '#include "UnityCG.cginc"'}
+            float4 frag(${plain ? '' : 'v2f_img input'}) : SV_Target {
             #if defined(ADA_PRECISION_PROBE)
-                return fixed4(VALUE / 255.0, 1, 0, 1);
+                return float4(VALUE / 255.0, 1, 0, 1);
             #elif defined(ADA_EXPRESSION_RESULT)
                 return ADA_EXPRESSION_RESULT == 1.5 ? fixed4(0, 1, 0, 1) : fixed4(1, 0, 0, 1);
             #elif RESULT

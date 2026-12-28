@@ -20,7 +20,14 @@ exports.cases = {
     FloatMin16Fixed: overload('float', 'min16float', 'fixed'),
 };
 
+const plain = {HalfFloat: 1, HalfMin16: 1, FloatMin16: 1, FixedFloat: null, FixedHalf: null, FloatMin16Fixed: null};
+for (const name of ['PrecisionMacro', ...Object.keys(plain)]) exports.cases['Plain' + name] = exports.cases[name];
+
 exports.computeNames = ['PrecisionMacro', 'HalfFloat', 'HalfMin16', 'FloatMin16'];
+for (const name of ['HalfFloat', 'HalfMin16', 'FloatMin16']) {
+    exports.cases[name + 'Constructor'] = exports.cases[name].replace('(half)1', 'half(1)');
+    exports.computeNames.push(name + 'Constructor');
+}
 
 exports.expected = {
     PlatformDefault: {
@@ -42,14 +49,17 @@ exports.verify = (model, lines, settings) => {
         throw new Error('Expected serialized PlayerSettings field ' + yaml.trim());
     if (!lines.includes('UNITY_MACRO_OPERATORS_PRECISION ' + model))
         throw new Error('Missing configured ShaderPrecisionModel ' + model);
-    for (const [name, result] of Object.entries(shader)) {
+    const plainCases = Object.fromEntries(Object.entries({PrecisionMacro: shader.PrecisionMacro, ...plain})
+        .map(([name, result]) => ['Plain' + name, result]));
+    for (const [name, result] of Object.entries({...shader, ...plainCases})) {
         const prefix = 'UNITY_MACRO_OPERATORS_CASE ' + name + ' ';
         const suffix = result === null ? ' error=True' : ' error=False pixel=' + result + ',255,0,255';
         if (!lines.some(line => line.startsWith(prefix) && line.endsWith(suffix)))
             throw new Error('Unexpected ShaderLab precision result for ' + name);
         const diagnostic = 'UNITY_MACRO_OPERATORS_COMPILER ' + name + ' Error Metal ';
-        if (result === null && !lines.some(line => line.startsWith(diagnostic) && line.endsWith(" redefinition of 'Choose'")))
-            throw new Error('Missing precision alias redefinition error for ' + name);
+        const pattern = name.startsWith('Plain') ? /(?:undeclared|unrecognized) identifier 'fixed'$/ : /redefinition of 'Choose'$/;
+        if (result === null && !lines.some(line => line.startsWith(diagnostic) && pattern.test(line)))
+            throw new Error('Missing precision compiler error for ' + name);
     }
     for (const name of exports.computeNames) {
         const result = name === 'PrecisionMacro' ? shader.PrecisionMacro : 1;

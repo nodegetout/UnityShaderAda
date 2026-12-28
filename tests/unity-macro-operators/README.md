@@ -76,3 +76,10 @@ ADA_MACRO_OPERATORS_GROUP=precision ADA_SHADER_PRECISION_MODEL=Unified node test
 | Compute `Choose(float)` vs `Choose(min16float)` when called with `half` | `float` | `float` |
 
 The ShaderLab cases use `CGPROGRAM` with the Built-in `UnityCG.cginc` header. The standalone Compute cases use no includes.
+
+
+The same precision matrix includes bare `HLSLPROGRAM` passes without Unity
+headers and a standalone Compute constructor control. Under both settings,
+bare HLSL retains `half` overloads distinct from `float` and `min16float`. A
+`half` argument selects `float` when those are the only alternatives. Bare
+HLSL rejects legacy `fixed`. The macro still takes its configured value.
