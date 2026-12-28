@@ -13,7 +13,7 @@
 
 ## 当前功能清单
 
-实现基线为 **UnityShaderAda 1.0.4**。表中列出的能力已有实现，实机验收范围见对应记录。
+实现基线为 **UnityShaderAda 1.0.5**。表中列出的能力已有实现，实机验收范围见对应记录。
 
 | 功能 | 当前支持范围 |
 | --- | --- |
@@ -31,7 +31,7 @@
 - **编译上下文边界。** C# 语义模式使用 Unity 生成的 Bee 或 MSBuild 输入和 .NET SDK。运行时产生的名称、尚未编译的配置和未写入编译输入的生成器结果需单独核对。资源方法的可用性由目标编译器和图形后端决定。 [C# 验收和依赖](tests/unity-csharp-shader-symbols/README.md) · [资源覆盖矩阵](tests/unity-hlsl-resource-api/README.md)
 - **帧调试。** 当前 macOS Metal 实测已覆盖基础帧检查。Metal 着色器反射、顶点与片元调试、原始 Unity Shader 的源码映射及 Unity Player 原生抓帧仍需验证或补齐。 [Rider 验收清单](docs/rider-acceptance-scope.md#frame-viewer-tool)
 
-[1.0.4 验收记录](docs/rider-acceptance-scope.md#104-验收) · [1.0.3 验收记录](docs/rider-acceptance-scope.md#103-验收) · [1.0.2 验收记录](docs/rider-acceptance-scope.md#102-验收) · [1.0.1 验收记录](docs/rider-acceptance-scope.md#101-验收) · [1.0.0 验收记录](docs/rider-acceptance-scope.md#100-验收)
+[1.0.5 验收记录](docs/rider-acceptance-scope.md#105-验收) · [1.0.4 验收记录](docs/rider-acceptance-scope.md#104-验收) · [1.0.3 验收记录](docs/rider-acceptance-scope.md#103-验收) · [1.0.2 验收记录](docs/rider-acceptance-scope.md#102-验收) · [1.0.1 验收记录](docs/rider-acceptance-scope.md#101-验收) · [1.0.0 验收记录](docs/rider-acceptance-scope.md#100-验收)
 
 ## 开发与验证
 
@@ -47,6 +47,14 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 `npm test` 编译 TypeScript 并运行独立单元测试。`test:host` 使用临时用户配置和临时项目启动 VS Code，验证 F12、跨文件跳转和未保存文档。它默认使用 macOS 的 VS Code，可通过 `VSCODE_EXECUTABLE` 指定其他安装的可执行文件。
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
+
+### 1.0.5 Unity 2022 Player 编译上下文和宏类型别名
+
+识别 Unity 2022.3 的 Bee Player 编译图，支持 Player 专属 `Shader.Find`
+调用的导航、引用和跨语言改名。HLSL 在类型声明的位置展开宏，
+让宏定义的 `typedef` 和结构字段类型继续参与重载解析。
+
+[验收记录](docs/rider-acceptance-scope.md#105-验收)
 
 ### 1.0.4 宏实参绑定、资源 API 和跨语言改名
 

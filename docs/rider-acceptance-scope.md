@@ -1,6 +1,6 @@
 # Rider Unity Shader Development 与 Frame Viewer 验收清单
 
-当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v1.0.4`。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
+当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v1.0.5`。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
 
 [JetBrains Unity shader development](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [JetBrains Frame Viewer Tool](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [历次实现与实测](shader-parity.md)
 
@@ -89,6 +89,11 @@ Unity 保存后编译回传、材质和实时预览已有单独的实测记录�
 | HLSL 宏与复杂语义 | ShaderLab、Compute 和共享 include 验证定参宏拼接浮点 token、按声明及重定义顺序展开、嵌套调用选型、按重载区分的引用与改名。Metal 原生读回覆盖 Unity 2022.3、6.7 和 7 Beta。Unity 6.7 两种精度模型验证 `CGPROGRAM`、裸 `HLSLPROGRAM` 与 Compute 的不同重载选择。 [宏实参宿主夹具](../tests/unity-hlsl-nested-overloads/README.md) · [宏与精度实测](../tests/unity-macro-operators/README.md) | Unity Metal 拒绝可变参数宏。编辑器精确标记已知活动定义的省略号。对不能确定的宏定义、编译器模式和平台类型保留未解析状态。全工程引用与重命名要求绑定在可能的上下文中一致。 |
 | 资源 API | 方法补全、活动参数和诊断共用资源表。新增按通道 Gather、MSAA 样本索引与 1D 采样，支持 DXC 泛型 Load／Store 的显式元素类型及 Store 类型推断。三个 Unity 版本各验收 127 个 Metal 编译场景，覆盖正例与预期诊断。 [资源矩阵](../tests/unity-hlsl-resource-api/README.md) | 默认 Metal 路径拒绝泛型 raw buffer。启用 `#pragma use_dxc` 后，已验证向量、结构体和数组的加载与存储。Metal 仍拒绝泛型 Load 的 status 重载与部分比较 Gather，DXIL 的可用性见矩阵。 |
 | C# 与跨语言改名 | Unity 6.7 Bee 和 Unity 7 Beta MSBuild 的 Editor／macOS Player 编译输入都已实测。已验证同文件常量、跨程序集值、常量拼接与插值，改名后重新编译并确认 Shader 查找。 [跨语言验证](../tests/unity-csharp-shader-symbols/README.md) | 运行时值及缺少编译输入的配置需单独核对。对已解析但跨配置不一致、只读或生成的调用停止改名。 |
+
+## 1.0.5 验收
+
+- C# 编译图增加 Unity 2022.3 的旧 Bee Player 命名。隔离 VS Code 使用安装包验证 Player 专属调用的 F12、引用和改名，并由真实 Unity 复编译 Editor 与 macOS Player 脚本。 [跨语言夹具](../tests/unity-csharp-shader-symbols/README.md)
+- HLSL 使用声明位置的宏值解析 `typedef` 和结构字段。ShaderLab 和 Compute 的共享头文件夹具覆盖宏类型别名及重载导航与改名，Unity Metal 读回和隔离 VS Code 验证实际绑定。 [宏实参夹具](../tests/unity-hlsl-nested-overloads/README.md#104-宏实参与精度)
 
 ## 执行顺序与完成条件
 
