@@ -6,6 +6,14 @@ Unity 6000.7.1f1 与 7000.0.0b2 的 Metal Editor 分别导入宿主保存的 Sha
 
 Rider 2026.3.2 在同一份 Shader 的 `AlphaToMask` 上执行 View 菜单的 Quick Documentation，未取得可读文档内容。该项保留同场景对照待验收。
 
+## 1.0.2 渲染状态大纲与面包屑
+
+用下面同一份夹具检查 VS Code 文档符号的嵌套层级、指令关键字的跳转位置和操作数范围。分别验证同一行的 `Cull`、`ZWrite`、Pass 下的 `Blend`、`AlphaToMask` 和 Stencil 下的 `CompFront`、`PassBack`。1.0.1 基线缺少 `Cull` 节点，1.0.2 宿主通过。
+
+再次将宿主保存的文件传给 Unity 6000.7.1f1 与 7000.0.0b2。两版 Metal Editor 均编译通过，默认蓝色和 `PREVIEW_RED` 红色读回一致。
+
+[Rider 同夹具对照结果](../../docs/rider-quick-doc-macro-comparison.md)
+
 ```sh
 npm run compile
 ADA_SHADERLAB_INSIGHT_TEST=1 ADA_UNITY_VERSION=6000.7.1f1 \
