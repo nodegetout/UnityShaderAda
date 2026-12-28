@@ -58,9 +58,15 @@ const propertyTypes: Record<string, [summary: string, defaultValue: string]> = {
 };
 
 const renderStates = new Set(['AlphaToMask', 'Blend', 'BlendOp', 'ColorMask', 'Cull', 'ZWrite', 'ZTest', 'ZClip', 'Offset', 'Stencil']);
+const stencilFaceCommand = /^(Comp|Pass|Fail|ZFail)(Front|Back)$/;
+
+export function isShaderLabRenderStateCommand(name: string, inStencil: boolean): boolean {
+    return inStencil ? Object.hasOwn(stencil, name) || stencilFaceCommand.test(name)
+        : name !== 'Stencil' && renderStates.has(name);
+}
 
 function stencilDocumentation(name: string): Entry | undefined {
-    const sided = /^(Comp|Pass|Fail|ZFail)(Front|Back)$/.exec(name);
+    const sided = stencilFaceCommand.exec(name);
     if (sided) {
         const [, command, face] = sided;
         const [summary] = stencil[command];

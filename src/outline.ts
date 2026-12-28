@@ -1,6 +1,7 @@
 import { DocumentSymbol, Range, SymbolKind } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { Region, regions } from './shader';
+import { shaderLabRenderStateSymbols } from './shaderLabRenderStateSymbols';
 import { shaderSymbolKinds } from './shaderSymbolCatalog';
 import { shaderSourceSymbols } from './shaderSymbols';
 
@@ -26,6 +27,15 @@ export function shaderOutline(document: TextDocument, extension = '.shader'): Do
         while (parent && !symbols.has(parent)) parent = parent.parent;
         const children = parent ? symbols.get(parent)!.children! : roots;
         children.push(symbol);
+    }
+    if (blocks.length) {
+        for (const state of shaderLabRenderStateSymbols(source, blocks)) {
+            const start = document.positionAt(state.start);
+            const symbol = DocumentSymbol.create(state.name, undefined, SymbolKind.Property,
+                Range.create(start, document.positionAt(state.end)),
+                Range.create(start, document.positionAt(state.selectionEnd)));
+            symbols.get(state.parent)!.children!.push(symbol);
+        }
     }
     for (const declaration of shaderSourceSymbols(source, extension, blocks)) {
         if (declaration.kind === 'shader' || declaration.kind === 'pass') continue;

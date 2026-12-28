@@ -93,3 +93,40 @@ test('keeps each embedded HLSL or CG scope under its owning program', () => {
     assert.equal(program.children[0].children[0].name, 'InPass');
     assert.equal(doc.getText(program.children[0].range), 'namespace Local { typedef float InPass; }');
 });
+
+test('outlines ShaderLab render states at operand positions and keeps stencil commands in their block', () => {
+    const source = [
+        'Shader "Samples/🎨" { SubShader { Cull Off ZWrite Off ZTest Always',
+        '    Pass { Name "Blend"',
+        '        Blend [_Cull] [_ZWrite] /* AlphaToMask Off */ AlphaToMask On',
+        '        Tags { "LightMode" = "Blend" }',
+        '        Stencil { CompFront Always PassBack Keep }',
+        '        Material { Cull Off }',
+        '        HLSLPROGRAM',
+        '        float4 ZWrite() : SV_Target { return 0; }',
+        '        ENDHLSL',
+        '        Offset -1, -2 // Blend Off',
+        '    } } }',
+    ].join('\r\n');
+    const doc = TextDocument.create('file:///render-state.shader', 'shaderlab', 0, source);
+    const [shader] = shaderOutline(doc);
+    const [subshader] = shader.children;
+    const [cull, zwrite, ztest, pass] = subshader.children;
+    const [blend, alpha, tags, stencil, program, offset] = pass.children;
+    assert.equal(pass.name, 'Pass Blend');
+    assert.equal(tags.name, 'Tags');
+    assert.equal(stencil.name, 'Stencil');
+    assert.equal(program.name, 'HLSLPROGRAM');
+    assert.deepEqual(program.children.map(symbol => symbol.name), ['ZWrite']);
+    assert.deepEqual(pass.children.map(symbol => symbol.name),
+        ['Blend', 'AlphaToMask', 'Tags', 'Stencil', 'HLSLPROGRAM', 'Offset']);
+    for (const [symbol, expected] of [
+        [cull, 'Cull Off'], [zwrite, 'ZWrite Off'], [ztest, 'ZTest Always'],
+        [blend, 'Blend [_Cull] [_ZWrite]'], [alpha, 'AlphaToMask On'], [offset, 'Offset -1, -2'],
+        [stencil.children[0], 'CompFront Always'], [stencil.children[1], 'PassBack Keep'],
+    ]) {
+        assert.equal(symbol.kind, SymbolKind.Property);
+        assert.equal(doc.getText(symbol.range), expected);
+        assert.equal(doc.getText(symbol.selectionRange), expected.split(' ')[0]);
+    }
+});
