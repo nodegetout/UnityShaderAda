@@ -19,6 +19,9 @@ const commands: Record<string, Entry> = {
     Properties: ['Declares serialized material defaults and controls shown in the Inspector.', 'Properties { _Name ("Label", Type) = Default }', 'Properties'],
     UsePass: ['Imports a named Pass from a shader. The Pass name in the reference is uppercase.', 'UsePass "<shader-name>/<PASS-NAME>"', 'UsePass'],
     Fallback: ['Supplies another shader’s SubShaders for consideration after this shader’s own SubShaders.', 'Fallback "<shader-name>"\nFallback Off', 'Fallback'],
+    Name: ['Names a Pass so it can be referenced by UsePass or found by Material.FindPass.', 'Name "<pass-name>"', 'Name'],
+    LOD: ['Sets the SubShader detail level used when Unity applies the shader LOD limit.', 'LOD <value>', 'ShaderLOD'],
+    AlphaToMask: ['Converts the fragment alpha value to a sample coverage mask when multisampling is enabled.', 'AlphaToMask On | Off', 'AlphaToMask'],
     Blend: ['Controls how fragment output combines with the render target. Separate factors can be set for RGB and alpha.', 'Blend Off\nBlend <src> <dst>\nBlend <srcRGB> <dstRGB>, <srcAlpha> <dstAlpha>', 'Blend'],
     BlendOp: ['Changes the blend operation used when blending is enabled, for example to add, subtract, or take an extremum.', 'BlendOp <operation>\nBlendOp <operationRGB>, <operationAlpha>', 'BlendOp'],
     ColorMask: ['Selects the color channels a Pass can write. A render target index is optional.', 'ColorMask <channels> [target-index]', 'ColorMask'],
@@ -54,11 +57,22 @@ const propertyTypes: Record<string, [summary: string, defaultValue: string]> = {
     CubeArray: ['An array of cubemap textures.', '"" {}'],
 };
 
-const renderStates = new Set(['Blend', 'BlendOp', 'ColorMask', 'Cull', 'ZWrite', 'ZTest', 'ZClip', 'Offset', 'Stencil']);
+const renderStates = new Set(['AlphaToMask', 'Blend', 'BlendOp', 'ColorMask', 'Cull', 'ZWrite', 'ZTest', 'ZClip', 'Offset', 'Stencil']);
+
+function stencilDocumentation(name: string): Entry | undefined {
+    const sided = /^(Comp|Pass|Fail|ZFail)(Front|Back)$/.exec(name);
+    if (sided) {
+        const [, command, face] = sided;
+        const [summary] = stencil[command];
+        const operand = command === 'Comp' ? 'comparison' : 'operation';
+        return [`${summary} Applies to ${face.toLowerCase()}-facing polygons.`, `${name} <${operand}>`, 'Stencil'];
+    }
+    return Object.hasOwn(stencil, name) ? stencil[name] : undefined;
+}
 
 export function shaderLabDocumentation(source: string, offset: number): ShaderLabDocumentation | undefined {
     const clean = withoutComments(source);
-    const tokens = [...clean.matchAll(/"(?:\\.|[^"\\\r\n])*"|\b\w+\b|[()[\]{},]/g)];
+    const tokens = [...clean.matchAll(/"(?:\\.|[^"\\\r\n])*"|\[\s*\w+\s*\]|\b\w+\b|[()[\]{},]/g)];
     const index = tokens.findIndex(token => token.index <= offset && offset < token.index + token[0].length);
     if (index === -1) return;
 
@@ -78,7 +92,7 @@ export function shaderLabDocumentation(source: string, offset: number): ShaderLa
             entry = [property[0], '_Name ("Label", ' + type + ') = ' + property[1], 'Properties'];
         }
     } else if (context === 'Stencil') {
-        entry = Object.hasOwn(stencil, name) ? stencil[name] : undefined;
+        entry = stencilDocumentation(name);
     } else if (name === 'Tags' && (context === 'SubShader' || context === 'Pass')) {
         entry = context === 'Pass'
             ? ['Defines Pass metadata, such as the LightMode used when the pipeline selects a Pass.', 'Tags { "LightMode" = "<mode>" }', 'PassTags']
@@ -86,7 +100,8 @@ export function shaderLabDocumentation(source: string, offset: number): ShaderLa
     } else if (
         (name === 'Shader' && !scope) ||
         (context === 'Shader' && ['SubShader', 'Properties', 'Fallback'].includes(name)) ||
-        (context === 'SubShader' && ['Pass', 'UsePass'].includes(name)) ||
+        (context === 'SubShader' && ['Pass', 'UsePass', 'LOD'].includes(name)) ||
+        (context === 'Pass' && name === 'Name') ||
         ((context === 'Pass' || context === 'SubShader') && renderStates.has(name))
     ) {
         entry = commands[name];

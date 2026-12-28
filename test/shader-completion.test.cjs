@@ -17,6 +17,9 @@ test('offers completions for the enclosing ShaderLab or HLSL region only', () =>
     assert.ok(suggestions(heading + ' Properties { | }').includes('2D'));
     assert.ok(suggestions(subShader + ' |').includes('UsePass'));
     assert.ok(suggestions(pass + ' |').includes('CGPROGRAM'));
+    assert.ok(suggestions(subShader + ' |').includes('AlphaToMask'));
+    assert.ok(suggestions(pass + ' |').includes('AlphaToMask'));
+    assert.ok(!suggestions(pass + ' Stencil { | }').includes('AlphaToMask'));
     assert.equal(suggestions(pass + ' |').includes('UsePass'), false);
     assert.ok(suggestions(pass + ' Stencil { | }').includes('ReadMask'));
     assert.ok(suggestions(subShader + ' Tags { | }').includes('"RenderPipeline"'));

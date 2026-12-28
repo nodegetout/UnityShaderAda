@@ -35,6 +35,7 @@ test('completes typed ShaderLab render-state operands and respects command, stag
     values('ZWrite Off ZTest L|Equal', ['Disabled', 'LEqual']);
     values('Cull |', ['Front', 'Back', 'Off']);
     assert.deepEqual(values('ZClip |', ['True']), ['True', 'False']);
+    assert.deepEqual(values('AlphaToMask O|ff', ['Off']), ['On', 'Off']);
     values('Stencil { CompBack | }', ['Never', 'Equal']);
     values('Stencil { PassFront | }', ['Keep', 'Replace', 'IncrWrap']);
     values('Stencil { ZFailBack | }', ['DecrWrap']);

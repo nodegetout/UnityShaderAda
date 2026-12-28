@@ -1,6 +1,6 @@
 import { regions } from './shader';
 
-const renderState = ['Blend', 'BlendOp', 'ColorMask', 'Cull', 'Offset', 'Stencil', 'ZClip', 'ZTest', 'ZWrite'];
+const renderState = ['AlphaToMask', 'Blend', 'BlendOp', 'ColorMask', 'Cull', 'Offset', 'Stencil', 'ZClip', 'ZTest', 'ZWrite'];
 const keywords: Record<string, string[]> = {
     root: ['Shader'],
     Shader: ['Properties', 'SubShader', 'Fallback', 'CustomEditor', 'CustomEditorForRenderPipeline', 'Dependency', 'HLSLINCLUDE', 'CGINCLUDE'],

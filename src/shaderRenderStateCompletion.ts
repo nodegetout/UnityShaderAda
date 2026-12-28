@@ -66,7 +66,7 @@ function valuesAfter(command: string, word: string, previous: string[], suffix: 
     if (previous.length) return [];
     if (command === 'cull') return ['Back', 'Front', 'Off'];
     if (command === 'ztest') return ['Disabled', ...compare];
-    if (command === 'zwrite') return toggles;
+    if (command === 'zwrite' || command === 'alphatomask') return toggles;
     if (command === 'zclip') return ['True', 'False'];
     return [];
 }
