@@ -72,14 +72,16 @@ static class Program
                 ?? throw new InvalidOperationException("Unity MSBuild compilation inputs are missing");
             var byName = data.Projects.ToDictionary(assembly => assembly.Name, StringComparer.Ordinal);
             var msbuild = Path.Combine(request.Root, "Library", "MSBuild");
-            var bins = Path.Combine(msbuild, "bin");
             foreach (var assembly in data.Projects)
             {
+                var repeatedNames = assembly.ReferencePaths.GroupBy(Path.GetFileNameWithoutExtension, StringComparer.Ordinal)
+                    .Where(group => group.Skip(1).Any()).Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
                 var references = assembly.ReferencePaths.Select(file =>
                 {
                     var name = Path.GetFileNameWithoutExtension(file);
-                    // MSBuild references intermediate copies. Link live source via the graph's declared project edges.
-                    if (IsWithin(bins, file) && assembly.ReferencedAssemblyNames.Contains(name, StringComparer.Ordinal) &&
+                    // Unity may use an intermediate output or a shared build-cache copy.
+                    // The declared project edge identifies the source of either one.
+                    if (!repeatedNames.Contains(name) && assembly.ReferencedAssemblyNames.Contains(name, StringComparer.Ordinal) &&
                         byName.TryGetValue(name, out var dependency))
                         return dependency.OutputPath;
                     return file;
