@@ -38,6 +38,23 @@ exports.run = async () => {
         assert.ok(!items.has('SHADER_API_TYPO'));
     }
 
+    async function quickDocumentation(position, name) {
+        const hover = await invoke('vscode.executeHoverProvider', position);
+        const match = hover.find(item => item.range && header.getText(item.range) === name);
+        const text = items => items.flatMap(item => item.contents.map(content => content.value ?? content)).join('\n');
+        assert.ok(match, `Missing quick documentation range for ${name} (returned: ${text(hover)})`);
+        return text([match]);
+    }
+
+    async function verifyMacroExpansion(wide) {
+        const macroReference = '#if ADA_USE_WIDE\n    typedef';
+        const offset = header.getText().indexOf(macroReference);
+        assert.ok(offset >= 0);
+        const macroDoc = await quickDocumentation(header.positionAt(offset + '#if '.length + 1), 'ADA_USE_WIDE');
+        assert.match(macroDoc, /#define ADA_USE_WIDE ADA_JOIN\(ADA_, WIDE\)/);
+        assert.match(macroDoc, new RegExp(`Expansion Preview[\\s\\S]*?\\b${wide ? '1' : '0'}\\b`));
+    }
+
     async function verify(wide) {
         const type = wide ? 'float2 vectorValue' : 'float scalarValue';
         const field = wide ? 'bands' : 'weight';
@@ -58,8 +75,21 @@ exports.run = async () => {
         assert.ok(header.lineAt(definitions[0].range.start.line).text.includes(type), type);
         const signature = await invoke('vscode.executeSignatureHelpProvider', param);
         assert.match(signature.signatures[signature.activeSignature].label, new RegExp(type));
-        const hover = await invoke('vscode.executeHoverProvider', call);
-        assert.ok(hover.some(item => item.contents.some(content => (content.value ?? content).includes(type))), type);
+        const pickDoc = await quickDocumentation(call.translate(0, 1), 'Pick');
+        assert.ok(pickDoc.includes(`${wide ? 'VectorResult' : 'ScalarResult'} Pick(${type})`), pickDoc);
+        assert.match(pickDoc, /Namespace Platform/);
+        assert.match(pickDoc, /PlatformReturns\.hlsl/);
+        const source = header.getText();
+        const aliasUse = source.indexOf('Shape Make(float value) { return ' + (wide ? 'float2' : 'value'));
+        assert.ok(aliasUse >= 0);
+        const aliasDoc = await quickDocumentation(header.positionAt(aliasUse + 1), 'Shape');
+        assert.ok(aliasDoc.includes(`typedef ${wide ? 'float2' : 'float'} Shape;`), aliasDoc);
+        assert.match(aliasDoc, /Namespace Platform/);
+        assert.match(aliasDoc, /PlatformReturns\.hlsl/);
+        const makeDoc = await quickDocumentation(site(wide, 'Make').translate(0, 1), 'Make');
+        assert.match(makeDoc, /Shape Make\(float value\)/);
+        assert.doesNotMatch(makeDoc, /\{ return/);
+        await verifyMacroExpansion(wide);
         const fieldDefinitions = await invoke('vscode.executeDefinitionProvider', site(wide, field));
         assert.equal(fieldDefinitions?.length, 1, field);
         assert.equal(header.getText(fieldDefinitions[0].range), field);
@@ -89,5 +119,5 @@ exports.run = async () => {
         await verify(wide);
     }
     assert.deepEqual(readFileSync(header.uri.fsPath), original);
-    console.log('ADA_CHECK platform macro completion and Shader Pass / Compute Kernel projected types, navigation, and hover');
+    console.log('ADA_CHECK macro expansion, typedef and function quick documentation, and platform macro completion across Pass and Kernel contexts');
 };
