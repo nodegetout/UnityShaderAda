@@ -1501,8 +1501,8 @@ connection.onReferences(async (request, token) => {
 connection.onPrepareRename(async (request, token) => {
     const target = await shaderUse(request, token);
     if (target) {
-        if (target.use.style === 'expression')
-            throw refactorError('A computed Shader.Find argument requires a manual shader rename.');
+        if (target.use.renameBlocked)
+            throw refactorError('This Shader.Find argument cannot be safely edited in the available Unity compilation contexts.');
         const offset = target.doc.offsetAt(request.position);
         const part = target.use.parts?.find(part => part.start <= offset && offset <= part.end);
         return {range: sourceRange(target.doc, part ?? target.use), placeholder: target.use.kind === 'shader'
@@ -1588,8 +1588,8 @@ connection.onRenameRequest(async (request, token) => {
     if (target.use.name.includes('\\')) throw refactorError('Rename requires an unescaped ShaderLab name.');
     if (index.csharpIncomplete)
         throw refactorError('The Unity C# compilation inputs changed or could not be read. Run rename again after Unity compiles.');
-    if (matches.some(file => file.uses.some(use => use.style === 'expression')))
-        throw refactorError('A computed Shader.Find argument requires a manual shader rename.');
+    if (matches.some(file => file.uses.some(use => use.renameBlocked)))
+        throw refactorError('A Shader.Find argument cannot be safely edited in the available Unity compilation contexts.');
 
     const next = renamedIdentity(target.use, request.newName);
     if (!next) throw refactorError('Enter a valid Shader name or a single Pass name.');
@@ -1612,11 +1612,11 @@ connection.onRenameRequest(async (request, token) => {
             throw refactorError('A source file changed during rename. Run rename again.');
         const snapshot = TextDocument.create(uri, '', file.version ?? 0, file.text);
         edits.push(TextDocumentEdit.create({uri, version: file.version}, file.uses.flatMap(use => {
-            if (use.style === 'expression') return [];
             const name = use.kind === 'pass' && !use.declaration ? request.newName.toUpperCase() : request.newName;
             if (use.parts) return renameCsharpShaderParts(use.parts, name)
                 .map(part => TextEdit.replace(sourceRange(snapshot, part), part.text));
-            const replacement = use.style === 'shaderlab' ? name : encodeCsharpShaderName(name, use.style);
+            const replacement = use.style === 'expression' ? '"' + encodeCsharpShaderName(name, 'regular') + '"'
+                : use.style === 'shaderlab' ? name : encodeCsharpShaderName(name, use.style);
             return [TextEdit.replace(sourceRange(snapshot, use), replacement)];
         })));
     }

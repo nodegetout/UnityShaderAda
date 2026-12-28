@@ -20,6 +20,7 @@ interface ShaderUses {
     file: string;
     hash: string;
     uses: CsharpShaderName[];
+    disabled?: {start: number; end: number}[];
 }
 
 export interface CsharpShaderProject {
@@ -53,14 +54,15 @@ async function localEditorDirectory(version: string) {
     }
 }
 
-async function editorCompilation(root: string): Promise<EditorCompilation | undefined> {
+async function beeCompilations(root: string, version: string): Promise<EditorCompilation[]> {
     const bee = path.join(root, responseDirectory);
-    const entries = (await readdir(bee).catch(() => [])).filter(name => /^\w+EDbg\.dag\.outputdata$/.test(name));
+    const entries = (await readdir(bee).catch(() => [])).filter(name => /^\w+(?:EDbg|PDev|PRel)\.dag\.outputdata$/.test(name));
     const files = await Promise.all(entries.map(async name => {
         const output = path.join(bee, name);
-        return {output, updated: await stat(output).then(value => value.mtimeMs, () => 0)};
+        return {name, output, updated: await stat(output).then(value => value.mtimeMs, () => 0)};
     }));
-    for (const {output} of files.sort((a, b) => b.updated - a.updated)) {
+    const contexts = new Map<string, EditorCompilation>();
+    for (const {name, output} of files.sort((a, b) => b.updated - a.updated)) {
         const raw = await readFile(output, 'utf8').catch(() => undefined);
         if (!raw) continue;
         try {
@@ -73,16 +75,66 @@ async function editorCompilation(root: string): Promise<EditorCompilation | unde
                 return path.isAbsolute(artifact) || artifact.startsWith('..') ? [] : [file];
             });
             if (responses.length !== data.Assemblies.length) continue;
+
             const input = output.replace(/\.dag\.outputdata$/, '-inputdata.json');
-            const editorDirectory = await readFile(input, 'utf8').then(text => {
-                const directory = JSON.parse(text)['BeeBuildProgramCommon.Data.ConfigurationData']?.EditorContentsPath;
-                return typeof directory === 'string' && path.isAbsolute(directory) ? directory : undefined;
-            }).catch(() => undefined);
-            return {responses: [...new Set<string>(responses)], editorDirectory};
+            const metadata = await readFile(input, 'utf8').then(text => JSON.parse(text)).catch(() => undefined);
+            const editor = metadata?.['BeeBuildProgramCommon.Data.ConfigurationData'];
+            if (typeof editor?.UnityVersion === 'string' && editor.UnityVersion !== version) continue;
+            const editorDirectory = typeof editor?.EditorContentsPath === 'string' && path.isAbsolute(editor.EditorContentsPath)
+                ? editor.EditorContentsPath : undefined;
+            const target = metadata?.['ScriptCompilationBuildProgram.Data.ScriptCompilationData']?.BuildTarget;
+            const configuration = name.endsWith('EDbg.dag.outputdata') ? 'editor'
+                : name.endsWith('PDev.dag.outputdata') ? 'development' : 'release';
+            const key = configuration === 'editor' ? configuration : configuration + ':' + (target ?? name);
+            if (!contexts.has(key)) contexts.set(key, {responses: [...new Set<string>(responses)], editorDirectory});
         } catch {
             // Bee can be regenerating the graph while the editor is running.
         }
     }
+    const editor = contexts.get('editor');
+    contexts.delete('editor');
+    return editor ? [editor, ...contexts.values()] : [...contexts.values()];
+}
+
+export function mergeCsharpShaderConfigurations(configurations: readonly CsharpShaderProject[]): CsharpShaderProject {
+    const byFile = new Map<string, ShaderUses[]>();
+    for (const {files} of configurations) {
+        for (const file of files) {
+            const entries = byFile.get(file.file);
+            if (entries) entries.push(file);
+            else byFile.set(file.file, [file]);
+        }
+    }
+
+    let failed = configurations.some(configuration => configuration.failed);
+    const files: ShaderUses[] = [];
+    for (const entries of byFile.values()) {
+        const [first] = entries;
+        if (entries.some(entry => entry.hash !== first.hash)) {
+            failed = true;
+            continue;
+        }
+        const uses = new Map<string, CsharpShaderName>();
+        for (const entry of entries) {
+            for (const use of entry.uses) {
+                const start = use.expressionStart ?? use.start;
+                const end = use.expressionEnd ?? use.end;
+                const key = JSON.stringify([use.name, start, end]);
+                if (uses.has(key)) continue;
+                const renameBlocked = entries.some(other => {
+                    const match = other.uses.find(candidate => candidate.name === use.name &&
+                        (candidate.expressionStart ?? candidate.start) === start &&
+                        (candidate.expressionEnd ?? candidate.end) === end);
+                    if (!match) return !other.disabled?.some(span => span.start <= start && end <= span.end);
+                    return match.renameBlocked || match.start !== use.start || match.end !== use.end ||
+                        match.style !== use.style || JSON.stringify(match.parts) !== JSON.stringify(use.parts);
+                });
+                uses.set(key, {...use, renameBlocked});
+            }
+        }
+        if (uses.size) files.push({file: first.file, hash: first.hash, uses: [...uses.values()]});
+    }
+    return {files, completion: configurations.find(config => config.completion)?.completion, failed: failed ? true : undefined};
 }
 
 async function prepareCompiler(dotnet: string): Promise<Compiler | undefined> {
@@ -158,16 +210,22 @@ function run(compiler: Compiler, payload: string) {
 }
 
 export async function csharpShaderProject({root, version, drafts, file, offset}: Query): Promise<CsharpShaderProject | undefined> {
-    const context = await editorCompilation(root);
-    if (!context) return;
-    if (!context.responses.length) return {files: []};
+    const contexts = await beeCompilations(root, version);
+    if (!contexts.length) return;
     const worker = await compiler(await localEditorDirectory(version));
     if (!worker) return;
     const overlays = Object.fromEntries(drafts.filter(draft => /\.cs$/i.test(draft.file))
         .map(draft => [draft.file, draft.text]));
-    // The helper reads Unity's compiler arguments as data. It does not run project builds or analyzers.
-    return run(worker, JSON.stringify({root, ...context, file, offset, drafts: overlays}))
-        .catch(() => ({files: [], failed: true as const}));
+    const configurations: CsharpShaderProject[] = [];
+    // Each graph gets its own compilation and assembly references. The helper reads the compiler
+    // arguments as data and does not run project builds or analyzers.
+    for (const context of contexts) {
+        if (!context.responses.length) continue;
+        const result = await run(worker, JSON.stringify({root, ...context, file, offset, drafts: overlays}))
+            .catch(() => ({files: [], failed: true as const}));
+        configurations.push(result);
+    }
+    return mergeCsharpShaderConfigurations(configurations);
 }
 
 export function matchesCsharpSource(result: ShaderUses, text: string) {

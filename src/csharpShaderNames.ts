@@ -13,7 +13,7 @@ interface Token {
 
 export function encodeCsharpShaderName(name: string, style: Style): string {
     return style === 'verbatim' ? name.replace(/"/g, '""')
-        : name.replace(/["\\\u0000-\u001f]/g, char => char === '"' || char === '\\'
+        : name.replace(/["\\\u0000-\u001f\u0085\u2028\u2029]/g, char => char === '"' || char === '\\'
             ? '\\' + char : '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
 }
 
@@ -211,6 +211,9 @@ export interface CsharpShaderName {
     end: number;
     style: Style | 'expression';
     parts?: CsharpShaderNamePart[];
+    expressionStart?: number;
+    expressionEnd?: number;
+    renameBlocked?: boolean;
 }
 
 export interface CsharpShaderCompletionPart {
