@@ -13,6 +13,13 @@ namespace Ada
         public static EngineShader Literal() => EngineShader.Find(name: (Values.Prefix + "SymbolTarget"));
 #if !UNITY_EDITOR
         public static EngineShader PlayerOnly() => EngineShader.Find(Values.Shared);
+#if !UNITY_7000_0_OR_NEWER
+#if DEVELOPMENT_BUILD
+        public static EngineShader DevelopmentOnly() => EngineShader.Find(Values.Shared);
+#else
+        public static EngineShader ReleaseOnly() => EngineShader.Find(Values.Shared);
+#endif
+#endif
 #endif
         public static EngineShader Dynamic(string suffix) => EngineShader.Find(Values.Prefix + suffix);
         public static string SharedNonShaderUse() => Values.Shared;

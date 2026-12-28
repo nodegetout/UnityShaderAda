@@ -1,6 +1,9 @@
 const assert = require('node:assert/strict');
+const {mkdir, mkdtemp, rm, writeFile} = require('node:fs/promises');
+const {tmpdir} = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
-const {mergeCsharpShaderConfigurations} = require('../out/csharpShaderProject');
+const {beeCompilations, mergeCsharpShaderConfigurations} = require('../out/csharpShaderProject');
 const {encodeCsharpShaderName} = require('../out/csharpShaderNames');
 
 const computed = {
@@ -52,4 +55,28 @@ test('disagreeing source snapshots and failed compilation graphs invalidate the 
 
 test('regular C# replacement literals escape Unicode line separators', () => {
     assert.equal(encodeCsharpShaderName('Example/\u2028Name\u2029', 'regular'), 'Example/\\u2028Name\\u2029');
+});
+
+test('discovers the Editor and both generations of Bee Player configuration names', async t => {
+    const root = await mkdtemp(path.join(tmpdir(), 'ada-bee-shader-config-'));
+    t.after(() => rm(root, {recursive: true, force: true}));
+    const bee = path.join(root, 'Library', 'Bee');
+    await mkdir(bee, {recursive: true});
+    const version = '2022.3.62f3';
+    const names = ['200b0aEDbg', '200b0aPDevDbg', '200b0aP', 'f00dPDev', 'f00dPRel'];
+    for (const name of [...names, '200b0aEDbgSkipCompile', 'ab12PDbg']) {
+        const rsp = `Library/Bee/artifacts/${name}.dag/Example.rsp`;
+        await writeFile(path.join(bee, name + '.dag.outputdata'), JSON.stringify({
+            'ScriptCompilationBuildProgram.Data.ScriptCompilationData_Out': {Assemblies: [{ScriptUpdaterRsp: rsp}]}
+        }));
+        await writeFile(path.join(bee, name + '-inputdata.json'), JSON.stringify({
+            'BeeBuildProgramCommon.Data.ConfigurationData': {UnityVersion: name === 'ab12PDbg' ? '6000.7.1f1' : version},
+            'ScriptCompilationBuildProgram.Data.ScriptCompilationData': {BuildTarget: 'StandaloneOSX'}
+        }));
+    }
+
+    const contexts = await beeCompilations(root, version);
+    const graphNames = contexts.map(({responses: [rsp]}) => path.basename(path.dirname(rsp), '.dag'));
+    assert.equal(graphNames[0], names[0]);
+    assert.deepEqual(graphNames.sort(), names.sort());
 });

@@ -55,15 +55,19 @@ async function localEditorDirectory(version: string) {
     }
 }
 
-async function beeCompilations(root: string, version: string): Promise<EditorCompilation[]> {
+export async function beeCompilations(root: string, version: string): Promise<EditorCompilation[]> {
     const bee = path.join(root, responseDirectory);
-    const entries = (await readdir(bee).catch(() => [])).filter(name => /^\w+(?:EDbg|PDev|PRel)\.dag\.outputdata$/.test(name));
-    const files = await Promise.all(entries.map(async name => {
+    const entries = (await readdir(bee).catch(() => [])).flatMap(name => {
+        // Unity 2022 emits PDevDbg and P, while newer releases also use PDev and PRel.
+        const match = /^\w+(EDbg|P(?:Dev|Rel)?(?:Dbg)?)\.dag\.outputdata$/.exec(name);
+        return match ? [{name, configuration: match[1]}] : [];
+    });
+    const files = await Promise.all(entries.map(async ({name, configuration}) => {
         const output = path.join(bee, name);
-        return {name, output, updated: await stat(output).then(value => value.mtimeMs, () => 0)};
+        return {name, configuration, output, updated: await stat(output).then(value => value.mtimeMs, () => 0)};
     }));
     const contexts = new Map<string, EditorCompilation>();
-    for (const {name, output} of files.sort((a, b) => b.updated - a.updated)) {
+    for (const {name, configuration, output} of files.sort((a, b) => b.updated - a.updated)) {
         const raw = await readFile(output, 'utf8').catch(() => undefined);
         if (!raw) continue;
         try {
@@ -84,9 +88,7 @@ async function beeCompilations(root: string, version: string): Promise<EditorCom
             const editorDirectory = typeof editor?.EditorContentsPath === 'string' && path.isAbsolute(editor.EditorContentsPath)
                 ? editor.EditorContentsPath : undefined;
             const target = metadata?.['ScriptCompilationBuildProgram.Data.ScriptCompilationData']?.BuildTarget;
-            const configuration = name.endsWith('EDbg.dag.outputdata') ? 'editor'
-                : name.endsWith('PDev.dag.outputdata') ? 'development' : 'release';
-            const key = configuration === 'editor' ? configuration : configuration + ':' + (target ?? name);
+            const key = configuration === 'EDbg' ? 'editor' : configuration + ':' + (target ?? name);
             if (!contexts.has(key)) contexts.set(key, {responses: [...new Set<string>(responses)], editorDirectory});
         } catch {
             // Bee can be regenerating the graph while the editor is running.

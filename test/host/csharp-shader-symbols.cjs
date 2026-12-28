@@ -44,10 +44,13 @@ exports.run = async () => {
     const completion = 'vscode.executeCompletionItemProvider';
     const references = 'vscode.executeReferenceProvider';
     const rename = 'vscode.executeDocumentRenameProvider';
+    const projectVersion = readFileSync(vscode.Uri.joinPath(root, 'ProjectSettings', 'ProjectVersion.txt').fsPath, 'utf8');
+    const legacyPlayerBranches = /^m_EditorVersion: [1-6]\d{3}\./m.test(projectVersion)
+        ? [['DevelopmentOnly()', 'Values.Shared'], ['ReleaseOnly()', 'Values.Shared']] : [];
     const resolved = [
         ['Local()', 'SameFile'], ['CrossFile()', 'OtherPart'], ['CrossAssembly()', 'Values.Shared'],
         ['Interpolation()', 'Values.Suffix'], ['Literal()', 'SymbolTarget'], ['PlayerOnly()', 'Values.Shared'],
-        ['ActiveBranch()', 'Values.Shared'],
+        ...legacyPlayerBranches, ['ActiveBranch()', 'Values.Shared'],
         ['Qualified()', 'Ada.Names.ShaderNames.Shared']
     ];
     for (const [anchor, token] of resolved) {
@@ -119,7 +122,7 @@ exports.run = async () => {
     const expectedArguments = new Map([
         ['Local()', 'SameFile'], ['CrossFile()', 'OtherPart'], ['CrossAssembly()', 'Values.Shared'],
         ['Interpolation()', '$"{Values.Prefix}{Values.Suffix}"'], ['Literal()', '(Values.Prefix + "SymbolTarget")'],
-        ['PlayerOnly()', 'Values.Shared'], ['ActiveBranch()', 'Values.Shared'], ['Qualified()', 'Ada.Names.ShaderNames.Shared']
+        ['PlayerOnly()', 'Values.Shared'], ...legacyPlayerBranches, ['ActiveBranch()', 'Values.Shared'], ['Qualified()', 'Ada.Names.ShaderNames.Shared']
     ]);
     assert.equal(cs.getText(), beforeLookup.split('\n').map(line => {
         for (const [anchor, argument] of expectedArguments) {
