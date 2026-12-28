@@ -5,7 +5,9 @@
 
 ## 安装与使用
 
-在 VS Code 的扩展视图中选择「从 VSIX 安装」，再打开一个包含 `Assets/` 和 `ProjectSettings/` 的 Unity 工程。在 `.shader` 文件中，将光标放在 `#pragma vertex` 的入口名、函数调用或 include 路径上，按 F12 查看定义。在 Shader 名称上悬停可查看 Editor 版本及 Graphics、Quality 管线设置。
+从 [Visual Studio Marketplace 安装 UnityShaderAda](https://marketplace.visualstudio.com/items?itemName=nodegetout.unity-shader-ada)，也可以在 VS Code 的扩展视图中搜索 `nodegetout.unity-shader-ada`。离线安装时，在扩展视图中选择「从 VSIX 安装」。[1.0.0 功能与验收记录](https://github.com/nodegetout/UnityShaderAda/tree/release/v1.0.0#当前功能清单)
+
+安装后打开包含 `Assets/` 和 `ProjectSettings/` 的 Unity 工程。在 `.shader` 文件中，将光标放在 `#pragma vertex` 的入口名、函数调用或 include 路径上，按 F12 查看定义。在 Shader 名称上悬停可查看 Editor 版本及 Graphics、Quality 管线设置。
 
 当前版本提供 Pass 局部与共享代码块导航、分层大纲、按上下文补全 ShaderLab 指令、include 路径补全、折叠和基础诊断。与 Unity Tools 的 `UnityShader` 语言模式兼容。macOS 会检查标准 Hub 安装及 Hub 登记的外置 Editor；Windows 检查默认 Hub 目录中新旧 Editor 的 include 布局。其他安装布局可通过 `unityShaderAda.editorIncludes` 指定对应 Editor 的 `CGIncludes` 目录。函数导航使用声明文本和 include 顺序，变体选择、重载类型匹配、跨工程重构仍在开发计划中。
 
