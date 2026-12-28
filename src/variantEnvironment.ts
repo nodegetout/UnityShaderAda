@@ -11,10 +11,20 @@ export const graphicsApiLabels: Record<GraphicsApi, string> = {
 export type ShaderStage = typeof shaderStages[number];
 export type PlatformClass = typeof platformClasses[number];
 
+export type ShaderPrecisionModel = 'platformDefault' | 'unified';
+export type HlslHalfType = 'float' | 'min16float' | 'half';
+const precisionMacro = 'UNITY_UNIFIED_SHADER_PRECISION_MODEL';
+
+export function unityShaderPrecisionModel(settings: string | undefined) {
+    const match = /^  shaderPrecisionModel:[ \t]*([01])[ \t]*\r?$/m.exec(settings ?? '');
+    return match?.[1] === '1' ? 'unified' as const : match?.[1] === '0' ? 'platformDefault' as const : undefined;
+}
+
 export interface VariantEnvironment {
     graphicsApi?: GraphicsApi;
     stage?: ShaderStage;
     platformClass?: PlatformClass;
+    shaderPrecisionModel?: ShaderPrecisionModel;
 }
 
 const stageSuffix = /_(vertex|fragment|hull|domain|geometry|raytracing)$/;
@@ -71,7 +81,7 @@ export const compilerMacroNames: ReadonlySet<string> = new Set([
     'UNITY_NO_RGBM', 'UNITY_NO_DXT5nm', 'UNITY_NO_SCREENSPACE_SHADOWS',
     'UNITY_PBS_USE_BRDF1', 'UNITY_PBS_USE_BRDF2', 'UNITY_PBS_USE_BRDF3', 'UNITY_PLATFORM_SUPPORTS_DEPTH_FETCH',
     'UNITY_PLATFORM_SUPPORTS_WAVE_32', 'UNITY_PLATFORM_SUPPORTS_WAVE_64', 'UNITY_PRETRANSFORM_TO_DISPLAY_ORIENTATION',
-    'UNITY_SPECCUBE_BLENDING', 'UNITY_SPECCUBE_BOX_PROJECTION', 'UNITY_UNIFIED_SHADER_PRECISION_MODEL',
+    'UNITY_SPECCUBE_BLENDING', 'UNITY_SPECCUBE_BOX_PROJECTION', precisionMacro,
     'UNITY_USE_DITHER_MASK_FOR_ALPHABLENDED_SHADOWS', 'UNITY_VIRTUAL_TEXTURING',
 ]);
 
@@ -86,6 +96,7 @@ export function variantEnvironmentMacros(environment: VariantEnvironment = {}): 
     setMacroFamily(macros, stageMacros, environment.stage);
     // Metal, for example, spans macOS and iOS.
     setMacroFamily(macros, platformMacros, environment.platformClass);
+    if (environment.shaderPrecisionModel === 'unified') macros.set(precisionMacro, '1');
     return macros;
 }
 
@@ -101,6 +112,7 @@ function setMacroFamily<T extends string>(macros: Map<string, string>, family: R
 /** True for exclusive macros whose absence is meaningful with the selected environment. */
 export function resolvesVariantMacro(name: string, environment: VariantEnvironment): boolean {
     return (environment.stage === 'compute' && name === 'SHADER_TARGET') ||
+        (environment.shaderPrecisionModel !== undefined && name === precisionMacro) ||
         Boolean(environment.graphicsApi && (name === 'SHADER_API_GLES' || Object.values(apiMacros).includes(name))) ||
         Boolean(environment.stage && Object.values(stageMacros).includes(name)) ||
         Boolean(environment.platformClass && Object.values(platformMacros).includes(name));

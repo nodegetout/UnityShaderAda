@@ -300,3 +300,46 @@ test('binds provable macro arguments at each use across includes and macro redef
         if (type === 'float') assert.equal(binding.occurrences.length, 3);
     }
 });
+
+test('uses the Unity precision model in CG and retains distinct half in standalone Metal HLSL', async () => {
+    const {analyzeVariant} = require('../out/variantAnalysis');
+    const {unityShaderPrecisionModel} = require('../out/variantEnvironment');
+    for (const [format, model, expected] of [
+        ['CGPROGRAM', 'platformDefault', 'float'], ['CGPROGRAM', 'unified', 'min16float'],
+        ['HLSLPROGRAM', 'platformDefault', 'float'], ['HLSLPROGRAM', 'unified', 'float'],
+        ['compute', 'platformDefault', 'float'], ['compute', 'unified', 'float'],
+    ]) {
+        const file = path.resolve(format === 'compute' ? 'Precision.compute' : 'Precision.shader');
+        const code = [
+            '#if defined(UNITY_UNIFIED_SHADER_PRECISION_MODEL)',
+            '#define CONTROL 2',
+            '#else',
+            '#define CONTROL 1',
+            '#endif',
+            '#define RETURN_TYPE float4',
+            'namespace Lighting {',
+            'float Select(float value) { return value; }',
+            'RETURN_TYPE Select(min16float value) { return float4(value, 0, 0, 0); }',
+            '}',
+            'void Shade() { Lighting::Select((half)1); }'
+        ].join('\n');
+        const text = format === 'compute' ? code :
+            `Shader "Precision" { SubShader { Pass {\n${format}\n${code}\n${format === 'CGPROGRAM' ? 'ENDCG' : 'ENDHLSL'}\n} } }`;
+        const program = hlslPrograms(file, text)[0];
+        assert.ok(program, format);
+        const point = text.indexOf('Select((half)');
+        const read = async name => name === file ? {file, text, version: null} : undefined;
+        const resolve = async () => undefined;
+        const projection = await analyzeVariant(program, file, point, new Map(), async () => text, resolve, () => false,
+            {graphicsApi: 'metal', platformClass: 'desktop', shaderPrecisionModel: model}, [], undefined, undefined, true);
+        const expectedMacro = model === 'unified' ? '2' : '1';
+        assert.equal(projection.active.cursorMacros.get('CONTROL'), expectedMacro, format);
+        const result = await hlslProgramCalls(file, program.segments[0],
+            {read, resolve, projection, programs: [program], cancelled: () => false, editorIncludes: false});
+        assert.equal(result?.returns.get(point)?.token.parameters[0].type, expected, format + ' ' + model);
+        assert.deepEqual(result.issues, [], format + ' ' + model);
+    }
+    assert.equal(unityShaderPrecisionModel('PlayerSettings:\r\n  shaderPrecisionModel: 0\r\n'), 'platformDefault');
+    assert.equal(unityShaderPrecisionModel('PlayerSettings:\n  shaderPrecisionModel: 1\n'), 'unified');
+    assert.equal(unityShaderPrecisionModel('PlayerSettings:\n  shaderPrecisionModel: 2\n'), undefined);
+});

@@ -1,3 +1,4 @@
+import type {HlslHalfType} from './variantEnvironment';
 import {hlslMacroExpressionTokens} from './preprocessorMacros';
 import {hlslExpressionTokens, parseHlslExpression, type HlslExpression} from './hlslExpression';
 import {hlslExpressionValue} from './hlslExpressionValue';
@@ -6,7 +7,7 @@ import {hlslNumericShape, hlslSwizzle, type HlslNumericShape} from './hlslNumeri
 import {withoutComments, type Segment} from './shader';
 import {cleanHlsl} from './hlslSignatures';
 import {hlslLocalProbe, hlslVisibleSymbolLookup} from './sourceSymbols';
-import {canonicalHlslType, hlslStructIdentity, isCanonicalHlslType, type HlslTypeLookup} from './hlslTypeBindings';
+import {canonicalHlslType, expandHlslType, hlslStructIdentity, isCanonicalHlslType, type HlslTypeLookup} from './hlslTypeBindings';
 
 interface Argument {
     start: number;
@@ -40,6 +41,7 @@ export function hlslStableSignatureType(type: string, macros: ReadonlySet<string
 interface TypeContext {
     file: string;
     namespace: string;
+    halfType?: HlslHalfType;
     lookup: HlslTypeLookup;
     member: (type: string, name: string) => string | undefined;
     macroValues?: (start: number, end: number) => ReadonlyMap<string, string> | undefined;
@@ -56,16 +58,20 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
 
     function resolveType(type: string, position: number, depth = 0): string | undefined {
         if (!context || depth >= 16) return;
-        return canonicalHlslType(type, macros, name => {
+        const spelling = expandHlslType(type, macros, context.macroValues?.(position, position + 1));
+        if (!spelling) return;
+        return canonicalHlslType(spelling, macros, name => {
             const local = !name.includes('::') ? lookup(name, position)?.typeDeclaration : undefined;
             if (!local?.local) return context.lookup(name);
             if (local.end > position || context.uncertain(local.start, local.end)) return {};
             if (local.kind === 'struct') return {type: hlslStructIdentity(context.file, context.namespace, local.start)};
             return {type: local.target && resolveType(local.target, local.start, depth + 1)};
-        });
+        }, context.halfType);
     }
 
-    const stable = (type: string) => context ? isCanonicalHlslType(type) : hlslStableSignatureType(type, macros);
+    const stable = (type: string) => context ?
+        isCanonicalHlslType(type) && (context.halfType === 'half' || !/^half\b|^half[2-4]/.test(type)) :
+        hlslStableSignatureType(type, macros);
 
     function expression(argument: Argument, expandMacros = false) {
         const raw = text.slice(argument.start - offset, argument.end - offset);
@@ -91,7 +97,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         if (volatileFunctions.get(start)) return;
         const symbol = lookup(name, position);
         if (!symbol?.value || symbol.value.ambiguous || symbol.value.arrayRank < 0 ||
-            (symbol.detail.match(/\w+/g) ?? []).some(name => macros.has(name))) return;
+            !context && (symbol.detail.match(/\w+/g) ?? []).some(name => macros.has(name))) return;
         if (!context) return hlslNumericShape(symbol.detail) ? symbol : undefined;
         const {declarationStart, arrayRank, dimensions} = symbol.value;
         if (context.uncertain(declarationStart, declarationStart + symbol.name.length) || arrayRank && !dimensions) return;
@@ -109,7 +115,10 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
 
     function exact(node: HlslExpression): string | undefined {
         if (node.kind === 'group') return exact(node.children[0]);
-        if (node.kind === 'cast' || node.kind === 'constructor') return node.text;
+        if (node.kind === 'cast' || node.kind === 'constructor') {
+            if (context?.halfType !== 'half' && /^half(?:[2-4](?:x[2-4])?)?$/.test(node.text)) return;
+            return node.text;
+        }
         if (node.kind === 'name') {
             const symbol = numericLocal(node.text, node.start);
             if (symbol?.value && (context || symbol.value.arrayRank === 0)) return symbol.detail;
@@ -137,7 +146,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         if (typeof lanes === 'string' || new Set(lanes).size !== lanes.length) return;
         const base = receiver.slice(0, -1);
         const type = lanes.length === 1 ? base : base + lanes.length;
-        if (hlslStableSignatureType(type, macros)) return type;
+        if (stable(type)) return type;
     }
 
     function suggest(node: HlslExpression): string | undefined {

@@ -7,12 +7,13 @@ import {hlslSignatureArguments, hlslStableSignatureType} from './hlslSignatureAr
 import {hlslStructs, type HlslStructField} from './hlslMembers';
 import {hlslNamespaceAt, hlslNamespaceCompletion, hlslNamespacePaths, hlslNamespaceScopes, joinHlslNamespace} from './hlslNamespaces';
 import {canHlslWriteBack, rankHlslOverloads} from './hlslOverloadResolution';
-import {HlslTypeBindings, hlslStructIdentity} from './hlslTypeBindings';
+import {expandHlslType, hlslTypeUsesMacro, HlslTypeBindings, hlslStructIdentity} from './hlslTypeBindings';
 import {hlslGlobalDeclarations} from './sourceSymbols';
 import {Segment, withoutComments} from './shader';
 import {SourceSnapshot} from './shaderRefactorIndex';
 import {analyzeVariant, variantExpressionMacros, type VariantAnalysis, type VariantSource} from './variantAnalysis';
 import {unknownMacro} from './preprocessor';
+import type {HlslHalfType, ShaderPrecisionModel} from './variantEnvironment';
 
 type FunctionSyntax = {kind: 'declaration'; token: HlslFunctionDeclaration} |
     {kind: 'call'; token: HlslFunctionCall} | {kind: 'entry'; token: HlslEntryReference};
@@ -35,6 +36,7 @@ interface TypeEvent {
     fields?: readonly HlslStructField[];
     target?: string;
     conditional: boolean;
+    macroValues?: ReadonlyMap<string, string>;
 }
 
 export interface HlslFunctionSelection {
@@ -87,6 +89,7 @@ export interface HlslFunctionIndexInputs {
     rankOverloads?: boolean;
     includeCandidates?: boolean;
     projection?: VariantAnalysis;
+    shaderPrecisionModel?: ShaderPrecisionModel;
 }
 
 const codeFile = /\.(?:compute|raytrace|hlsl|cginc|hlsli|hlslinc)$/i;
@@ -401,6 +404,7 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
                     const namespace = joinHlslNamespace(inherited, type.namespace);
                     ordered.push({type: {...type, namespace, conditional: uncertainTypeRange(type.start, type.end),
                         fields: type.fields?.filter(field => !uncertainTypeRange(field.start, field.end)),
+                        macroValues: view && variantExpressionMacros(view, type.start, type.end),
                         nominal: type.nominal ? hlslStructIdentity(source.file, namespace, type.start) : undefined}});
                 } else if ('child' in item) {
                     const namespace = hlslNamespaceAt(parsed.namespaces, item.start).path;
@@ -459,7 +463,7 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
                 ? ['HLSLSupport.cginc', 'UnityShaderVariables.cginc'] : [];
             const initial = new Map([...pragmaMacros, '__LINE__', '__FILE__'].map(name => [name, unknownMacro]));
             const parsed = await analyzeVariant(program, program.file, program.offset, initial,
-                async file => (await input.read(file))?.text, input.resolve, input.cancelled, {}, prelude,
+                async file => (await input.read(file))?.text, input.resolve, input.cancelled, {shaderPrecisionModel: input.shaderPrecisionModel}, prelude,
                 undefined, undefined, true);
             if (!parsed.complete) return;
             for (const view of parsed.sources) {
@@ -468,6 +472,14 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
                 macroViews.set(view.file, views);
             }
             for (const name of parsed.macroNames) macros.add(name);
+        }
+        function macroValues(source: SourceSnapshot, start: number, end: number, projected?: VariantSource) {
+            if (projected) return variantExpressionMacros(projected, start, end);
+            const views = macroViews?.get(source.file);
+            const view = views?.length === 1 && views[0];
+            if (view && !view.uncertain.some(range => range.start < end && start < range.end) &&
+                !view.inactive.some(range => range.start < end && start < range.end))
+                return variantExpressionMacros(view, start, end);
         }
         const macroNamespace = (name: string) => name.split('::').some(component => macros.has(component));
         // A textual qualifier that expands during compilation could refer to any of the families in this program.
@@ -494,7 +506,13 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
             families.set(key, family);
         }
         const namespaces = new Set<string>();
-        const typeBindings = new HlslTypeBindings(macros);
+        if (!projection && resolveTypes && declarations.some(item =>
+            item.token.parameters.some(parameter => hlslTypeUsesMacro(parameter.type, macros)) ||
+            item.token.returnType && hlslTypeUsesMacro(item.token.returnType, macros)))
+            await collectMacroViews();
+        const halfType: HlslHalfType | undefined = projection ? projection.halfType
+            : input.shaderPrecisionModel === 'unified' && /^CGPROGRAM\b/.test(program?.segments[0]?.text ?? '') ? 'min16float' : undefined;
+        const typeBindings = new HlslTypeBindings(macros, halfType);
         const members = new Map<string, Map<string, string | undefined>>();
         const canonical = resolveTypes ? new Map<FunctionDeclaration, (string | undefined)[]>() : undefined;
         const returnTypes = new Map<FunctionDeclaration, string | undefined>();
@@ -503,29 +521,37 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
         for (const item of ordered) {
             if ('type' in item) {
                 const {nominal, fields, namespace, conditional} = item.type;
-                typeBindings.declare(item.type);
+                const type = item.type;
+                typeBindings.declare({...type, target: type.target && expandHlslType(type.target, macros, type.macroValues)});
                 if (nominal && fields && !conditional) {
                     const types = new Map<string, string | undefined>();
                     for (const field of fields) {
                         types.set(field.name, !types.has(field.name) && !macros.has(field.name) ?
-                            typeBindings.resolve(namespace, field.type) : undefined);
+                            typeBindings.resolve(namespace, expandHlslType(field.type, macros, type.macroValues) ?? field.type) : undefined);
                     }
                     members.set(nominal, types);
                 }
             } else if (canonical && 'kind' in item && item.kind === 'declaration' && relevantNames.has(item.token.name)) {
                 const lexical = overloadNamespace(item);
-                canonical.set(item, item.token.parameters.map(parameter => typeBindings.resolve(lexical, parameter.type)));
-                if (item.token.returnType) returnTypes.set(item, typeBindings.resolve(lexical, item.token.returnType));
+                const resolve = (type: string, position: number) => {
+                    const spelling = expandHlslType(type, macros, macroValues(item.source, position, position + 1, item.variantSource));
+                    if (spelling) return typeBindings.resolve(lexical, spelling);
+                };
+                canonical.set(item, item.token.parameters.map((parameter, index) =>
+                    resolve(parameter.type, item.token.list.slots[index]?.start ?? parameter.nameRange.start)));
+                if (item.token.returnType) returnTypes.set(item,
+                    resolve(item.token.returnType, item.token.returnTypeRange?.start ?? item.token.start));
             }
         }
-        const argumentTypes = new HlslTypeBindings(macros);
+        const argumentTypes = new HlslTypeBindings(macros, halfType);
         const callContexts = new Map<Segment, {returns: Map<number, string>; blockedEnd: number;
             reader: ReturnType<typeof hlslSignatureArguments>}>();
         for (const item of ordered) {
             if (input.cancelled()) return;
             if (!('kind' in item)) {
                 if ('namespace' in item) namespaces.add(item.namespace);
-                else argumentTypes.declare(item.type);
+                else argumentTypes.declare({...item.type, target: item.type.target &&
+                    expandHlslType(item.type.target, macros, item.type.macroValues)});
                 continue;
             }
             if (!selection && item.kind === 'entry') continue;
@@ -543,17 +569,10 @@ async function resolveHlslFunctions(file: string, input: HlslFunctionIndexInputs
             let context = call && canonical && segment ? callContexts.get(segment) : undefined;
             if (call && canonical && segment && !context) {
                 context = {returns: new Map(), blockedEnd: -1,
-                    reader: hlslSignatureArguments(segment, macros, {file: item.source.file, namespace: lexical,
+                    reader: hlslSignatureArguments(segment, macros, {file: item.source.file, namespace: lexical, halfType,
                         lookup: name => argumentTypes.lookup(lexical, name), member: (type, name) => members.get(type)?.get(name),
                         uncertain: item.uncertainTypeRange ?? (() => false),
-                        macroValues(start, end) {
-                            if (item.variantSource) return variantExpressionMacros(item.variantSource, start, end);
-                            const views = macroViews?.get(item.source.file);
-                            const view = views?.length === 1 && views[0];
-                            if (view && !view.uncertain.some(range => range.start < end && start < range.end) &&
-                                !view.inactive.some(range => range.start < end && start < range.end))
-                                return variantExpressionMacros(view, start, end);
-                        }})};
+                        macroValues: (start, end) => macroValues(item.source, start, end, item.variantSource)})};
                 callContexts.set(segment, context);
             }
             // Calls close in order within the segment. A failed call closed after this argument list opened is inside it.

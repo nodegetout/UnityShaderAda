@@ -10,7 +10,21 @@ async function main() {
     const extension = resolve(process.env.ADA_EXTENSION_ROOT || join(__dirname, '../..'));
     const root = realpathSync(mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'ada-nested-')));
     const failures = [];
-    const variants = process.env.ADA_HLSL_MACRO_ARGUMENTS === '1' ? [['macros', macroFiles]] :
+    const precisionCode = [
+        'namespace Precision {',
+        '  float Pick(float fullPrecision) { return fullPrecision; }',
+        '  min16float Pick(min16float reducedPrecision) { return reducedPrecision; }',
+        '}',
+        'void Probe() { Precision::Pick((half)1); }'
+    ].join('\n');
+    const precisionFiles = {
+        'PrecisionCG.shader': 'Shader "Test/PrecisionCG" { SubShader { Pass {\nCGPROGRAM\n' + precisionCode + '\nENDCG\n} } }',
+        'PrecisionHLSL.shader': 'Shader "Test/PrecisionHLSL" { SubShader { Pass {\nHLSLPROGRAM\n' + precisionCode + '\nENDHLSL\n} } }',
+        'Precision.compute': '#pragma kernel Probe\n[numthreads(1,1,1)]\n' + precisionCode
+    };
+    const variants = process.env.ADA_HLSL_PRECISION === '1' ?
+        [['precision-default', precisionFiles], ['precision-unified', precisionFiles]] :
+        process.env.ADA_HLSL_MACRO_ARGUMENTS === '1' ? [['macros', macroFiles]] :
         [['positive', files], ['ambiguous', {'NestedOverloads.hlsl': files['NestedOverloads.hlsl'], ...negativeFiles}]];
     try {
         for (const [name, sources] of variants) {
@@ -27,6 +41,11 @@ async function main() {
                     '#pragma kernel Run', '#if 0', '#define INACTIVE(...) 0', '#endif',
                     '#define INVALID(first, ...) first', '[numthreads(1,1,1)] void Run() {}'
                 ].join('\n'));
+            if (name.startsWith('precision-')) {
+                const model = name === 'precision-unified' ? 1 : 0;
+                writeFileSync(join(workspace, 'ProjectSettings', 'ProjectSettings.asset'),
+                    'PlayerSettings:\n  shaderPrecisionModel: ' + model + '\n');
+            }
             const env = {...process.env, ADA_NESTED_OVERLOAD_CASE: name};
             try {
                 await runLiveHost(workspace, 'hlsl-nested-overloads.cjs', extension, {temp, env});

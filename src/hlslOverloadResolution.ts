@@ -10,6 +10,7 @@ interface Parameter {
 interface Overload {parameters: readonly Parameter[]}
 
 const arithmeticType = /^(int|uint|float)(?:[1-4](?:x[1-4])?)?$/;
+const minimumFloat = /^min16float(?:[2-4](?:x[2-4])?)?$/;
 type Rank = number | 'unknown' | 'incompatible';
 
 export function canHlslWriteBack(storage: string | undefined, parameter: string | undefined): boolean {
@@ -23,6 +24,10 @@ export function canHlslWriteBack(storage: string | undefined, parameter: string 
 function conversion(type: string | undefined, target: Parameter, storage?: string): Rank {
     if (type === undefined) return 'unknown';
     if (type === target.type) return 0;
+    if (type === 'half' && target.qualifier !== 'out' && target.qualifier !== 'inout') {
+        if (target.type === 'float') return 1;
+        if (target.type === 'min16float') return 2;
+    }
     const array = /^((?:bool|int|uint|float|double)(?:[2-4](?:x[2-4])?)?)((?:\[\d+\])+)$/.exec(type);
     if (array && target.type.startsWith(array[1] + '[')) return 'incompatible';
     const fromBase = arithmeticType.exec(type)?.[1];
@@ -51,6 +56,9 @@ function exactPrecedesUnknown(actual: string | undefined, target: string) {
     if (actual === undefined) return false;
     // Unity prefers an exact numeric or struct argument to an overload in the other category.
     // Conversions between different struct declarations still need structural evidence.
+    if (actual === 'half' && /^(?:float|min16float)$/.test(target)) return true;
+    if (minimumFloat.test(actual) && arithmeticType.test(target) ||
+        arithmeticType.test(actual) && minimumFloat.test(target)) return true;
     return arithmeticType.test(actual) && (arithmeticType.test(target) || isHlslStructIdentity(target)) ||
         isHlslStructIdentity(actual) && arithmeticType.test(target);
 }

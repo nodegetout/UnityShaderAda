@@ -1,24 +1,41 @@
 import {hlslNamespacePaths, joinHlslNamespace} from './hlslNamespaces';
 
-const numeric = /^(?:bool|int|uint|float|double)(?:[2-4](?:x[2-4])?)?$/;
-const scalar = /^(?:bool|int|uint|float|double)$/;
+import {hlslMacroExpressionTokens} from './preprocessorMacros';
+import type {HlslHalfType} from './variantEnvironment';
+
+const numeric = /^(?:bool|int|uint|float|double|min16float)(?:[2-4](?:x[2-4])?)?$/;
+const scalar = /^(?:bool|int|uint|float|double|min16float)$/;
 const namePath = /^(?:::)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/;
 const arraySuffix = /(?:\[[1-9]\d*\])+$/;
 const structPrefix = '\0struct\0';
 
 export type HlslTypeLookup = (name: string) => {type?: string} | undefined;
 
-export function canonicalHlslType(spelling: string, macros: ReadonlySet<string>, lookup: HlslTypeLookup): string | undefined {
-    if ((spelling.match(/[A-Za-z_]\w*/g) ?? []).some(name => macros.has(name))) return;
+export function hlslTypeUsesMacro(spelling: string, macros: ReadonlySet<string>) {
+    return (spelling.match(/[A-Za-z_]\w*/g) ?? []).some(name => macros.has(name));
+}
+
+export function expandHlslType(spelling: string, macros: ReadonlySet<string>, values?: ReadonlyMap<string, string>) {
+    if (!hlslTypeUsesMacro(spelling, macros)) return spelling;
+    const expanded = values && hlslMacroExpressionTokens(spelling, 0, values);
+    if (expanded?.length && !expanded.some((token, index) =>
+        /[A-Za-z0-9_]$/.test(expanded[index - 1]?.text ?? '') && /^[A-Za-z0-9_]/.test(token.text)))
+        return expanded.map(token => token.text).join('');
+}
+
+export function canonicalHlslType(spelling: string, macros: ReadonlySet<string>, lookup: HlslTypeLookup, halfType?: HlslHalfType): string | undefined {
+    if (hlslTypeUsesMacro(spelling, macros)) return;
     const dimensions = arraySuffix.exec(spelling)?.[0] ?? '';
-    const base = dimensions ? spelling.slice(0, -dimensions.length) : spelling;
-    if (numeric.test(base)) return base + dimensions;
+    const original = dimensions ? spelling.slice(0, -dimensions.length) : spelling;
+    const base = halfType && halfType !== 'half'
+        ? original.replace(/^(?:half|fixed)(?=(?:[2-4](?:x[2-4])?)?$)/, halfType) : original;
+    if (numeric.test(base) || halfType === 'half' && /^half(?:[2-4](?:x[2-4])?)?$/.test(base)) return base + dimensions;
     const vector = /^vector<([^,]+),([2-4])>$/.exec(base);
     const matrix = /^matrix<([^,]+),([2-4]),([2-4])>$/.exec(base);
     const generic = vector ?? matrix;
     if (generic) {
-        const element = canonicalHlslType(generic[1], macros, lookup);
-        if (!element || !scalar.test(element)) return;
+        const element = canonicalHlslType(generic[1], macros, lookup, halfType);
+        if (!element || !scalar.test(element) && !(halfType === 'half' && element === 'half')) return;
         return element + generic[2] + (matrix ? 'x' + matrix[3] : '') + dimensions;
     }
     if (!namePath.test(base)) return;
@@ -38,7 +55,7 @@ export function isHlslStructIdentity(type: string) {
 
 export function isCanonicalHlslType(type: string) {
     const base = type.replace(arraySuffix, '');
-    return numeric.test(base) || isHlslStructIdentity(base);
+    return numeric.test(base) || /^half(?:[2-4](?:x[2-4])?)?$/.test(base) || isHlslStructIdentity(base);
 }
 
 interface Declaration {
@@ -53,7 +70,7 @@ interface Declaration {
 export class HlslTypeBindings {
     private readonly bindings = new Map<string, {type?: string}>();
 
-    constructor(private readonly macros: ReadonlySet<string>) {}
+    constructor(private readonly macros: ReadonlySet<string>, private readonly halfType?: HlslHalfType) {}
 
     lookup(namespace: string, name: string) {
         const split = name.lastIndexOf('::');
@@ -66,7 +83,7 @@ export class HlslTypeBindings {
     }
 
     resolve(namespace: string, spelling: string) {
-        return canonicalHlslType(spelling, this.macros, name => this.lookup(namespace, name));
+        return canonicalHlslType(spelling, this.macros, name => this.lookup(namespace, name), this.halfType);
     }
 
     declare({name, namespace, conditional, nominal, target}: Declaration) {

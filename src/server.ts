@@ -64,7 +64,7 @@ import { configureInactiveBranchCommand, setVariantKeywordCommand, variantReques
     type IncludeCompileOwner } from './variantProtocol';
 import {unitySavedIncludeOwner} from './unitySavedInclude';
 import { variantKeywordGroups, variantKeywordStatus, variantKeywordTokens } from './variantKeywordTokens';
-import { graphicsApiLabels, graphicsApis, platformClasses, shaderStages, VariantEnvironment } from './variantEnvironment';
+import { graphicsApiLabels, graphicsApis, platformClasses, shaderStages, unityShaderPrecisionModel, VariantEnvironment } from './variantEnvironment';
 import { programCompletion } from './programCompletion';
 import {hlslLogicalLinePrefix} from './hlslPragmaEntries';
 import { compilerPragmaCompletion, compilerPragmaHover } from './compilerPragma';
@@ -205,7 +205,10 @@ async function environment(doc: TextDocument, passFile?: string) {
         {scopeUri, section: 'unityShaderAda.includeSearchPaths'}
     ]);
     const editorIncludes = await editorIncludeDirectory(configured, version);
-    return {root, version, editorIncludes, includePaths: configuredIncludePaths(customPaths, version ? root : workspaceRoot ?? directory)};
+    const shaderPrecisionModel = version && /^(?:6000|7000)\./.test(version)
+        ? unityShaderPrecisionModel(await readFile(path.join(root, 'ProjectSettings', 'ProjectSettings.asset'), 'utf8').catch(() => undefined))
+        : undefined;
+    return {root, version, editorIncludes, shaderPrecisionModel, includePaths: configuredIncludePaths(customPaths, version ? root : workspaceRoot ?? directory)};
 }
 
 async function editorIncludeDirectory(configured: unknown, version?: string) {
@@ -388,7 +391,7 @@ async function previewInPass(doc: TextDocument, offset: number, token: Cancellat
         rendererPragmas, rendererOrderIncomplete, liveMacros}:
     Awaited<ReturnType<typeof variantCatalog>>, forDiagnostics = false) {
     if (incomplete || token.isCancellationRequested) return;
-    const environment = passVariantEnvironment(doc, pass);
+    const environment = {...passVariantEnvironment(doc, pass), shaderPrecisionModel: env.shaderPrecisionModel};
     const macros = selectedVariantMacros(groups, variantSelections.get(pass.id) ?? {}, environment, env.version);
     for (const name of implicitKeywords) if (!macros.has(name)) macros.set(name, unknownMacro);
     for (const [name, value] of liveMacros) macros.set(name, value);
@@ -761,6 +764,7 @@ connection.onDidChangeWatchedFiles(event => {
     if (topologyChanged || packageChanged || event.changes.some(change => shaderSourceSuffix.test(change.uri))) {
         invalidateShaderSymbolCatalog();
     }
+    if (event.changes.some(change => /\/ProjectSettings\/ProjectSettings\.asset$/i.test(change.uri))) diagnosticContextChanged();
     branchLensContextChanged();
 });
 connection.onDidChangeConfiguration(diagnosticContextChanged);
@@ -780,7 +784,7 @@ connection.onInitialized(async () => {
         await connection.client.register(DidChangeWatchedFilesNotification.type, {
             watchers: [{globPattern: '**/*.{shader,compute,raytrace,hlsl,hlsli,hlslinc,cginc}'},
                 {globPattern: '**/Packages/{manifest,packages-lock}.json'},
-                {globPattern: '**/ProjectSettings/ProjectVersion.txt'}]
+                {globPattern: '**/ProjectSettings/{ProjectVersion.txt,ProjectSettings.asset}'}]
         });
     }
 });
@@ -1187,7 +1191,7 @@ async function hlslRefactorWorkspace(doc: TextDocument, segment: Segment, offset
         }
         return !cancelled();
     };
-    return {inputs: {programs, read, resolve, cancelled, editorIncludes: Boolean(env.editorIncludes)},
+    return {inputs: {programs, read, resolve, cancelled, editorIncludes: Boolean(env.editorIncludes), shaderPrecisionModel: env.shaderPrecisionModel},
         activePrograms, standaloneInclude: !isShaderLab(doc) && !computeOrRay, file, root, document, uri, unchanged};
 }
 
@@ -1205,7 +1209,8 @@ async function programSymbolGraph(doc: TextDocument, pass: ShaderPassContext, to
     const catalog = await variantCatalog(doc, pass, token, allVariants);
     const environment = allVariants ? {} : variantTargets.get(pass.id) ?? {};
     const compute = /\.compute$/i.test(pass.file);
-    const target: VariantEnvironment = compute ? {...environment, stage: 'compute'} : environment;
+    const target: VariantEnvironment = {...environment, ...(compute ? {stage: 'compute' as const} : {}),
+        shaderPrecisionModel: catalog.env.shaderPrecisionModel};
     const configured = !allVariants && isPreviewEnabled(doc, pass, catalog.liveMacros);
     const macros = configured ? selectedVariantMacros(catalog.groups, variantSelections.get(pass.id) ?? {}, target, catalog.env.version)
         : new Map(catalog.groups.flatMap(group => group.keywords.map(name => [name, unknownMacro] as const)));

@@ -3,7 +3,7 @@ import { ShaderPassContext } from './passContexts';
 import {analyzePreprocessor, unknownMacro, type PreprocessorObserver} from './preprocessor';
 import { Segment, withoutComments } from './shader';
 import {isRendererPragma, type RendererPragma} from './shaderRenderer';
-import { isCompilerVariantMacro, resolvesVariantMacro, VariantEnvironment, variantEnvironmentMacros } from './variantEnvironment';
+import { isCompilerVariantMacro, resolvesVariantMacro, type HlslHalfType, VariantEnvironment, variantEnvironmentMacros } from './variantEnvironment';
 
 export interface VariantSource {
     file: string;
@@ -22,6 +22,7 @@ export interface VariantSource {
 
 export interface VariantAnalysis {
     active?: VariantSource;
+    halfType?: HlslHalfType;
     sources: VariantSource[];
     macroNames: ReadonlySet<string>;
     rendererPragmas: RendererPragma[];
@@ -154,7 +155,22 @@ export async function analyzeVariant(
         offset: segment.offset,
         text: source.slice(segment.offset, segment.offset + segment.text.length)
     })), macros, true);
-    return {active, sources, macroNames, rendererPragmas, complete: complete && !cancelled()};
+    let halfType: HlslHalfType | undefined;
+    const usesDxc = sources.some(source => source.segments.some(segment =>
+        /^[ \t]*#[ \t]*pragma[ \t]+use_dxc\b/m.test(segment.text)));
+    if (environment.shaderPrecisionModel && !usesDxc) {
+        const cg = /^CGPROGRAM\b/.test(pass.segments[0]?.text ?? '');
+        if (cg) {
+            if (environment.shaderPrecisionModel === 'unified' ||
+                environment.graphicsApi === 'metal' && environment.platformClass === 'mobile') halfType = 'min16float';
+            else if (environment.graphicsApi === 'metal' && environment.platformClass === 'desktop') halfType = 'float';
+        } else if (environment.graphicsApi === 'metal' && sources.length === 1 &&
+            !sources[0].segments.some(segment => /^[ \t]*#[ \t]*include\b/m.test(segment.text))) {
+            // Bare HLSL and Compute retain half as a distinct overload type.
+            halfType = 'half';
+        }
+    }
+    return {active, halfType, sources, macroNames, rendererPragmas, complete: complete && !cancelled()};
 }
 
 /** A physical expression may be included with different macro definitions. */

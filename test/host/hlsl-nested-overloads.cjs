@@ -307,13 +307,36 @@ async function checkMacros(fixture, verify) {
     });
 }
 
+async function checkPrecision(fixture, verify, unified) {
+    const full = 'float Pick(float fullPrecision)';
+    const reduced = 'min16float Pick(min16float reducedPrecision)';
+    for (const file of ['PrecisionCG.shader', 'PrecisionHLSL.shader', 'Precision.compute']) {
+        const doc = await fixture.open(file);
+        await vscode.window.showTextDocument(doc);
+        const call = 'Pick((half)1)';
+        const use = site(doc, call, 'Pick');
+        assert.equal(await vscode.commands.executeCommand('unityShaderAda.selectVariantTarget',
+            {graphicsApi: 'metal', platformClass: 'desktop'}, {
+                uri: doc.uri.toString(), position: use.range.start, version: doc.version
+            }), true);
+        const position = site(doc, call, call).range.end.translate(0, -1);
+        const label = unified && file === 'PrecisionCG.shader' ? reduced : full;
+        await waitForSignature(doc, position);
+        await verify(file + ' precision signature, hover and F12', async () => {
+            await assertSignature(doc, position, [full, reduced], label, 0);
+            await assertHover(use, label);
+            assert.deepEqual(await definitionKeys(use), [siteKey(site(doc, label, 'Pick'))]);
+        });
+    }
+}
+
 exports.run = async () => {
     const root = vscode.workspace.workspaceFolders[0].uri;
     const open = name => vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, 'Assets', name));
     const extension = vscode.extensions.getExtension('nodegetout.unity-shader-ada');
     await extension.activate();
     const phase = process.env.ADA_NESTED_OVERLOAD_CASE;
-    assert.ok(['positive', 'ambiguous', 'macros'].includes(phase), phase);
+    assert.ok(['positive', 'ambiguous', 'macros', 'precision-default', 'precision-unified'].includes(phase), phase);
     console.log('Testing UnityShaderAda ' + extension.packageJSON.version + ' with ' + phase + ' nested calls');
 
     const failures = [];
@@ -326,7 +349,8 @@ exports.run = async () => {
         }
     }
     const fixture = useFixture(open, verify);
-    await ({positive: checkPositive, ambiguous: checkAmbiguous, macros: checkMacros}[phase])(fixture, verify);
+    if (phase.startsWith('precision-')) await checkPrecision(fixture, verify, phase === 'precision-unified');
+    else await ({positive: checkPositive, ambiguous: checkAmbiguous, macros: checkMacros}[phase])(fixture, verify);
     await fixture.assertUnchanged();
     assert.deepEqual(failures, [], 'UnityShaderAda failed the ' + phase + ' nested overload regression');
     console.log('ADA_CHECK ShaderLab and Compute ' + phase + ' nested overloads');
