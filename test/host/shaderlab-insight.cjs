@@ -32,6 +32,25 @@ exports.run = async () => {
     assert.match(await hover('CompFront Always', 'CompFront', 'Stencil'), /front-facing/);
     assert.match(await hover('PassBack Keep', 'PassBack', 'Stencil'), /back-facing/);
 
+    const outline = await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', uri);
+    const shader = outline.find(symbol => symbol.name.startsWith('Shader Hidden/UnityShaderAda/'));
+    const subshader = shader?.children.find(symbol => symbol.name === 'SubShader');
+    const pass = subshader?.children.find(symbol => symbol.name === 'Pass PREVIEW');
+    function verifyState(owner, name, line, operand) {
+        const symbol = owner?.children.find(item => item.name === name);
+        assert.ok(symbol, 'Missing render-state symbol ' + name);
+        assert.equal(doc.getText(symbol.range), line);
+        assert.equal(doc.getText(symbol.selectionRange), name);
+        assert.ok(symbol.range.contains(position(line, operand)), name);
+    }
+    verifyState(subshader, 'Cull', 'Cull Off', 'Off');
+    verifyState(subshader, 'ZWrite', 'ZWrite Off', 'Off');
+    verifyState(pass, 'Blend', 'Blend One Zero', 'One');
+    verifyState(pass, 'AlphaToMask', 'AlphaToMask On', 'On');
+    const stencil = pass.children.find(symbol => symbol.name === 'Stencil');
+    verifyState(stencil, 'CompFront', 'CompFront Always', 'Always');
+    verifyState(stencil, 'PassBack', 'PassBack Keep', 'Keep');
+
     const complete = async (anchor, word, wanted) => {
         const result = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, position(anchor, word));
         const match = result.items.find(item => item.label === wanted);
@@ -59,5 +78,5 @@ exports.run = async () => {
         mkdirSync(path.dirname(output), {recursive:true});
         copyFileSync(uri.fsPath, output);
     }
-    console.log('ADA_CHECK ShaderLab supplied context-specific Unity documentation and edited only the chosen render-state value.');
+    console.log('ADA_CHECK ShaderLab quick documentation, render-state document symbols and exact completion edits.');
 };
