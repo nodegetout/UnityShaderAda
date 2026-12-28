@@ -12,6 +12,7 @@ public static class MacroOperatorSmoke
         public string[] names;
         public bool testCompute;
         public bool testComputedIncludes;
+        public string[] computeDiagnosticNames;
     }
 
     public static void Run()
@@ -28,6 +29,12 @@ public static class MacroOperatorSmoke
             Debug.Log("UNITY_MACRO_OPERATORS_DEVICE " + Application.unityVersion + " " + SystemInfo.graphicsDeviceType);
             foreach (string name in matrix.names)
                 Debug.Log("UNITY_MACRO_OPERATORS_CASE " + name + " " + Observe(name));
+            foreach (string name in matrix.computeDiagnosticNames ?? Array.Empty<string>())
+            {
+                var shader = LoadCompute(name);
+                foreach (var message in ShaderUtil.GetComputeShaderMessages(shader))
+                    Debug.Log($"UNITY_MACRO_OPERATORS_COMPILER {name} {message.severity} {message.platform} {message.file}:{message.line} {message.message}");
+            }
             if (matrix.testCompute)
             {
                 var shader = LoadCompute("PasteOperators");

@@ -36,32 +36,36 @@ const includeCases = {
 };
 
 const group = process.env.ADA_MACRO_OPERATORS_GROUP;
-if (group && group !== 'paste' && group !== 'include')
-    throw new Error('ADA_MACRO_OPERATORS_GROUP must be paste or include.');
-const cases = {
+if (group && !['paste', 'include', 'variadic'].includes(group))
+    throw new Error('ADA_MACRO_OPERATORS_GROUP must be paste, include, or variadic.');
+const variadic = group === 'variadic' ? require('./variadic.cjs') : undefined;
+const cases = variadic ? variadic.cases : {
     ...(group === 'include' ? {} : pasteCases),
     ...(group === 'paste' ? {} : includeCases),
 };
 
 function shaderSource(name, directives) {
+    const hlsl = name.startsWith('HlslProgram');
     return `Shader "Hidden/UnityShaderAda/MacroOperators/${name}" {
     SubShader {
         Pass {
             Name "ObserveOperator"
             ZTest Always ZWrite Off Cull Off
-            CGPROGRAM
+            ${hlsl ? 'HLSLPROGRAM' : 'CGPROGRAM'}
             #pragma vertex vert_img
             #pragma fragment frag
             ${directives}
             #include "UnityCG.cginc"
             fixed4 frag(v2f_img input) : SV_Target {
-            #if RESULT
+            #if defined(ADA_EXPRESSION_RESULT)
+                return ADA_EXPRESSION_RESULT == 1.5 ? fixed4(0, 1, 0, 1) : fixed4(1, 0, 0, 1);
+            #elif RESULT
                 return fixed4(0, 1, 0, 1);
             #else
                 return fixed4(1, 0, 0, 1);
             #endif
             }
-            ENDCG
+            ${hlsl ? 'ENDHLSL' : 'ENDCG'}
         }
     }
     Fallback Off
@@ -80,10 +84,11 @@ try {
     mkdirSync(join(assets, 'Editor'), {recursive: true});
     writeFileSync(join(project, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
     writeFileSync(join(project, 'Packages', 'manifest.json'), '{"dependencies":{}}\n');
-    const testCompute = group !== 'include';
-    const testComputedIncludes = group !== 'paste';
+    const testCompute = group !== 'include' && group !== 'variadic';
+    const testComputedIncludes = group !== 'paste' && group !== 'variadic';
     writeFileSync(join(project, 'MacroOperatorCases.json'),
-        JSON.stringify({names: Object.keys(cases), testCompute, testComputedIncludes}));
+        JSON.stringify({names: Object.keys(cases), testCompute, testComputedIncludes,
+            computeDiagnosticNames: variadic ? Object.keys(variadic.computeCases) : []}));
     if (testComputedIncludes) {
         copyFileSync(join(__dirname, 'Assets', 'ComputedIncludes.compute'), join(assets, 'ComputedIncludes.compute'));
         writeFileSync(join(assets, 'QuotedKernel.hlsl'), '#define KERNEL_VALUE 17\n');
@@ -117,6 +122,12 @@ void ExpandedProfile(uint3 threadID : SV_DispatchThreadID) { Output[threadID.x] 
     writeFileSync(join(assets, 'Relative.hlsl'), '#define RESULT 1\n');
     writeFileSync(join(assets, 'AliasSource.hlsl'), '#define RESULT 0\n');
     writeFileSync(join(assets, 'Other.hlsl'), '#define RESULT 1\n');
+    if (variadic) {
+        writeFileSync(join(assets, 'Variadic,Header.hlsl'), '#define RESULT 1\n');
+        for (const [name, definitions] of Object.entries(variadic.computeCases)) {
+            writeFileSync(join(assets, name + '.compute'), variadic.computeSource(definitions));
+        }
+    }
     for (const [name, directives] of Object.entries(cases)) {
         writeFileSync(join(assets, name + '.shader'), shaderSource(name, directives));
     }
@@ -141,14 +152,30 @@ void ExpandedProfile(uint3 threadID : SV_DispatchThreadID) { Output[threadID.x] 
         if (!lines.includes(marker)) throw new Error('Missing expected Unity result: ' + marker);
     }
     const falseCases = new Set(['PasteRawLiteral', 'RawStringifiedAlias']);
+    const controls = new Set(['Control', 'HlslProgramControl', 'FloatTokenPaste']);
     for (const name of Object.keys(cases)) {
         const prefix = 'UNITY_MACRO_OPERATORS_CASE ' + name + ' ';
         const results = lines.filter(line => line.startsWith(prefix));
         if (results.length !== 1)
             throw new Error('Missing or ambiguous macro operator row: ' + name);
+        if (variadic && !controls.has(name)) {
+            if (!results[0].endsWith(' error=True'))
+                throw new Error('Expected a compiler error: ' + results[0]);
+            continue;
+        }
         const expected = falseCases.has(name) ? '255,0,0,255' : '0,255,0,255';
         if (!results[0].endsWith(' pixel=' + expected))
             throw new Error('Expected RGBA ' + expected + ': ' + results[0]);
+    }
+    if (variadic) {
+        const rejected = [...Object.keys(cases).filter(name => !controls.has(name)),
+            ...Object.keys(variadic.computeCases)];
+        for (const name of rejected) {
+            const diagnostic = variadic.diagnostics[name] ?? 'Variadic macros are not supported.';
+            const prefix = 'UNITY_MACRO_OPERATORS_COMPILER ' + name + ' Error ';
+            if (!lines.some(line => line.startsWith(prefix) && line.endsWith(' ' + diagnostic)))
+                throw new Error('Missing expected Unity compiler error for ' + name + ' (' + diagnostic + ')');
+        }
     }
     for (const line of lines.filter(line => line.startsWith('UNITY_MACRO_OPERATORS_'))) console.log(line);
     rmSync(temp, {recursive: true, force: true});

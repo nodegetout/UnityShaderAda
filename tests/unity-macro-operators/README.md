@@ -39,3 +39,19 @@ node tests/computed-include-host/run.cjs
 ADA_UNITY_VERSION=2022.3.62f3 node tests/computed-include-host/run.cjs
 ADA_UNITY_VERSION=7000.0.0b2 node tests/computed-include-host/run.cjs
 ```
+
+## Variadic definitions on Metal
+
+Run the negative matrix on an Editor with Built-in and Metal.
+
+```sh
+ADA_MACRO_OPERATORS_GROUP=variadic node tests/unity-macro-operators/run.cjs /path/to/Unity2022 2022.3.62f3 -noUpm
+ADA_MACRO_OPERATORS_GROUP=variadic node tests/unity-macro-operators/run.cjs /path/to/Unity67 6000.7.1f1
+ADA_MACRO_OPERATORS_GROUP=variadic node tests/unity-macro-operators/run.cjs /path/to/Unity7 7000.0.0b2
+```
+
+All three Editors reported `Variadic macros are not supported.` for `#define M(first, ...)` in both ShaderLab program types and Compute. ShaderLab `CGPROGRAM` and Compute also reported that error for `#define M(...)`. The two ShaderLab controls rendered green. Unity reported `Expected ',' between macro parameter names.` for the GNU spelling `#define M(values...)`.
+
+The nested calls, empty tails, stringification, token pasting, `__VA_OPT__`, and GNU comma cases all failed at the variadic definition. These results cover the Built-in pipeline on Metal.
+
+The expression controls verify `CAT(1., 5f)` in an HLSL fragment expression by reading back the color for 1.5. The separate nested conditional macro in `#if` was rejected with `Invalid conditional expression: unexpected '?'.` on all three Editors.
