@@ -5,13 +5,15 @@
 
 ## 安装与使用
 
-在 VS Code 的扩展视图中选择「从 VSIX 安装」，再打开一个包含 `Assets/` 和 `ProjectSettings/` 的 Unity 工程。在 `.shader` 文件中，将光标放在 `#pragma vertex` 的入口名、函数调用或 include 路径上，按 F12 查看定义。在 Shader 名称上悬停可查看 Editor 版本及 Graphics、Quality 管线设置。
+从 [Visual Studio Marketplace 安装 UnityShaderAda](https://marketplace.visualstudio.com/items?itemName=nodegetout.unity-shader-ada)，也可以在 VS Code 的扩展视图中搜索 `nodegetout.unity-shader-ada`。离线安装时，在扩展视图中选择「从 VSIX 安装」。
+
+安装后打开包含 `Assets/` 和 `ProjectSettings/` 的 Unity 工程。在 `.shader` 文件中，将光标放在 `#pragma vertex` 的入口名、函数调用或 include 路径上，按 F12 查看定义。在 Shader 名称上悬停可查看 Editor 版本及 Graphics、Quality 管线设置。
 
 扩展提供 Pass 局部与共享代码块导航、分层大纲、按上下文补全 ShaderLab 指令、include 路径补全、折叠和基础诊断。静态编辑功能可独立运行，也兼容 Unity Tools 的 `UnityShader` 语言模式。macOS 会检查标准 Hub 安装及 Hub 登记的外置 Editor，Windows 检查默认 Hub 目录中新旧 Editor 的 include 布局。其他安装布局可通过 `unityShaderAda.editorIncludes` 指定对应 Editor 的 `CGIncludes` 目录。
 
 ## 当前功能清单
 
-实现基线为 **UnityShaderAda 1.0.0**。表中列出的能力已有实现，实机验收范围见对应记录。
+实现基线为 **UnityShaderAda 1.0.1**。表中列出的能力已有实现，实机验收范围见对应记录。
 
 | 功能 | 当前支持范围 |
 | --- | --- |
@@ -29,7 +31,7 @@
 - **C# 与资源支持范围。** C# 语义模式依赖 Unity 生成的 Bee Editor 输入和 .NET SDK。涉及计算所得 Shader 名称时保护共享常量，停止整项重命名。资源 API 和编译规则按图形后端有差异。 [C# 验收和依赖](tests/unity-csharp-shader-symbols/README.md) · [资源覆盖矩阵](tests/unity-hlsl-resource-api/README.md)
 - **帧调试。** 当前 macOS Metal 实测已覆盖基础帧检查。Metal 着色器反射、顶点与片元调试、原始 Unity Shader 的源码映射及 Unity Player 原生抓帧仍需验证或补齐。 [Rider 验收清单](docs/rider-acceptance-scope.md#frame-viewer-tool)
 
-[1.0.0 验收清单](docs/rider-acceptance-scope.md#100-验收)
+[1.0.1 验收记录](docs/rider-acceptance-scope.md#101-验收) · [1.0.0 验收记录](docs/rider-acceptance-scope.md#100-验收)
 
 ## 开发与验证
 
@@ -45,6 +47,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 `npm test` 编译 TypeScript 并运行独立单元测试。`test:host` 使用临时用户配置和临时项目启动 VS Code，验证 F12、跨文件跳转和未保存文档。它默认使用 macOS 的 VS Code，可通过 `VSCODE_EXECUTABLE` 指定其他安装的可执行文件。
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
+
+### 1.0.1 ShaderLab 快速文档和预处理补全
+
+`Name`、`LOD`、`AlphaToMask` 和双面 Stencil 指令新增快速文档，`AlphaToMask` 提供指令及 `On`／`Off` 补全。HLSL 条件指令新增已收录 Unity 编译器宏的候选，切换目标后仍可补全其他图形 API 的宏。
+
+[隔离 VS Code、Unity 和 Rider 验收记录](docs/rider-acceptance-scope.md#101-验收)
 
 ### 1.0.0 Unity 编译、跨语言绑定、资源 API 与格式化
 
