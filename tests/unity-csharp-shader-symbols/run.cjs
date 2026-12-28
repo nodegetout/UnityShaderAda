@@ -19,7 +19,7 @@ async function main() {
     cpSync(join(__dirname, 'Assets'), join(root, 'Assets'), {recursive: true});
     writeFileSync(join(root, 'ProjectSettings', 'ProjectVersion.txt'), 'm_EditorVersion: ' + version + '\n');
     writeFileSync(join(root, 'Packages', 'manifest.json'), '{"dependencies":{}}\n');
-    function checkInUnity(stage, renameTarget) {
+    function checkInUnity(stage, symbolTarget, renameTarget) {
         const log = join(temp, 'Unity-' + stage + '.log');
         const args = ['-batchmode', '-projectPath', root, '-executeMethod', 'ShaderFindSymbolSmoke.Run', '-logFile', log];
         if (flags.includes('-noUpm')) args.push('-noUpm');
@@ -29,20 +29,20 @@ async function main() {
         const lines = readFileSync(log, 'utf8').split(/\r?\n/);
         const markers = ['local', 'cross-file', 'cross-assembly', 'interpolation', 'constant-prefix',
             'defined-branch', 'qualified-shadow'].map(name =>
-            'UNITY_SHADER_FIND_SYMBOL_CASE ' + name + ' Hidden/UnityShaderAda/SymbolTarget');
+            'UNITY_SHADER_FIND_SYMBOL_CASE ' + name + ' ' + symbolTarget);
         for (const name of ['rename-concat', 'rename-static-import'])
             markers.push('UNITY_SHADER_FIND_SYMBOL_CASE ' + name + ' ' + renameTarget);
-        markers.push('UNITY_SHADER_FIND_SYMBOL_PASS ' + version);
+        markers.push('UNITY_SHADER_FIND_PLAYER_COMPILED', 'UNITY_SHADER_FIND_SYMBOL_PASS ' + version);
         for (const marker of markers) {
             assert.ok(lines.includes(marker), 'Missing ' + marker + ' in ' + log);
             console.log(marker);
         }
     }
-    checkInUnity('initial', 'Hidden/UnityShaderAda/RenameTarget');
+    checkInUnity('initial', 'Hidden/UnityShaderAda/SymbolTarget', 'Hidden/UnityShaderAda/RenameTarget');
     if (flags.includes('--host')) {
         const extension = resolve(process.env.ADA_EXTENSION_ROOT || join(__dirname, '../..'));
         await runLiveHost(root, 'csharp-shader-symbols.cjs', extension);
-        checkInUnity('renamed', 'Hidden/UnityShaderLab/RenamedTarget');
+        checkInUnity('renamed', 'Hidden/UnityShaderLab/ComputedTarget', 'Hidden/UnityShaderLab/RenamedTarget');
     }
     if (!flags.includes('--keep')) rmSync(temp, {recursive: true, force: true});
 }

@@ -11,6 +11,9 @@ namespace Ada
         public static EngineShader CrossAssembly() => global::UnityEngine.Shader.Find(Values.Shared);
         public static EngineShader Interpolation() => EngineShader.Find($"{Values.Prefix}{Values.Suffix}");
         public static EngineShader Literal() => EngineShader.Find(name: (Values.Prefix + "SymbolTarget"));
+#if !UNITY_EDITOR
+        public static EngineShader PlayerOnly() => EngineShader.Find(Values.Shared);
+#endif
         public static EngineShader Dynamic(string suffix) => EngineShader.Find(Values.Prefix + suffix);
         public static string SharedNonShaderUse() => Values.Shared;
         public static object Foreign() => ForeignApi.Shader.Find("Hidden/UnityShaderAda/SymbolTarget");

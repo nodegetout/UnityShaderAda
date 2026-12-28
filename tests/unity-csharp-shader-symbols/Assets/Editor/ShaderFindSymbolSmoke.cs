@@ -1,5 +1,6 @@
 using System;
 using UnityEditor;
+using UnityEditor.Build.Player;
 using UnityEngine;
 
 public static class ShaderFindSymbolSmoke
@@ -20,11 +21,21 @@ public static class ShaderFindSymbolSmoke
             AssertShader("qualified-shadow", Ada.Scoped.Lookup.Qualified(), expected);
             if (Ada.ShaderLookup.Foreign() is not string || Ada.Scoped.Lookup.Shadow() is not string)
                 throw new InvalidOperationException("Foreign Shader.Find should return a string");
-            if (Ada.ShaderLookup.SharedNonShaderUse() != expected.name)
+            if (Ada.ShaderLookup.SharedNonShaderUse() != "Hidden/UnityShaderAda/SymbolTarget")
                 throw new InvalidOperationException("Shared const has a non-shader consumer");
             var renameTarget = AssetDatabase.LoadAssetAtPath<Shader>("Assets/RenameTarget.shader");
             AssertShader("rename-concat", Ada.Scoped.RenameLookup.Literal(), renameTarget);
             AssertShader("rename-static-import", Ada.StaticImport.RenameLookup.Literal(), renameTarget);
+            var settings = new ScriptCompilationSettings
+            {
+                target = BuildTarget.StandaloneOSX,
+                group = BuildTargetGroup.Standalone,
+                options = ScriptCompilationOptions.DevelopmentBuild,
+            };
+            var player = PlayerBuildInterface.CompilePlayerScripts(settings, "Library/AdaPlayerScripts");
+            if (!System.Linq.Enumerable.Any(player.assemblies))
+                throw new InvalidOperationException("Player script compilation produced no assemblies");
+            Debug.Log("UNITY_SHADER_FIND_PLAYER_COMPILED");
             Debug.Log("UNITY_SHADER_FIND_SYMBOL_PASS " + Application.unityVersion);
             EditorApplication.Exit(0);
         }
