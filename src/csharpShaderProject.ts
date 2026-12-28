@@ -132,7 +132,7 @@ export function mergeCsharpShaderConfigurations(configurations: readonly CsharpS
                 uses.set(key, {...use, renameBlocked});
             }
         }
-        if (uses.size) files.push({file: first.file, hash: first.hash, uses: [...uses.values()]});
+        if (uses.size) files.push({file: first.file, hash: first.hash, uses: [...uses.values()].sort((a, b) => a.start - b.start)});
     }
     return {files, completion: configurations.find(config => config.completion)?.completion, failed: failed ? true : undefined};
 }
