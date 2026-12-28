@@ -1,9 +1,10 @@
 const assert = require('node:assert/strict');
-const {readFileSync} = require('node:fs');
+const {chmodSync, readFileSync, statSync} = require('node:fs');
 const {setTimeout: pause} = require('node:timers/promises');
 const vscode = require('vscode');
 
 const original = 'Hidden/UnityShaderAda/SymbolTarget';
+const newComputed = 'Hidden/UnityShaderLab/ComputedTarget';
 const oldLiteral = 'Hidden/UnityShaderAda/RenameTarget';
 const newLiteral = 'Hidden/UnityShaderLab/RenamedTarget';
 
@@ -31,9 +32,10 @@ async function request(provider, doc, position, ready, ...args) {
 exports.run = async () => {
     const root = vscode.workspace.workspaceFolders[0].uri;
     const open = name => vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, 'Assets', ...name.split('/')));
-    const [cs, names, shader, noEngine, excluded, renameCs, renameShader] = await Promise.all([
+    const [cs, names, shader, noEngine, excluded, renameCs, renameShader, generated, config] = await Promise.all([
         'Lookup/ShaderLookup.cs', 'Names/ShaderNames.cs', 'SymbolTarget.shader',
-        'NoEngine/Shader.cs', 'Excluded/Excluded.cs', 'Lookup/RenameLookup.cs', 'RenameTarget.shader'
+        'NoEngine/Shader.cs', 'Excluded/Excluded.cs', 'Lookup/RenameLookup.cs', 'RenameTarget.shader',
+        'GeneratedTarget.shader', 'ConfigTarget.shader'
     ].map(open));
     await vscode.window.showTextDocument(cs);
     await vscode.window.showTextDocument(names);
@@ -44,7 +46,8 @@ exports.run = async () => {
     const rename = 'vscode.executeDocumentRenameProvider';
     const resolved = [
         ['Local()', 'SameFile'], ['CrossFile()', 'OtherPart'], ['CrossAssembly()', 'Values.Shared'],
-        ['Interpolation()', 'Values.Suffix'], ['Literal()', 'SymbolTarget'], ['ActiveBranch()', 'Values.Shared'],
+        ['Interpolation()', 'Values.Suffix'], ['Literal()', 'SymbolTarget'], ['PlayerOnly()', 'Values.Shared'],
+        ['ActiveBranch()', 'Values.Shared'],
         ['Qualified()', 'Ada.Names.ShaderNames.Shared']
     ];
     for (const [anchor, token] of resolved) {
@@ -77,14 +80,25 @@ exports.run = async () => {
     const beforeLookup = cs.getText();
     const beforeNames = names.getText();
     const beforeShader = shader.getText();
-    const forbidden = await vscode.commands.executeCommand(rename, shader.uri, referencePosition,
-        'Hidden/UnityShaderAda/Blocked').catch(error => {
-        assert.match(error.message, /computed Shader\.Find argument/);
-    });
-    assert.equal(forbidden?.size ?? 0, 0, 'A computed use blocks shader rename');
-    assert.equal(cs.getText(), beforeLookup);
-    assert.equal(names.getText(), beforeNames);
-    assert.equal(shader.getText(), beforeShader);
+    async function assertUnsafe(doc, position, reason) {
+        const result = await vscode.commands.executeCommand(rename, doc.uri, position, 'Hidden/UnityShaderAda/Blocked')
+            .catch(error => assert.match(error.message, reason));
+        assert.equal(result?.size ?? 0, 0);
+    }
+    for (const [doc, name, file] of [[generated, 'GeneratedTarget', 'GeneratedLookup.g.cs'],
+        [config, 'ConfigTarget', 'ConfigLookup.cs']]) {
+        const position = at(doc, 'Shader "', name);
+        const refs = await request(references, doc, position, result => result?.some(ref => ref.uri.fsPath.endsWith(file)));
+        assert.ok(refs?.some(ref => ref.uri.fsPath.endsWith(file)), name);
+        await assertUnsafe(doc, position, /cannot be safely edited/);
+    }
+    const mode = statSync(cs.uri.fsPath).mode;
+    chmodSync(cs.uri.fsPath, 0o444);
+    try {
+        await assertUnsafe(shader, referencePosition, /read-only or external package/);
+    } finally {
+        chmodSync(cs.uri.fsPath, mode);
+    }
 
     const editor = await vscode.window.showTextDocument(names);
     await editor.edit(edit => edit.replace(new vscode.Range(at(names, 'const string Suffix', 'SymbolTarget', 0),
@@ -96,6 +110,27 @@ exports.run = async () => {
     assert.equal(local?.length, 1, 'A distinct constant still binds');
     assert.equal(readFileSync(names.uri.fsPath, 'utf8'), beforeNames);
     await vscode.commands.executeCommand('workbench.action.files.revert');
+
+    const computed = await request(rename, cs, at(cs, 'CrossAssembly()', 'Values.Shared'), result => Boolean(result?.size), newComputed);
+    assert.equal(computed?.get(cs.uri).length, resolved.length);
+    assert.equal(computed.get(shader.uri).length, 1);
+    assert.equal(computed.get(names.uri).length, 0);
+    assert.equal(await vscode.workspace.applyEdit(computed), true);
+    const expectedArguments = new Map([
+        ['Local()', 'SameFile'], ['CrossFile()', 'OtherPart'], ['CrossAssembly()', 'Values.Shared'],
+        ['Interpolation()', '$"{Values.Prefix}{Values.Suffix}"'], ['Literal()', '(Values.Prefix + "SymbolTarget")'],
+        ['PlayerOnly()', 'Values.Shared'], ['ActiveBranch()', 'Values.Shared'], ['Qualified()', 'Ada.Names.ShaderNames.Shared']
+    ]);
+    assert.equal(cs.getText(), beforeLookup.split('\n').map(line => {
+        for (const [anchor, argument] of expectedArguments) {
+            if (line.includes(anchor)) return line.replace(argument, '"' + newComputed + '"');
+        }
+        return line;
+    }).join('\n'));
+    assert.equal(names.getText(), beforeNames);
+    assert.equal(shader.getText(), beforeShader.replace(original, newComputed));
+    assert.equal(await cs.save(), true);
+    assert.equal(await shader.save(), true);
 
     const renameBefore = renameCs.getText();
     const renamePosition = at(renameShader, 'Shader "', oldLiteral);
@@ -109,5 +144,5 @@ exports.run = async () => {
     assert.equal(renameShader.getText().includes('Shader "' + newLiteral + '"'), true);
     assert.equal(await renameCs.save(), true);
     assert.equal(await renameShader.save(), true);
-    console.log('ADA_CHECK Roslyn-bound Shader.Find definitions, references, completion, draft dependency and safe rename');
+    console.log('ADA_CHECK Roslyn-bound Shader.Find definitions, references, completion, draft dependency, Editor and Player safety, and exact computed and literal renames');
 };
