@@ -93,6 +93,7 @@ Unity 保存后编译回传、材质和实时预览已有单独的实测记录�
 ## 1.0.5 验收
 
 - C# 编译图增加 Unity 2022.3 的旧 Bee Player 命名。隔离 VS Code 使用安装包验证 Player 专属调用的 F12、引用和改名，并由真实 Unity 复编译 Editor 与 macOS Player 脚本。 [跨语言夹具](../tests/unity-csharp-shader-symbols/README.md)
+- Unity 7 的 MSBuild 引用命中共享缓存时，沿编译图找到实际项目程序集。夹具把程序集引用保存为独立的缓存副本，验证未保存的跨程序集常量改动仍能更新导航。 [跨语言夹具](../tests/unity-csharp-shader-symbols/README.md)
 - HLSL 使用声明位置的宏值解析 `typedef` 和结构字段。ShaderLab 和 Compute 的共享头文件夹具覆盖宏类型别名及重载导航与改名，Unity Metal 读回和隔离 VS Code 验证实际绑定。 [宏实参夹具](../tests/unity-hlsl-nested-overloads/README.md#104-宏实参与精度)
 
 ## 执行顺序与完成条件

@@ -48,10 +48,10 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
 
-### 1.0.5 Unity 2022 Player 编译上下文和宏类型别名
+### 1.0.5 Player 编译上下文与宏类型别名
 
 识别 Unity 2022.3 的 Bee Player 编译图，支持 Player 专属 `Shader.Find`
-调用的导航、引用和跨语言改名。HLSL 在类型声明的位置展开宏，
+调用的导航、引用和跨语言改名。Unity 7 从共享缓存读取程序集时继续跟踪对应源码的未保存修改。HLSL 在类型声明的位置展开宏，
 让宏定义的 `typedef` 和结构字段类型继续参与重载解析。
 
 [验收记录](docs/rider-acceptance-scope.md#105-验收)
