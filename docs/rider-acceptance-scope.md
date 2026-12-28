@@ -1,6 +1,6 @@
 # Rider Unity Shader Development 与 Frame Viewer 验收清单
 
-当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v1.0.2`。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
+当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v1.0.3`。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
 
 [JetBrains Unity shader development](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [JetBrains Frame Viewer Tool](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [历次实现与实测](shader-parity.md)
 
@@ -76,6 +76,11 @@ Unity 保存后编译回传、材质和实时预览已有单独的实测记录�
 
 - Rider 同一份 ShaderLab 与共享 HLSL 夹具确认了 `Blend` 快速文档、`Blend` 面包屑及 `SHADER_API_VULKAN` 实际插入。更广的宏候选范围和 HLSL 符号文档待核对。 [同夹具对照](rider-quick-doc-macro-comparison.md)
 - UnityShaderAda 新增 ShaderLab 渲染状态文档符号。隔离 VS Code 验证同一行相邻指令、Stencil 子节点、关键字定位和操作数范围。Unity 6.7 和 7 Beta Metal 编译宿主保存的文件并读回两种变体颜色。 [VS Code 与 Unity 复现](../tests/unity-shaderlab-insight/README.md#102-渲染状态大纲与面包屑)
+
+## 1.0.3 验收
+
+- 使用原共享 HLSL 夹具确认了 Rider 的对象式宏展开预览、类型别名和函数重载快速文档。Vulkan 宏候选在 Shader Pass 和 Compute 文件拥有者下均实测可插入。Rider 的逐 Kernel 切换留待验证。 [Rider 同输入结果](rider-shared-hlsl-quick-documentation.md)
+- UnityShaderAda 在隔离 VS Code 验证宏展开、别名底层类型、完整函数签名与来源，覆盖 Metal／D3D11 编辑投影、Shader 关键字和两个 Compute Kernel。Unity 2022.3、6.7、7 Beta 的 Metal 原生测试通过同一份夹具验证编译和读回。 [实机复现](../tests/unity-hlsl-platform-returns/README.md#103-共享-hlsl-快速文档)
 
 ## 执行顺序与完成条件
 

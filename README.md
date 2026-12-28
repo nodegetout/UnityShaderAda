@@ -13,7 +13,7 @@
 
 ## 当前功能清单
 
-实现基线为 **UnityShaderAda 1.0.2**。表中列出的能力已有实现，实机验收范围见对应记录。
+实现基线为 **UnityShaderAda 1.0.3**。表中列出的能力已有实现，实机验收范围见对应记录。
 
 | 功能 | 当前支持范围 |
 | --- | --- |
@@ -31,7 +31,7 @@
 - **C# 与资源支持范围。** C# 语义模式依赖 Unity 生成的 Bee Editor 输入和 .NET SDK。涉及计算所得 Shader 名称时保护共享常量，停止整项重命名。资源 API 和编译规则按图形后端有差异。 [C# 验收和依赖](tests/unity-csharp-shader-symbols/README.md) · [资源覆盖矩阵](tests/unity-hlsl-resource-api/README.md)
 - **帧调试。** 当前 macOS Metal 实测已覆盖基础帧检查。Metal 着色器反射、顶点与片元调试、原始 Unity Shader 的源码映射及 Unity Player 原生抓帧仍需验证或补齐。 [Rider 验收清单](docs/rider-acceptance-scope.md#frame-viewer-tool)
 
-[1.0.2 验收记录](docs/rider-acceptance-scope.md#102-验收) · [1.0.1 验收记录](docs/rider-acceptance-scope.md#101-验收) · [1.0.0 验收记录](docs/rider-acceptance-scope.md#100-验收)
+[1.0.3 验收记录](docs/rider-acceptance-scope.md#103-验收) · [1.0.2 验收记录](docs/rider-acceptance-scope.md#102-验收) · [1.0.1 验收记录](docs/rider-acceptance-scope.md#101-验收) · [1.0.0 验收记录](docs/rider-acceptance-scope.md#100-验收)
 
 ## 开发与验证
 
@@ -47,6 +47,12 @@ npm exec --yes --package=@vscode/vsce@3.2.2 -- vsce package
 `npm test` 编译 TypeScript 并运行独立单元测试。`test:host` 使用临时用户配置和临时项目启动 VS Code，验证 F12、跨文件跳转和未保存文档。它默认使用 macOS 的 VS Code，可通过 `VSCODE_EXECUTABLE` 指定其他安装的可执行文件。
 
 [Unity Editor 实机测试记录](tests/unity-import/results/) · [Unity 7 Beta URP 测试与复现步骤](tests/unity7-urp-import/README.md)
+
+### 1.0.3 共享 HLSL 快速文档
+
+HLSL 宏悬停显示定义、源文件和可确定的展开结果。类型别名显示完整声明及已解析的底层类型，函数显示选定重载的签名。别名和函数显示命名空间及源文件，文档和平台宏候选跟随共享 include 的 Pass／Kernel 上下文。
+
+[Rider 同夹具对照](docs/rider-shared-hlsl-quick-documentation.md) · [隔离 VS Code 与 Unity 复现](tests/unity-hlsl-platform-returns/README.md#103-共享-hlsl-快速文档)
 
 ### 1.0.2 ShaderLab 渲染状态结构导航
 
