@@ -1,6 +1,6 @@
 # Rider Unity Shader Development 与 Frame Viewer 验收清单
 
-当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v1.0.3`。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
+当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v1.0.4`。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
 
 [JetBrains Unity shader development](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [JetBrains Frame Viewer Tool](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [历次实现与实测](shader-parity.md)
 
@@ -17,7 +17,7 @@
 | 变体和关键字 | 图形 API、平台、关键字、互斥状态、上下文和工程重置已有实测。1.0.1 增加条件指令中的编译器宏候选。 [平台变体](../tests/unity-variant-platform/README.md) · [平台宏补全](../tests/unity-hlsl-platform-returns/README.md) · [关键字冲突](../tests/unity-variant-keyword-conflicts/README.md) · [重置](../tests/unity-variant-project-reset/README.md) | 切换图形 API 与桌面／移动平台，启用或关闭关键字。验证活动分支、失活灰显、候选和诊断同步变化，复核重置与冲突关键字状态。 |
 | 共享 include 上下文 | 同一头文件在不同 Shader Pass 和 Compute Kernel 间切换已有宿主及 Unity 读回证据。 [Shader Pass](../tests/unity-computed-pass-owner/README.md) · [Compute Kernel](../tests/unity-compute-include-owner/README.md) | 同一 include 有两个不同宏定义的拥有者。核对自动上下文及点选拥有者后的活动声明、补全、F12 和诊断。 |
 | Shader 与 Pass 名称 | `Fallback`、`UsePass` 补全与导航已有宿主证据，引用与改名已有 Unity 复编译记录。 [名称导航](shader-parity.md#050-验收进展) · [引用与改名](shader-parity.md#060-验收进展) | 逐项核对 `Fallback` 和 `UsePass` 的补全、定义、引用和改名。Pass 改名后核查 `UsePass` 中的大小写格式及同名 Pass 隔离。 |
-| C# `Shader.Find` | 字面字符串和可解析拼接已有跨语言补全、F12、引用与改名证据。 [Shader.Find 夹具](../tests/unity-csharp-concat-shader-find/README.md) | 使用字面量、拼接以及代表性常量引用比较绑定、引用和改名结果。对不能静态确定的值记录双方实际行为。 |
+| C# `Shader.Find` | 支持编译期可求值的实参，核对已生成的 Editor／Player 编译上下文，对共享常量保留其他用途。 [Shader.Find 夹具](../tests/unity-csharp-shader-symbols/README.md) | 使用字面量、拼接以及代表性常量引用比较绑定、引用和改名结果。对不能静态确定的值记录双方实际行为。 |
 | 入口、pragma 和项目库 | 已验证入口导航、缺失诊断、编译 pragma 参数、`UNITY_VERSION` 及包路径的代表性场景。 [入口夹具](../tests/unity-shader-pragma-entries/README.md) · [编译 pragma](../tests/unity-compiler-pragma-completion/README.md) · [版本宏](../tests/unity-version-macro/README.md) | 在适用的管线与 Editor 版本核对 `#pragma vertex`、`surface` 和 Compute 入口。验证参数候选、错误范围、`Packages` 至实际包源码的补全与跳转、版本宏提示。 |
 | 查找符号、引用和重构 | 工作区符号、全局量、类型、宏和限定重载已有覆盖。 [符号索引](../tests/unity-shader-symbol-navigation/README.md) · [符号绑定](../tests/unity-hlsl-symbol-binding/README.md) · [限定重载](../tests/unity-hlsl-qualified-overloads/README.md) | 跨 include 比较导航、查找引用和重命名。覆盖同名声明、遮蔽与当前变体，核对哪些文件和范围真正被修改。 |
 
@@ -31,7 +31,7 @@
 | --- | --- |
 | `Texture2D`／`Texture2DArray` 的 `Sample`、`SampleLevel`、`SampleGrad`、`Load` | 代表性方法候选已确认。Rider 在所测纹理调用中未显示活动参数提示，类型化返回值未接受到对应分量候选。0.97.0 的纹理签名、分量补全和精确诊断已有宿主与原生回归记录。 [纹理采样夹具](../tests/unity-hlsl-texture-sampling/README.md) |
 | `StructuredBuffer<T>`／`RWStructuredBuffer<T>` 元素访问 | 两类缓冲区已确认字段补全和 Compute 下标签名。Rider 区分只读与可写返回引用，0.97.0 显示元素类型与 `uint index`。返回引用的展示差异已记录。 [资源夹具](../tests/unity-hlsl-resource/README.md) |
-| 后续候选 API | `SampleBias`、`SampleCmp`、`Gather`、`GetDimensions`、Cube/3D 采样、可写纹理和其他缓冲区访问可按独立场景对照。 |
+| 扩展资源 API | 1.0.4 的编辑器和 Unity 验收覆盖 1D、MSAA、按通道 Gather、其他采样纹理与泛型 raw buffer。Rider 的逐方法对照仍待复核。 [资源矩阵](../tests/unity-hlsl-resource-api/README.md) |
 
 Unity 保存后编译回传、材质和实时预览已有单独的实测记录，继续按本项目的 Unity 集成目标维护。 [Live Testing 与编译回传联测](../tests/unity-live-bridge/README.md)
 
@@ -81,6 +81,14 @@ Unity 保存后编译回传、材质和实时预览已有单独的实测记录�
 
 - 使用原共享 HLSL 夹具确认了 Rider 的对象式宏展开预览、类型别名和函数重载快速文档。Vulkan 宏候选在 Shader Pass 和 Compute 文件拥有者下均实测可插入。Rider 的逐 Kernel 切换留待验证。 [Rider 同输入结果](rider-shared-hlsl-quick-documentation.md)
 - UnityShaderAda 在隔离 VS Code 验证宏展开、别名底层类型、完整函数签名与来源，覆盖 Metal／D3D11 编辑投影、Shader 关键字和两个 Compute Kernel。Unity 2022.3、6.7、7 Beta 的 Metal 原生测试通过同一份夹具验证编译和读回。 [实机复现](../tests/unity-hlsl-platform-returns/README.md#103-共享-hlsl-快速文档)
+
+## 1.0.4 验收
+
+| 项目 | 验收结果 | 支持边界 |
+| --- | --- | --- |
+| HLSL 宏与复杂语义 | ShaderLab、Compute 和共享 include 验证定参宏拼接浮点 token、按声明及重定义顺序展开、嵌套调用选型、按重载区分的引用与改名。Metal 原生读回覆盖 Unity 2022.3、6.7 和 7 Beta。Unity 6.7 两种精度模型验证 `CGPROGRAM`、裸 `HLSLPROGRAM` 与 Compute 的不同重载选择。 [宏实参宿主夹具](../tests/unity-hlsl-nested-overloads/README.md) · [宏与精度实测](../tests/unity-macro-operators/README.md) | Unity Metal 拒绝可变参数宏。编辑器精确标记已知活动定义的省略号。对不能确定的宏定义、编译器模式和平台类型保留未解析状态。全工程引用与重命名要求绑定在可能的上下文中一致。 |
+| 资源 API | 方法补全、活动参数和诊断共用资源表。新增按通道 Gather、MSAA 样本索引与 1D 采样，支持 DXC 泛型 Load／Store 的显式元素类型及 Store 类型推断。三个 Unity 版本各验收 127 个 Metal 编译场景，覆盖正例与预期诊断。 [资源矩阵](../tests/unity-hlsl-resource-api/README.md) | 默认 Metal 路径拒绝泛型 raw buffer。启用 `#pragma use_dxc` 后，已验证向量、结构体和数组的加载与存储。Metal 仍拒绝泛型 Load 的 status 重载与部分比较 Gather，DXIL 的可用性见矩阵。 |
+| C# 与跨语言改名 | Unity 6.7 Bee 和 Unity 7 Beta MSBuild 的 Editor／macOS Player 编译输入都已实测。已验证同文件常量、跨程序集值、常量拼接与插值，改名后重新编译并确认 Shader 查找。 [跨语言验证](../tests/unity-csharp-shader-symbols/README.md) | 运行时值及缺少编译输入的配置需单独核对。对已解析但跨配置不一致、只读或生成的调用停止改名。 |
 
 ## 执行顺序与完成条件
 
