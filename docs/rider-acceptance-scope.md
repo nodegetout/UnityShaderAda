@@ -1,6 +1,6 @@
 # Rider Unity Shader Development 与 Frame Viewer 验收清单
 
-当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v1.0.1`。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
+当前对标依据为 JetBrains Rider 2026.3 Help。UnityShaderAda 实现基线为 `release/v1.0.2`。清单记录已可复现的 UnityShaderAda 行为、Rider 同输入对照的实测结果和待验收项。
 
 [JetBrains Unity shader development](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) · [JetBrains Frame Viewer Tool](https://www.jetbrains.com/help/rider/Frame_Viewer.html) · [历次实现与实测](shader-parity.md)
 
@@ -10,9 +10,9 @@
 
 | 验收项 | UnityShaderAda 证据 | Rider 同输入验收条件 |
 | --- | --- | --- |
-| 文件编辑与结构 | 高亮、折叠、注释、括号配对、分层大纲、工作区符号和格式化已有代表性证据。 [符号导航夹具](../tests/unity-shader-symbol-navigation/README.md) · [Allman 格式化记录](shader-parity.md#0320-验收进展) | 同时打开 Shader、include 和 Compute，核对语言行为、面包屑、大纲定位、选区和全文格式化。检查命名空间与类型别名的层级。 |
+| 文件编辑与结构 | 高亮、折叠、注释、括号配对、分层大纲、工作区符号和格式化已有代表性证据。1.0.2 补齐渲染状态及 Stencil 参数的大纲和面包屑。 [渲染状态对照](rider-quick-doc-macro-comparison.md) · [符号导航夹具](../tests/unity-shader-symbol-navigation/README.md) · [Allman 格式化记录](shader-parity.md#0320-验收进展) | 同时打开 Shader、include 和 Compute，核对语言行为、面包屑、大纲定位、选区和全文格式化。检查命名空间与类型别名的层级。 |
 | 新建模板、片段与颜色 | 已有 Unlit、Surface、Image Effect 模板及导入或读回记录。颜色编辑有 ShaderLab 夹具。 [模板验证](../tests/unity-template-smoke/README.md) · [颜色验证](../tests/unity-color-smoke/README.md) · [Image Effect 记录](shader-parity.md#0560-验收进展) | 在管线和版本适用的工程中创建同类 Shader，验证能导入编译。核对常用片段的光标位置和颜色编辑的源范围。 |
-| ShaderLab 代码提示和文档 | 1.0.1 验收了 Pass 名称、SubShader LOD、AlphaToMask 和双面 Stencil 指令的悬停，以及 AlphaToMask 补全。 [ShaderLab 代码提示](../tests/unity-shaderlab-insight/README.md) | 在属性、Pass 和渲染状态中给出有效候选，并能从命令获取快速文档。本机 Rider 的快速文档同场景结果待复核。 |
+| ShaderLab 代码提示和文档 | 1.0.1 验收了 Pass 名称、SubShader LOD、AlphaToMask 和双面 Stencil 指令的悬停，以及 AlphaToMask 补全。 [ShaderLab 代码提示](../tests/unity-shaderlab-insight/README.md) | Rider 实测 `Blend` 快速文档显示指令名和 Unity 手册链接。`AlphaToMask` 未取得可读正文。 [同夹具对照](rider-quick-doc-macro-comparison.md) |
 | HLSL 语义编辑 | 0.98.0 已验收五个复合实参。0.99.0 在 ShaderLab 与 Compute 通过嵌套返回类型、活动签名、悬停、F12、按重载区分的跨文件引用和重命名，以及内外层歧义定位。 [表达式验收](rider-expression-acceptance.md#0990-嵌套调用验收) · [资源对照](#hlsl-资源对照) | Rider 在原复合表达式的 Compute 对照中，声明跳转与 Unity 实测类型一致。Rider 悬停显示待复核。 [Rider 对照结果](rider-expression-acceptance.md) |
 | 变体和关键字 | 图形 API、平台、关键字、互斥状态、上下文和工程重置已有实测。1.0.1 增加条件指令中的编译器宏候选。 [平台变体](../tests/unity-variant-platform/README.md) · [平台宏补全](../tests/unity-hlsl-platform-returns/README.md) · [关键字冲突](../tests/unity-variant-keyword-conflicts/README.md) · [重置](../tests/unity-variant-project-reset/README.md) | 切换图形 API 与桌面／移动平台，启用或关闭关键字。验证活动分支、失活灰显、候选和诊断同步变化，复核重置与冲突关键字状态。 |
 | 共享 include 上下文 | 同一头文件在不同 Shader Pass 和 Compute Kernel 间切换已有宿主及 Unity 读回证据。 [Shader Pass](../tests/unity-computed-pass-owner/README.md) · [Compute Kernel](../tests/unity-compute-include-owner/README.md) | 同一 include 有两个不同宏定义的拥有者。核对自动上下文及点选拥有者后的活动声明、补全、F12 和诊断。 |
@@ -71,6 +71,11 @@ Unity 保存后编译回传、材质和实时预览已有单独的实测记录�
 | --- | --- |
 | ShaderLab 文档与补全 | 隔离 VS Code 验证悬停范围、双面 Stencil 值及 AlphaToMask 补全。宿主保存后的同一份 Shader 在 Unity 6.7 和 Unity 7 Beta Metal 上编译并读回两种变体颜色。Rider 文档弹窗待复核。 [复现步骤](../tests/unity-shaderlab-insight/README.md) |
 | Unity 编译器宏补全 | 条件指令采用已有的图形 API、平台、阶段与编译器宏目录提供候选。隔离 VS Code 在共享 include 中切换 Shader Pass、Compute Kernel、Metal 和 D3D11，核对候选和活动重载。Unity 原生 Metal 读回覆盖 Shader 与 Compute。Rider 侧已有公开文档，同夹具候选弹窗待复核。 [复现步骤](../tests/unity-hlsl-platform-returns/README.md) · [Rider 宏补全文档](https://www.jetbrains.com/help/rider/Enabling-shader-keywords.html) |
+
+## 1.0.2 验收
+
+- Rider 同一份 ShaderLab 与共享 HLSL 夹具确认了 `Blend` 快速文档、`Blend` 面包屑及 `SHADER_API_VULKAN` 实际插入。更广的宏候选范围和 HLSL 符号文档待核对。 [同夹具对照](rider-quick-doc-macro-comparison.md)
+- UnityShaderAda 新增 ShaderLab 渲染状态文档符号。隔离 VS Code 验证同一行相邻指令、Stencil 子节点、关键字定位和操作数范围。Unity 6.7 和 7 Beta Metal 编译宿主保存的文件并读回两种变体颜色。 [VS Code 与 Unity 复现](../tests/unity-shaderlab-insight/README.md#102-渲染状态大纲与面包屑)
 
 ## 执行顺序与完成条件
 
