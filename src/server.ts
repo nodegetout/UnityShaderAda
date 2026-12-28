@@ -28,6 +28,7 @@ import { hlslResourceArgumentMismatch, hlslResourceIndex, hlslResourceMethod, hl
 import { hlslFieldSelection, indexHlslField } from './hlslMemberIndex';
 import { hlslBuiltinAt, hlslBuiltinCompletions, hlslIntrinsic, hlslSemanticSpans, HlslBuiltinReference } from './hlslBuiltinReference';
 import {hlslDocumentationAt} from './hlslDocumentation';
+import {hlslQuickDeclaration} from './hlslQuickDocumentation';
 import {hlslNamespaceAt, hlslNamespaceCompletion, hlslNamespaceScopes} from './hlslNamespaces';
 import { lookupUnityShaderReference, suggestUnityShaderSpelling, UnityShaderReference } from './unityShaderReference';
 import { hlslArgumentIssues } from './hlslBuiltinDiagnostics';
@@ -69,6 +70,7 @@ import {hlslLogicalLinePrefix} from './hlslPragmaEntries';
 import { compilerPragmaCompletion, compilerPragmaHover } from './compilerPragma';
 import { declaredShaderKeywords } from './shaderKeywordCompletion';
 import { unknownMacro } from './preprocessor';
+import { macroExpansionPreview } from './preprocessorMacros';
 import { inCommentOrString, shaderKeywords } from './shaderCompletion';
 import { shaderLabDocumentation } from './shaderLabDocumentation';
 import { renderStateCompletion } from './shaderRenderStateCompletion';
@@ -365,9 +367,10 @@ async function variantCatalog(doc: TextDocument, pass: ShaderPassContext, token:
         rendererPragmas: catalog.rendererPragmas, rendererOrderIncomplete: catalog.rendererOrderIncomplete, liveMacros};
 }
 
-async function preview(doc: TextDocument, offset: number, token: CancellationToken, forDiagnostics = false) {
-    if (!isCompute(doc) && !variantSelections.size && !selectedPasses.has(doc.uri) && !doc.getText().includes('//!')) return;
-    const pass = await currentPass(doc, offset);
+async function preview(doc: TextDocument, offset: number, token: CancellationToken, forDiagnostics = false, standalone = false) {
+    if (!standalone && !isCompute(doc) && !variantSelections.size && !selectedPasses.has(doc.uri) && !doc.getText().includes('//!')) return;
+    const pass = await currentPass(doc, offset) ?? (standalone && doc.languageId === 'hlsl' &&
+        doc.uri.startsWith('file:') && !selectedPasses.has(doc.uri) ? hlslPrograms(fileURLToPath(doc.uri), doc.getText())[0] : undefined);
     if (!pass || !couldPreview(doc, pass)) return;
     const catalog = await variantCatalog(doc, pass, token);
     if (!isPreviewEnabled(doc, pass, catalog.liveMacros)) return;
@@ -1775,18 +1778,58 @@ connection.onHover(async (request, token) => {
             const originalText = file.getText();
             const definitionOffset = file.offsetAt(result.range.start);
             const name = /^[A-Za-z_]\w*/.exec(originalText.slice(definitionOffset))?.[0];
-            const definition = name && hlslSignatures(visibleSegments(originalText, definitionOffset, isShaderLab(file))
-                .map(segment => ({...segment, originalText})), name, definitionOffset)[0];
-            if (definition && definition.documentation) {
-                const {summary, returns, parameters} = definition.documentation;
-                const prose = [escapedCommentMarkdown(summary)];
-                for (const [index, value] of parameters.entries()) {
-                    if (!value) continue;
-                    const [start, end] = definition.parameters[index];
-                    prose.push(escapedCommentMarkdown(definition.label.slice(start, end)) + ' — ' + escapedCommentMarkdown(value));
+            const lineStart = doc.offsetAt(Position.create(request.position.line, 0));
+            const reference = [...lineText.matchAll(/\b[A-Za-z_]\w*\b/g)].find(match => match[0] === name &&
+                match.index <= request.position.character && request.position.character <= match.index + match[0].length);
+            const start = reference && lineStart + reference.index;
+            const range = start !== undefined && name ? sourceRange(doc, {start, end: start + name.length}) : undefined;
+            const definitionLineStart = file.offsetAt(Position.create(line, 0));
+            if (start !== undefined && name && /^#\s*define\s+([A-Za-z_]\w*)/.exec(text)?.[1] === name) {
+                const directive = /^(?:[^\r\n]*\\(?:\r\n|\r|\n))*[^\r\n]*/.exec(originalText.slice(definitionLineStart))?.[0].trim() ?? text;
+                const items: (string | {language: string; value: string})[] = [{language: 'hlsl', value: directive}];
+                const comment = hlslDocumentationAt(originalText, definitionLineStart + originalText.slice(definitionLineStart).search(/\S/));
+                if (comment?.summary) items.push(escapedCommentMarkdown(comment.summary));
+                const prefix = hlslLogicalLinePrefix(source, start);
+                const presenceCheck = /^[ \t]*#[ \t]*(?:define|ifdef|ifndef|undef)\b/.test(prefix) ||
+                    /\bdefined\s*\(?\s*$/.test(prefix);
+                if (!presenceCheck && (file.uri !== doc.uri || definitionOffset !== start)) {
+                    const projection = await preview(doc, offset, token, false, true);
+                    const view = projection?.analysis.active;
+                    if (projection?.analysis.complete && view?.cursorMacros && !view.uncertain.some(span =>
+                        span.start <= offset && offset < span.end)) {
+                        const end = start + name.length;
+                        const expansion = macroExpansionPreview(name, withoutComments(source.slice(end, end + 4096)), view.cursorMacros);
+                        if (expansion !== undefined)
+                            items.push('**Expansion Preview**', {language: 'hlsl', value: expansion || '(empty)'});
+                    }
                 }
-                if (returns) prose.push('**Returns** ' + escapedCommentMarkdown(returns));
-                return {contents: [{language: 'hlsl', value: definition.label}, prose.filter(Boolean).join('\n\n')]};
+                if (!token.isCancellationRequested) return {contents: items, range};
+                return;
+            }
+            const [segment] = visibleSegments(originalText, definitionOffset, isShaderLab(file));
+            const declaration = name && segment && hlslQuickDeclaration(segment, originalText, name, definitionOffset);
+            if (declaration) {
+                const items: (string | {language: string; value: string})[] = [{language: 'hlsl', value: declaration.syntax}];
+                const signature = declaration.signature;
+                if (signature?.documentation) {
+                    const {summary, returns, parameters} = signature.documentation;
+                    const prose = [escapedCommentMarkdown(summary)];
+                    for (const [index, value] of parameters.entries()) {
+                        if (!value) continue;
+                        const [start, end] = signature.parameters[index];
+                        prose.push(escapedCommentMarkdown(signature.label.slice(start, end)) + ' — ' + escapedCommentMarkdown(value));
+                    }
+                    if (returns) prose.push('**Returns** ' + escapedCommentMarkdown(returns));
+                    items.push(prose.filter(Boolean).join('\n\n'));
+                } else if (!signature) {
+                    const start = definitionLineStart + originalText.slice(definitionLineStart).search(/\S/);
+                    const comment = hlslDocumentationAt(originalText, start);
+                    if (comment?.summary) items.push(escapedCommentMarkdown(comment.summary));
+                }
+                const origin = declaration.namespace
+                    ? 'Namespace ' + declaration.namespace + '\n' + path.basename(filePath) : path.basename(filePath);
+                items.push({language: 'text', value: origin});
+                return {contents: items, range};
             }
         }
         if (active && !isCsharp(doc) && text) {

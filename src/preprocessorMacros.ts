@@ -212,6 +212,25 @@ export function expandPreprocessorTokens(source: string, macros: ReadonlyMap<str
     return expandMacroTokens(source, macros, protectDefined)?.map(token => token.text);
 }
 
+/** Present a single macro invocation using the same expansion as the preprocessor. */
+export function macroExpansionPreview(name: string, tail: string, macros: ReadonlyMap<string, string>): string | undefined {
+    const value = macros.get(name);
+    if (value === undefined || value === '\0') return;
+    let input = name;
+    if (isFunctionMacro(value)) {
+        const matches = [...tail.slice(0, tokenLimit).matchAll(tokenPattern)];
+        if (matches[0]?.[0] !== '(') return;
+        const invocation = argumentsAt(matches.map(match => ({text: match[0]})), 0);
+        if (!invocation) return;
+        const closing = matches[invocation.closing];
+        input += tail.slice(0, closing.index + 1);
+    }
+    const tokens = expandMacroTokens(input, macros);
+    if (!tokens || tokens.some(token => token.uncertain)) return;
+    const result = tokens.map((token, index) => (index && token.spaceBefore ? ' ' : '') + token.text).join('');
+    if (result.length <= tokenLimit && result !== input) return result;
+}
+
 export function literalIncludeSpecifier(argument: string) {
     const literal = /^\s*(?:"([^"\r\n\0]+)"|<([^>\r\n\0]+)>)\s*$/.exec(argument);
     return literal?.[1] ?? literal?.[2];

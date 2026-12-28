@@ -63,6 +63,7 @@ export function activeHlslCallSite(source: string, offset: number) {
 export interface HlslSignature {
     label: string;
     parameters: [number, number][];
+    returnSemantic?: string;
     documentation?: {
         summary: string;
         returns?: string;
@@ -130,6 +131,7 @@ export function hlslSignatures(segments: readonly HlslSignatureSegment[], name: 
             if (args.length === 1 && args[0] === 'void') args.length = 0;
             if (!args.every(arg => /^(?:::\s*)?[A-Za-z_]\w*(?:\s*::\s*\w+)*(?:\s*<[^]+?>)?\s+[A-Za-z_:]/.test(arg))) continue;
             const signature = makeHlslSignature(returnType, name, args);
+            if (after === ':') signature.returnSemantic = lexed[end + 2][0];
             const previous = signatures.get(signature.label);
             const originalText = segment.originalText;
             if (originalText && !conflictingDocumentation.has(signature.label)) {
