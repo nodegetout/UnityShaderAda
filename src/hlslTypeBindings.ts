@@ -4,6 +4,7 @@ import {hlslMacroExpressionTokens} from './preprocessorMacros';
 import type {HlslHalfType} from './variantEnvironment';
 
 const numeric = /^(?:bool|int|uint|float|double|min16float)(?:[2-4](?:x[2-4])?)?$/;
+const bareHalf = /^half(?:[2-4](?:x[2-4])?)?$/;
 const scalar = /^(?:bool|int|uint|float|double|min16float)$/;
 const namePath = /^(?:::)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/;
 const arraySuffix = /(?:\[[1-9]\d*\])+$/;
@@ -29,7 +30,7 @@ export function canonicalHlslType(spelling: string, macros: ReadonlySet<string>,
     const original = dimensions ? spelling.slice(0, -dimensions.length) : spelling;
     const base = halfType && halfType !== 'half'
         ? original.replace(/^(?:half|fixed)(?=(?:[2-4](?:x[2-4])?)?$)/, halfType) : original;
-    if (numeric.test(base) || halfType === 'half' && /^half(?:[2-4](?:x[2-4])?)?$/.test(base)) return base + dimensions;
+    if (numeric.test(base) || halfType === 'half' && bareHalf.test(base)) return base + dimensions;
     const vector = /^vector<([^,]+),([2-4])>$/.exec(base);
     const matrix = /^matrix<([^,]+),([2-4]),([2-4])>$/.exec(base);
     const generic = vector ?? matrix;
@@ -53,9 +54,9 @@ export function isHlslStructIdentity(type: string) {
     return type.startsWith(structPrefix);
 }
 
-export function isCanonicalHlslType(type: string) {
+export function isCanonicalHlslType(type: string, halfType?: HlslHalfType) {
     const base = type.replace(arraySuffix, '');
-    return numeric.test(base) || /^half(?:[2-4](?:x[2-4])?)?$/.test(base) || isHlslStructIdentity(base);
+    return numeric.test(base) || halfType === 'half' && bareHalf.test(base) || isHlslStructIdentity(base);
 }
 
 interface Declaration {

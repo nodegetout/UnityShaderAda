@@ -20,7 +20,7 @@ async function main() {
     const precisionFiles = {
         'PrecisionCG.shader': 'Shader "Test/PrecisionCG" { SubShader { Pass {\nCGPROGRAM\n' + precisionCode + '\nENDCG\n} } }',
         'PrecisionHLSL.shader': 'Shader "Test/PrecisionHLSL" { SubShader { Pass {\nHLSLPROGRAM\n' + precisionCode + '\nENDHLSL\n} } }',
-        'Precision.compute': '#pragma kernel Probe\n[numthreads(1,1,1)]\n' + precisionCode
+        'Precision.compute': '#pragma kernel Probe\n' + precisionCode.replace('void Probe()', '[numthreads(1,1,1)]\nvoid Probe()')
     };
     const variants = process.env.ADA_HLSL_PRECISION === '1' ?
         [['precision-default', precisionFiles], ['precision-unified', precisionFiles]] :

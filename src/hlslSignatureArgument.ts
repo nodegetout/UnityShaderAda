@@ -69,9 +69,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
         }, context.halfType);
     }
 
-    const stable = (type: string) => context ?
-        isCanonicalHlslType(type) && (context.halfType === 'half' || !/^half\b|^half[2-4]/.test(type)) :
-        hlslStableSignatureType(type, macros);
+    const stable = (type: string) => context ? isCanonicalHlslType(type, context.halfType) : hlslStableSignatureType(type, macros);
 
     function expression(argument: Argument, expandMacros = false) {
         const raw = text.slice(argument.start - offset, argument.end - offset);
@@ -115,10 +113,7 @@ export function hlslSignatureArguments(segment: Segment, macros: ReadonlySet<str
 
     function exact(node: HlslExpression): string | undefined {
         if (node.kind === 'group') return exact(node.children[0]);
-        if (node.kind === 'cast' || node.kind === 'constructor') {
-            if (context?.halfType !== 'half' && /^half(?:[2-4](?:x[2-4])?)?$/.test(node.text)) return;
-            return node.text;
-        }
+        if (node.kind === 'cast' || node.kind === 'constructor') return node.text;
         if (node.kind === 'name') {
             const symbol = numericLocal(node.text, node.start);
             if (symbol?.value && (context || symbol.value.arrayRank === 0)) return symbol.detail;
