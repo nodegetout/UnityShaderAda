@@ -1789,6 +1789,8 @@ connection.onHover(async (request, token) => {
                 const items: (string | {language: string; value: string})[] = [{language: 'hlsl', value: directive}];
                 const comment = hlslDocumentationAt(originalText, definitionLineStart + originalText.slice(definitionLineStart).search(/\S/));
                 if (comment?.summary) items.push(escapedCommentMarkdown(comment.summary));
+                if (comment) for (const [parameter, description] of comment.parameters)
+                    items.push(escapedCommentMarkdown(parameter) + ' — ' + escapedCommentMarkdown(description));
                 const prefix = hlslLogicalLinePrefix(source, start);
                 const presenceCheck = /^[ \t]*#[ \t]*(?:define|ifdef|ifndef|undef)\b/.test(prefix) ||
                     /\bdefined\s*\(?\s*$/.test(prefix);
@@ -1803,6 +1805,7 @@ connection.onHover(async (request, token) => {
                             items.push('**Expansion Preview**', {language: 'hlsl', value: expansion || '(empty)'});
                     }
                 }
+                items.push({language: 'text', value: path.basename(filePath)});
                 if (!token.isCancellationRequested) return {contents: items, range};
                 return;
             }
@@ -1822,14 +1825,25 @@ connection.onHover(async (request, token) => {
                     if (returns) prose.push('**Returns** ' + escapedCommentMarkdown(returns));
                     items.push(prose.filter(Boolean).join('\n\n'));
                 } else if (!signature) {
-                    const start = definitionLineStart + originalText.slice(definitionLineStart).search(/\S/);
-                    const comment = hlslDocumentationAt(originalText, start);
+                    const declarationStart = definitionLineStart + originalText.slice(definitionLineStart).search(/\S/);
+                    const comment = hlslDocumentationAt(originalText, declarationStart);
                     if (comment?.summary) items.push(escapedCommentMarkdown(comment.summary));
+                    if (name && start !== undefined) {
+                        const usageFile = fileURLToPath(doc.uri);
+                        const qualifier = hlslNamespaceCompletion(source, start + name.length, active)?.qualifier;
+                        const spelling = qualifier ? (qualifier === '::' ? qualifier : qualifier + '::') + name : name;
+                        const graphs = await currentHlslSymbolGraphs(doc, start, token);
+                        const types = graphs.map(graph => graph.resolveTypeAt(usageFile, start, spelling)?.type);
+                        const type = types[0];
+                        if (type && !type.includes('\0') && types.every(item => item === type))
+                            items.push({language: 'text', value: 'Underlying type ' + type});
+                    }
                 }
                 const origin = declaration.namespace
                     ? 'Namespace ' + declaration.namespace + '\n' + path.basename(filePath) : path.basename(filePath);
                 items.push({language: 'text', value: origin});
-                return {contents: items, range};
+                if (!token.isCancellationRequested) return {contents: items, range};
+                return;
             }
         }
         if (active && !isCsharp(doc) && text) {
