@@ -20,7 +20,7 @@
 | Shader 编辑 | ShaderLab、HLSL/CG、共享头文件和 Compute 的高亮、折叠、分层大纲、工作区符号搜索。大纲覆盖嵌套命名空间与 `typedef`。全文及选区格式化支持 `.editorconfig`、花括号和赋值空格规则。另有模板、代码片段、文档注释和 ShaderLab 颜色选择。 [格式配置](docs/shader-formatting.md) |
 | HLSL 代码辅助 | 按作用域及编译上下文补全源码符号、字段、宏和关键字。签名提示、悬停、定义跳转、引用和重命名共用重载绑定，已验收复合实参、嵌套用户函数和随宏与图形 API 变化的返回类型。支持表达式成员补全及静态诊断。 [嵌套调用验收](docs/rider-expression-acceptance.md#0990-嵌套调用验收) · [平台返回类型验收](tests/unity-hlsl-platform-returns/README.md) |
 | Unity 工程与变体 | 识别 Unity 版本与管线，解析工程、包和 Editor 内置 include。支持 Shader Pass／Compute Kernel 选择、共享 include 上下文切换、关键字组合、图形 API、失活分支灰显和 `//!` 临时宏预览。 |
-| 跨文件及跨语言导航 | 支持 Shader、Pass、`Fallback`、`UsePass` 和 C# `Shader.Find` 的导航。Roslyn 按 Unity 生成的 C# 编辑器编译上下文绑定 `Shader.Find`，支持跨文件、跨程序集常量及 C# 10 以上的常量插值。可对内联字面量执行安全重命名。 [C# 验收和依赖](tests/unity-csharp-shader-symbols/README.md) |
+| 跨文件及跨语言导航 | 支持 Shader、Pass、`Fallback`、`UsePass` 和 C# `Shader.Find` 的导航。Roslyn 按 Unity 已生成的 Editor 和 Player 编译上下文绑定 `Shader.Find`，支持跨文件、跨程序集常量及 C# 10 以上的常量插值。重命名可更新已确认的常量参数调用，保留共享常量及其他使用方。 [C# 验收和依赖](tests/unity-csharp-shader-symbols/README.md) |
 | 纹理与缓冲区 | `Texture2D`、数组、Cube、3D、可写纹理及类型化、结构化、字节、Append／Consume 缓冲区提供所支持资源方法的补全、签名和实参诊断。两类结构化缓冲区分别显示只读和可写的元素引用。 [覆盖矩阵](tests/unity-hlsl-resource-api/README.md) |
 | Unity 实时编译与预览 | Shader Pass 与 Compute Kernel 支持手动和保存后编译。保存共享 include 时，可触发唯一或明确选择的拥有者编译。错误回传到 VS Code Problems。支持保存的材质、网格和场景相机预览。实时功能需要 Unity 6.7 或更新版本及 VSIX 附带的 Live Testing 0.8.0。 [实时编译联测](tests/unity-live-bridge/README.md) |
 | Frame Viewer | 支持读取本地 `.rdc` 的事件树、筛选、绑定资源、纹理和像素。顶点输出及调试依赖回放后端。**macOS（Apple Silicon）为试验性功能，后续开发暂缓。** Windows 原生 Unity 捕获验收继续暂缓。 [macOS 可行性评估](docs/frame-viewer-macos.md) |
@@ -654,11 +654,11 @@ VS Code 在 `Properties` 块中的 `Color` 默认值旁显示色块。使用颜�
 
 ### 0.6.0：Shader 重构、C# 调用和格式化
 
-- 在 Shader、命名 Pass、Fallback、UsePass 和可识别的 C# Shader.Find 字面量上，可查找引用和执行跨文件重命名。UsePass 中的 Pass 名保持大写。目标名称冲突或涉及只读依赖时，重命名会拒绝生成编辑。
+- 在 Shader、命名 Pass、Fallback、UsePass 和可静态解析的 C# Shader.Find 参数上，可查找引用和执行跨文件重命名。UsePass 中的 Pass 名保持大写。目标名称冲突或涉及只读依赖时，重命名会拒绝生成编辑。
 - 在 C# Shader.Find 的字符串参数内，可补全当前 Unity 工程的 Shader 名，并用 F12 跳到 Shader 声明。可直接使用 VS Code 内置 C# 语言模式。
 - VS Code 的 **Format Document** 和 **Format Selection** 可整理 ShaderLab/HLSL 的缩进，保留代码标记、行尾格式与多行注释内容。
 
-目前识别 C# 中静态字符串的 UnityEngine.Shader.Find 调用，以及带 UnityEngine 导入且没有检测到同名类型遮蔽的 Shader.Find。完整 C# 绑定、HLSL 符号级重构和更细的格式规则仍在对标计划中。
+C# `Shader.Find` 常量参数按 Unity 已生成的编译上下文解析。运行时名称、尚未生成编译上下文的配置，以及编译输入未列出的源生成器输出需单独核验。
 
 ```sh
 npm test
